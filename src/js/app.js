@@ -112,6 +112,7 @@
       x1: rect.x1 + pad,
       y1: rect.y1 + pad
     };
+    state.doc.updateSdf(dirty.x0, dirty.y0, dirty.x1, dirty.y1);
     state.view.invalidateRect(dirty);
     state.view.renderNow(state.doc, dirty);
     drawScene();
@@ -144,8 +145,9 @@
     });
     el.statusCoords.textContent = `${Math.round(world.x)}, ${Math.round(world.y)}`;
 
-    // карта доотрисовывается порциями: интерфейс не замирает на большом зуме
-    if (state.view.pump(state.doc, 12)) {
+    // карта доотрисовывается порциями: интерфейс не замирает на большом зуме.
+    // во время мазка очередь не трогаем — приоритет у отклика кисти
+    if (!state.drawing && state.view.pump(state.doc, 8)) {
       if (!state.pumpScheduled) {
         state.pumpScheduled = true;
         requestAnimationFrame(() => {
@@ -248,6 +250,7 @@
     if (entry.type === 'mask') {
       const data = reverse ? entry.before : entry.after;
       restoreRect(doc.mask, entry.rect, data, doc.w);
+      doc.updateSdf(entry.rect.x0, entry.rect.y0, entry.rect.x1, entry.rect.y1);
       requestFlush(entry.rect);
       return;
     }
@@ -276,6 +279,7 @@
           );
           world.mask = new Uint8Array(mask);
           doc.applyWorld(world);
+          doc.rebuildSdfAll();
         } catch (err) {
           console.error(err);
           alert('Не удалось восстановить мир: ' + err.message);
@@ -314,6 +318,7 @@
         (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
       );
       doc.applyWorld(world);
+      doc.rebuildSdfAll();
       state.view.resetTiles();
       if (!options.initial) {
         state.undo.push({
@@ -641,6 +646,7 @@
           );
           world.mask = new Uint8Array(mask);
           doc.applyWorld(world);
+          doc.rebuildSdfAll();
         }
 
         state.doc = doc;

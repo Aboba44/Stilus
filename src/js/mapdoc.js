@@ -120,6 +120,12 @@
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
 
+      // Поле расстояний до берега: считаем один раз, храним в половинном разрешении
+      this.SDF_STRIDE = 2;
+      this.sdfHalf = null;
+      this.sdfW = 0;
+      this.sdfH = 0;
+
       this.rebuildColors();
     }
 
@@ -161,24 +167,51 @@
      * @param {number} wy0 мировая координата верха
      * @param {number} stride сколько мировых пикселей на один выходной
      */
-    renderInto(img, outW, outH, wx0, wy0, stride) {
-      if (outW <= 0 || outH <= 0) return;
-      const shoreW = Math.max(6, this.palette.shore || 40);
-      const marginWorld = Math.max(32, shoreW + 18);
-      const marginCells = Math.ceil(marginWorld / stride) + 2;
+    // Поле расстояний до берега считается ОДИН раз на карту и живёт в памяти
+    // в половинном разрешении (4 байта на 4 пикселя карты). Тайлы и зум только
+    // выбирают из него значения, поэтому кадр не зависит от размера карты.
 
-      const gw = outW + marginCells * 2;
-      const gh = outH + marginCells * 2;
-      const sd = this.#buildSdfGrid(wx0, wy0, gw, gh, stride, marginCells);
-      this.#shadeGrid(img, outW, outH, sd, gw, marginCells, marginCells, stride, wx0, wy0, shoreW);
+    /** Построить/обновить поле расстояний в области (мировые координаты). */
+    updateSdf(x0, y0, x1, y1) {
+      if (!this.sdfHalf) {
+        this.rebuildSdfAll();
+        return;
+      }
+      const half = this.SDF_STRIDE;
+      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 18) / half) + 2;
+      const gx0 = clamp(Math.floor(x0 / half) - 1, 0, this.sdfW - 1);
+      const gy0 = clamp(Math.floor(y0 / half) - 1, 0, this.sdfH - 1);
+      const gx1 = clamp(Math.ceil(x1 / half) + 1, 0, this.sdfW - 1);
+      const gy1 = clamp(Math.ceil(y1 / half) + 1, 0, this.sdfH - 1);
+      this.#buildSdfRegion(gx0, gy0, gx1, gy1, marginCells);
     }
 
-    /** Знаковое расстояние до берега в мировых пикселях на сетке с шагом stride. */
-    #buildSdfGrid(wx0, wy0, gw, gh, stride, marginCells) {
+    rebuildSdfAll() {
+      const half = this.SDF_STRIDE;
+      this.sdfW = Math.ceil(this.w / half);
+      this.sdfH = Math.ceil(this.h / half);
+      this.sdfHalf = new Float32Array(this.sdfW * this.sdfH);
+      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 22) / half) + 2;
+      this.#buildSdfRegion(0, 0, this.sdfW - 1, this.sdfH - 1, marginCells);
+      this.sdfKey = { shore: this.palette.shore };
+    }
+
+    /** Пересчитать поле в прямоугольнике half-сетки [gx0..gx1]×[gy0..gy1]. */
+    #buildSdfRegion(gx0, gy0, gx1, gy1, marginCells) {
       const W = this.w;
       const H = this.h;
       const mask = this.mask;
+      const half = this.SDF_STRIDE;
       const buf = this._buf;
+
+      const wx0 = Math.max(0, gx0 - marginCells);
+      const wy0 = Math.max(0, gy0 - marginCells);
+      const wx1 = Math.min(this.sdfW - 1, gx1 + marginCells);
+      const wy1 = Math.min(this.sdfH - 1, gy1 + marginCells);
+      const gw = wx1 - wx0 + 1;
+      const gh = wy1 - wy0 + 1;
+      if (gw <= 0 || gh <= 0) return;
+
       const n = gw * gh;
       if (buf.ww < gw || buf.wh < gh) {
         const cap = Math.max(gw, buf.ww) * Math.max(gh, buf.wh);
@@ -192,20 +225,18 @@
       const dist = buf.dist;
       const sd = buf.sd;
 
-      // 1. выборка маски на сетке
-      const baseX = wx0 - marginCells * stride;
-      const baseY = wy0 - marginCells * stride;
+      // 1. маска в половинном разрешении
       for (let gy = 0; gy < gh; gy++) {
-        const my = clamp(Math.round(baseY + gy * stride), 0, H - 1);
+        const my = clamp((wy0 + gy) * half, 0, H - 1);
         const rowM = my * W;
         const row = gy * gw;
         for (let gx = 0; gx < gw; gx++) {
-          const mx = clamp(Math.round(baseX + gx * stride), 0, W - 1);
+          const mx = clamp((wx0 + gx) * half, 0, W - 1);
           land[row + gx] = mask[rowM + mx] >= 128 ? 1 : 0;
         }
       }
 
-      // 2. граничные пиксели — источники расстояния
+      // 2. границы
       for (let gy = 0; gy < gh; gy++) {
         const row = gy * gw;
         const down = gy < gh - 1 ? gw : 0;
@@ -237,12 +268,13 @@
         for (let gy = 0; gy < gh; gy++) dist[gy * gw + gx] = tmpOut[gy];
       }
 
-      // 4. знак, перевод в мировые пиксели и лёгкое сглаживание
+      // 4. знак и перевод в мировые пиксели
       for (let i = 0; i < n; i++) {
-        const d = (Math.sqrt(dist[i]) + 0.5) * stride;
+        const d = (Math.sqrt(dist[i]) + 0.5) * half;
         sd[i] = land[i] ? d : -d;
       }
 
+      // 5. лёгкое сглаживание, чтобы не читалась сетка
       const scratch = buf.scratch && buf.scratch.length >= n ? buf.scratch : (buf.scratch = new Float32Array(n));
       for (let gy = 0; gy < gh; gy++) {
         const row = gy * gw;
@@ -263,17 +295,62 @@
         }
       }
 
-      return sd;
+      // 6. записываем только запрошенную область (без margin-кольца)
+      const sdf = this.sdfHalf;
+      const sw = this.sdfW;
+      for (let gy = gy0; gy <= gy1; gy++) {
+        const srcRow = (gy - wy0) * gw + (gx0 - wx0);
+        const dstRow = gy * sw;
+        for (let gx = gx0; gx <= gx1; gx++) {
+          sdf[dstRow + gx] = sd[srcRow + (gx - gx0)];
+        }
+      }
     }
 
-    /** Цвет по знаковому расстоянию для выходной сетки. */
-    #shadeGrid(img, outW, outH, sd, gw, gx0, gy0, stride, wx0, wy0, shoreW) {
+    /** Билинейная выборка поля расстояний (мировые пиксели). */
+    sampleSdf(wx, wy) {
+      const s = this.sdfHalf;
+      if (!s) return 0;
+      const sw = this.sdfW;
+      const sh = this.sdfH;
+      const half = this.SDF_STRIDE;
+      let hx = wx / half;
+      let hy = wy / half;
+      if (hx < 0) hx = 0;
+      else if (hx > sw - 1.002) hx = sw - 1.002;
+      if (hy < 0) hy = 0;
+      else if (hy > sh - 1.002) hy = sh - 1.002;
+      const x0 = hx | 0;
+      const y0 = hy | 0;
+      const fx = hx - x0;
+      const fy = hy - y0;
+      const i = y0 * sw + x0;
+      const a = s[i];
+      const b = s[i + 1];
+      const c = s[i + sw];
+      const d = s[i + sw + 1];
+      return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+    }
+
+    renderInto(img, outW, outH, wx0, wy0, stride) {
+      if (outW <= 0 || outH <= 0) return;
+      if (!this.sdfHalf) this.rebuildSdfAll();
+      const shoreW = Math.max(6, this.palette.shore || 40);
+      this.#shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW);
+    }
+
+    /** Цвет по знаковому расстоянию (берётся из кэша поля). */
+    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW) {
       const W = this.w;
       const H = this.h;
       const data = img.data;
       const c = this.colors;
       const seed = this.seed;
       const world = this.world;
+      const sdf = this.sdfHalf;
+      const sw = this.sdfW;
+      const sh = this.sdfH;
+      const half = this.SDF_STRIDE;
 
       const lLo = c.landLo;
       const lMid = c.landMid;
@@ -292,22 +369,36 @@
       const lg = lHi[1] - lLo[1];
       const lb = lHi[2] - lLo[2];
       const shoreInv = 1 / shoreW;
+      const maxHx = sw - 1.002;
+      const maxHy = sh - 1.002;
 
       for (let oy = 0; oy < outH; oy++) {
-        const gy = gy0 + oy;
-        const srow = gy * gw;
-        const wyWorld = wy0 + oy * stride;
-        const my = clamp(Math.round(wyWorld), 0, H - 1);
+        const y = wy0 + oy * stride;
+        const my = clamp(Math.round(y), 0, H - 1);
         const rowM = my * W;
 
         for (let ox = 0; ox < outW; ox++) {
-          const gx = gx0 + ox;
-          const d = sd[srow + gx];
-          const wxWorld = wx0 + ox * stride;
-          const mx = clamp(Math.round(wxWorld), 0, W - 1);
+          const x = wx0 + ox * stride;
+          const mx = clamp(Math.round(x), 0, W - 1);
           const i = rowM + mx;
-          const x = wxWorld;
-          const y = wyWorld;
+
+          // билинейная выборка поля расстояний
+          let hx = x / half;
+          let hy = y / half;
+          if (hx < 0) hx = 0;
+          else if (hx > maxHx) hx = maxHx;
+          if (hy < 0) hy = 0;
+          else if (hy > maxHy) hy = maxHy;
+          const ix = hx | 0;
+          const iy = hy | 0;
+          const fx = hx - ix;
+          const fy = hy - iy;
+          const si = iy * sw + ix;
+          const s0 = sdf[si];
+          const s1 = sdf[si + 1];
+          const s2 = sdf[si + sw];
+          const s3 = sdf[si + sw + 1];
+          const d = (s0 + (s1 - s0) * fx) * (1 - fy) + (s2 + (s3 - s2) * fx) * fy;
 
           // --- море
           let depth = -d * shoreInv;
@@ -543,6 +634,7 @@
         colors: world.biomeColors
       };
       this.mask = world.mask;
+      this.sdfHalf = null; // поле расстояний пересоберётся
     }
 
     /** Убрать слои мира (остаётся только маска суши). */
@@ -552,6 +644,7 @@
 
     setMask(mask) {
       this.mask = mask;
+      this.sdfHalf = null;
     }
 
     countLand() {
