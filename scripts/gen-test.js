@@ -59,11 +59,12 @@ const plates = Number(process.argv[8] || 8);
 const islands = Number(process.argv[9] || 0.5);
 const coast = Number(process.argv[10] || 0.6);
 const rivers = Number(process.argv[11] || 0.6);
+const clusters = Number(process.env.CLUSTERS || 3);
 
 (async () => {
   const t0 = Date.now();
   const world = await WorldGen.generate(
-    { w, h, seed, landShare, continents, plates, islands, coast, rivers },
+    { w, h, seed, landShare, clusters, continents, plates, islands, coast, rivers },
     () => {}
   );
   const tGen = Date.now() - t0;

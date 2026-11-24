@@ -26,7 +26,7 @@
     assets: [],
     assetsDir: '',
     selectedAsset: null,
-    gen: { land: 30, continents: 3, plates: 8, islands: 50, coast: 65, rivers: 40 },
+    gen: { land: 25, clusters: 3, continents: 5, plates: 10, islands: 55, coast: 65, rivers: 40 },
     generating: false,
     undo: [],
     redo: [],
@@ -302,6 +302,7 @@
     const seed = (Math.random() * 2147483646) | 0;
     const params = {
       landShare: state.gen.land / 100,
+      clusters: state.gen.clusters,
       continents: state.gen.continents,
       plates: state.gen.plates,
       islands: state.gen.islands / 100,
@@ -739,7 +740,7 @@
     document.querySelectorAll('[data-gen-val]').forEach((label) => {
       const key = label.dataset.genVal;
       const v = state.gen[key];
-      label.textContent = key === 'continents' || key === 'plates' ? String(v) : v + '%';
+      label.textContent = key === 'continents' || key === 'plates' || key === 'clusters' ? String(v) : v + '%';
     });
   }
 

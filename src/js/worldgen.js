@@ -67,7 +67,6 @@
     const h = opts.h;
     const seed = (opts.seed | 0) || 1;
     const landShare = clamp(opts.landShare == null ? 0.3 : opts.landShare, 0.08, 0.7);
-    const continentCount = clamp(Math.round(opts.continents == null ? 3 : opts.continents), 1, 5);
     const plateCount = clamp(Math.round(opts.plates == null ? 8 : opts.plates), 3, 24);
     const islandAmount = clamp(opts.islands == null ? 0.5 : opts.islands, 0, 1);
     const coastComplexity = clamp(opts.coast == null ? 0.6 : opts.coast, 0, 1);
@@ -105,35 +104,69 @@
       }
     }
 
-    // континентальные плиты: группы вокруг ядер
-    const nucleiPlates = [];
+    // --- кластеры материков: 3 скопления, в каждом 4–7 материков (как на Земле)
+    const clusterCount = clamp(Math.round(opts.clusters == null ? 3 : opts.clusters), 1, 5);
+    const perCluster = clamp(Math.round(opts.continents == null ? 5 : opts.continents), 1, 8);
+
+    const clusters = [];
     {
-      const chosen = [];
+      const marginX = w * 0.14;
+      const marginY = h * 0.16;
       let guard = 0;
-      while (chosen.length < continentCount && guard++ < 300) {
-        const idx = (rng() * plates.length) | 0;
-        if (chosen.includes(idx)) continue;
-        const p = plates[idx];
+      while (clusters.length < clusterCount && guard++ < 400) {
+        const px = marginX + rng() * (w - marginX * 2);
+        const py = marginY + rng() * (h - marginY * 2);
         let ok = true;
-        for (const c of chosen) {
-          const q = plates[c];
-          if (Math.hypot(p.cx - q.cx, p.cy - q.cy) < minDim * 0.38) ok = false;
-        }
-        if (ok) chosen.push(idx);
-      }
-      for (const p of plates) {
-        for (const c of chosen) {
-          const q = plates[c];
-          if (Math.hypot(p.cx - q.cx, p.cy - q.cy) < minDim * 0.3) {
-            p.continental = true;
+        for (const c of clusters) {
+          if (Math.hypot(px - c.x, py - c.y) < minDim * 0.34) {
+            ok = false;
             break;
           }
         }
-      }      if (!plates.some((p) => p.continental)) plates[0].continental = true;
-      // скелет строим только для выбранных ядер, иначе материков будет слишком много
-      for (const idx of chosen) nucleiPlates.push(plates[idx]);
-      if (!nucleiPlates.length) nucleiPlates.push(plates[0]);
+        if (!ok) continue;
+        // радиус скопления: в нём должны уместиться все материки кластера
+        clusters.push({ x: px, y: py, r: minDim * (0.1 + 0.045 * Math.sqrt(perCluster)) });
+      }
+      if (!clusters.length) clusters.push({ x: w * 0.5, y: h * 0.5, r: minDim * 0.18 });
     }
+
+    // континентальные плиты — те, что попадают в скопления
+    for (const p of plates) {
+      for (const c of clusters) {
+        if (Math.hypot(p.cx - c.x, p.cy - c.y) < c.r * 2.1) {
+          p.continental = true;
+          break;
+        }
+      }
+    }
+    if (!plates.some((p) => p.continental)) plates[0].continental = true;
+
+    // ядра материков внутри скоплений
+    const nuclei = [];
+    for (const cl of clusters) {
+      for (let k = 0; k < perCluster; k++) {
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const a = rng() * Math.PI * 2;
+          const d = cl.r * Math.sqrt(rng());
+          const nx = clamp(cl.x + Math.cos(a) * d, w * 0.06, w * 0.94);
+          const ny = clamp(cl.y + Math.sin(a) * d, h * 0.08, h * 0.92);
+          let ok = true;
+          for (const n of nuclei) {
+            if (Math.hypot(nx - n.x, ny - n.y) < cl.r * 0.26) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+          const hostPlate = plates.reduce((best, p) =>
+            Math.hypot(p.cx - nx, p.cy - ny) < Math.hypot(best.cx - nx, best.cy - ny) ? p : best
+          , plates[0]);
+          nuclei.push({ x: nx, y: ny, ang: hostPlate.ang });
+          break;
+        }
+      }
+    }
+    if (!nuclei.length) nuclei.push({ x: w * 0.5, y: h * 0.5, ang: rng() * Math.PI * 2 });
 
     // ------------------------------------------------- 2. скелет суши
     report('Скелет материков', 0.08);
@@ -152,7 +185,9 @@
     };
     const addBay = (x1, y1, x2, y2, r) => bays.push({ x1, y1, x2, y2, r });
 
-    const R0 = minDim * 0.17;
+    // размер материка подстраивается под их количество, иначе 15 материков
+    // выйдут одного размера с тремя и всё сольётся
+    const R0 = minDim * 0.17 * clamp(Math.sqrt(3 / Math.max(1, nuclei.length)), 0.32, 1);
 
     // 2.1. плиты сами создают крупные формы: рифты-проливы и островные дуги
     for (let i = 0; i < plates.length; i++) {
@@ -198,10 +233,10 @@
     }
 
     // 2.2. материки: длинный ствол вдоль движения плиты, редкие руки, косы
-    for (const plate of nucleiPlates) {
-      let x = plate.cx + (rng() - 0.5) * minDim * 0.1;
-      let y = plate.cy + (rng() - 0.5) * minDim * 0.1;
-      let ang = plate.ang + (rng() - 0.5) * 0.5;
+    for (const nucleus of nuclei) {
+      let x = nucleus.x + (rng() - 0.5) * minDim * 0.03;
+      let y = nucleus.y + (rng() - 0.5) * minDim * 0.03;
+      let ang = nucleus.ang + (rng() - 0.5) * 0.6;
       let r = R0 * (0.46 + rng() * 0.12);
       const trunkLen = R0 * (2.0 + rng() * 0.9);
       const trunkNodes = 3;
@@ -690,7 +725,8 @@
       seed,
       params: {
         landShare,
-        continents: continentCount,
+        clusters: clusterCount,
+        continents: perCluster,
         plates: plateCount,
         islands: islandAmount,
         coast: coastComplexity,
