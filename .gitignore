@@ -4,3 +4,22 @@ node_modules/
 shots/
 dist/
 *.log
+
+# ---------------------------------------------------------------- ассеты
+# В репозиторий попадают только наши сгенерированные демо-символы
+# (scripts/make-sample-assets.js). Чужие наборы спрайтов — см. AGENTS.md §16.
+assets-samples/*
+!assets-samples/mountains/
+!assets-samples/trees/
+!assets-samples/towns/
+assets-samples/mountains/*
+!assets-samples/mountains/peak-01.png
+!assets-samples/mountains/peak-02.png
+assets-samples/trees/*
+!assets-samples/trees/forest-01.png
+assets-samples/towns/*
+!assets-samples/towns/town-01.png
+
+# пользовательские библиотеки символов живут вне проекта
+assets/
+assets-custom/
