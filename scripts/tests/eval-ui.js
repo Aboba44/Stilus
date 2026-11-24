@@ -1,27 +1,43 @@
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const frame = () => Promise.race([
+    new Promise((r) => requestAnimationFrame(r)),
+    new Promise((r) => setTimeout(r, 60))
+  ]);
+  const busyEl = document.getElementById('busy');
+  const idle = async (limit = 120000) => {
+    const t0 = Date.now();
+    while (busyEl.classList.contains('show') && Date.now() - t0 < limit) await wait(100);
+    return Date.now() - t0;
+  };
   const out = {};
 
-  // 1. модальное окно новой карты
-  document.querySelector('[data-action="new"]').click();
-  await wait(200);
-  const backdrop = document.getElementById('modal-backdrop');
-  out.modalVisible = !backdrop.hidden;
-  out.sizeOptions = document.querySelectorAll('.size-option').length;
+  // 1. стартовый экран: только размер листа, без дубля ползунков генератора
+  const startEl = document.getElementById('start-screen');
+  out.startVisible = !startEl.hidden;
+  out.sizeOptions = document.querySelectorAll('#start-sizes .size-option').length;
+  out.startGenInputs = document.querySelectorAll('#start-screen [data-gen]').length;
+  out.panelGenInputs = document.querySelectorAll('.panel [data-gen]').length;
+  out.generateButtons = document.querySelectorAll('[data-action="generate-world"]').length;
+  out.startSummary = document.getElementById('start-gen-summary').textContent.slice(0, 40);
 
-  document.querySelectorAll('.size-option')[0].click();
-  document.querySelector('[data-action="modal-create"]').click();
-  await wait(3500);
-  out.modalClosed = backdrop.hidden;
+  document.querySelectorAll('#start-sizes .size-option')[0].click();
+  document.getElementById('start-create').click();
+  await wait(150);
+  out.startHiddenAfterClick = startEl.hidden;
+  await idle(120000);
   out.metaSize = document.getElementById('meta-size').textContent;
+  out.metaWorld = document.getElementById('meta-world').textContent;
+  out.dirty = document.getElementById('status-dirty').textContent;
+  out.genSummary = document.getElementById('gen-summary').textContent;
 
-  // 2. символы
+  // 2. символы: выбор плитки включает инструмент «Символ»
   out.assetTiles = document.querySelectorAll('.asset-tile').length;
   const tiles = document.querySelectorAll('.asset-tile');
   if (tiles.length) tiles[0].click();
   await wait(300);
-  out.toolAfterPick = document.querySelector('.tool.active') ? document.querySelector('.tool.active').dataset.tool : null;
+  out.toolAfterPick = document.querySelector('.tool.active')?.dataset.tool;
+  out.hintAfterPick = document.getElementById('status-hint').textContent;
 
   // 3. штампы на карту
   const canvas = document.getElementById('view');
@@ -43,7 +59,14 @@
   tap(rect.width * 0.55, rect.height * 0.55);
   await wait(300);
   out.stampCount = document.getElementById('meta-stamps').textContent;
-  out.zoom = document.getElementById('status-zoom').textContent;
+  out.historyAfterStamps = document.getElementById('meta-history').textContent;
+
+  // 4. одно место для зума: только статусбар
+  out.zoomLabel = document.getElementById('zoom-label').textContent;
+  out.zoomReadouts = document.querySelectorAll('#zoom-label').length;
+  out.topbarZoomControls = document.querySelectorAll('.topbar [data-action^="zoom-"]').length;
+  out.statusbarZoomControls = document.querySelectorAll('.statusbar [data-action^="zoom-"]').length;
+  out.statusTool = document.getElementById('status-tool').textContent;
 
   return out;
 })()

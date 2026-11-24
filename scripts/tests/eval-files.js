@@ -1,5 +1,8 @@
 (async () => {
-  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const frame = () => Promise.race([
+    new Promise((r) => requestAnimationFrame(r)),
+    new Promise((r) => setTimeout(r, 60))
+  ]);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const canvas = document.getElementById('view');
   const rect = canvas.getBoundingClientRect();

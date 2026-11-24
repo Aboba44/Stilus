@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('api', {
   chooseAssets: () => ipcRenderer.invoke('assets:choose'),
   readAsset: (file) => ipcRenderer.invoke('assets:read', file),
 
+  getFavorites: () => ipcRenderer.invoke('settings:favorites'),
+  setFavorites: (list) => ipcRenderer.invoke('settings:favorites:set', list),
+
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));
   }

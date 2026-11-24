@@ -12,31 +12,48 @@
     buttons: 1
   }, extra || {})));
 
-  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const frame = () => Promise.race([
+    new Promise((r) => requestAnimationFrame(r)),
+    new Promise((r) => setTimeout(r, 60))
+  ]);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // карта создаётся со стартового экрана: горячие клавиши и история работают
+  // только на открытой карте
+  document.querySelectorAll('#start-sizes .size-option')[0].click();
+  document.getElementById('start-create').click();
+  await wait(7000);
 
   // 1. кисть суши: полуостров от центра вправо
+  // меряем синхронную работу обработчика, а не ожидание кадра:
+  // окно автотеста может быть перекрыто, и rAF тогда не тикает
   const pts = [];
   for (let i = 0; i <= 30; i++) {
     pts.push([rect.width * 0.45 + i * 7, rect.height * 0.5 + Math.sin(i / 3.2) * 34]);
   }
-  const t0 = performance.now();
+  let strokeCpu = 0;
   send('pointerdown', pts[0][0], pts[0][1]);
   for (const p of pts.slice(1)) {
+    const t = performance.now();
     send('pointermove', p[0], p[1]);
+    strokeCpu += performance.now() - t;
     await frame();
   }
   send('pointerup', pts[pts.length - 1][0], pts[pts.length - 1][1]);
-  const strokeMs = performance.now() - t0;
+  const strokeMs = strokeCpu;
 
-  // 2. кисть воды: прорезаем залив в этом полуострове
-  const t1 = performance.now();
-  send('pointerdown', rect.width * 0.55, rect.height * 0.42, { button: 2, buttons: 2 });
+  // 2. кисть воды: прорезаем залив — для этого нужен именно инструмент «Вода»
+  document.querySelector('.tool[data-tool="water"]').click();
+  let erodeCpu = 0;
+  send('pointerdown', rect.width * 0.55, rect.height * 0.42);
   for (let i = 0; i <= 20; i++) {
-    send('pointermove', rect.width * 0.55 + i * 9, rect.height * 0.42 + i * 3, { button: 2, buttons: 2 });
+    const t = performance.now();
+    send('pointermove', rect.width * 0.55 + i * 9, rect.height * 0.42 + i * 3);
+    erodeCpu += performance.now() - t;
     await frame();
   }
-  send('pointerup', rect.width * 0.55 + 180, rect.height * 0.42 + 60, { button: 2, buttons: 2 });
-  const erodeMs = performance.now() - t1;
+  send('pointerup', rect.width * 0.55 + 180, rect.height * 0.42 + 60);
+  const erodeMs = erodeCpu;
 
   // 3. проверка undo: снимок до/после
   const histBefore = document.getElementById('meta-history').textContent;

@@ -1,6 +1,9 @@
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const frame = () => Promise.race([
+    new Promise((r) => requestAnimationFrame(r)),
+    new Promise((r) => setTimeout(r, 60))
+  ]);
   const busyEl = document.getElementById('busy');
   const idle = async (limit = 300000) => {
     const t0 = Date.now();

@@ -50,7 +50,9 @@ function installSamples() {
   if (fs.existsSync(marker)) return;
   try {
     const samples = path.join(__dirname, 'assets-samples');
-    if (fs.existsSync(samples)) fs.cpSync(samples, dst, { recursive: true, force: false });
+    // папка символов может быть указана прямо на демо-набор: копировать в себя нельзя и нечего
+    if (!fs.existsSync(samples) || path.resolve(samples) === path.resolve(dst)) return;
+    fs.cpSync(samples, dst, { recursive: true, force: false });
     fs.writeFileSync(marker, new Date().toISOString(), 'utf8');
   } catch (err) {
     console.error('Не удалось скопировать демо-символы:', err.message);
@@ -63,9 +65,11 @@ function ensureDir(dir) {
 }
 
 function createWindow() {
+  // ATLAS_WIN_SIZE=1120x700 пригодится, чтобы проверять вёрстку на минимальном окне
+  const custom = /^(\d{3,4})x(\d{3,4})$/.exec(process.env.ATLAS_WIN_SIZE || '');
   win = new BrowserWindow({
-    width: 1500,
-    height: 950,
+    width: custom ? Number(custom[1]) : 1500,
+    height: custom ? Number(custom[2]) : 950,
     minWidth: 1120,
     minHeight: 700,
     backgroundColor: '#11141a',
@@ -76,7 +80,10 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      // в тестовом режиме окно может быть перекрыто: без этого Chromium
+      // останавливает requestAnimationFrame и сценарий автотеста зависает
+      backgroundThrottling: !process.env.ATLAS_SHOT
     }
   });
 
@@ -333,6 +340,21 @@ ipcMain.handle('assets:read', async (_e, file) => {
   const ext = path.extname(full).slice(1).toLowerCase();
   const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
   return { ok: true, dataUrl: `data:${mime};base64,${data.toString('base64')}` };
+});
+
+// -------------------------------------------------------------- настройки
+
+ipcMain.handle('settings:favorites', () => {
+  const favorites = readSettings().favorites;
+  return Array.isArray(favorites) ? favorites : [];
+});
+
+ipcMain.handle('settings:favorites:set', (_e, list) => {
+  const clean = Array.isArray(list)
+    ? Array.from(new Set(list.filter((x) => typeof x === 'string' && x.length < 400))).slice(0, 2000)
+    : [];
+  writeSettings({ favorites: clean });
+  return clean;
 });
 
 // ---------------------------------------------------------------- lifecycle

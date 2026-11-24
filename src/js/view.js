@@ -26,11 +26,18 @@
       this.renderedTiles = 0;
       this.lastTileMs = 0;
 
+      // Спрайты на отдалённой камере копятся в тайлы: рисуем их один раз,
+      // а не каждый кадр (как и тайлы карты).
+      this.spriteTiles = new Map();
+      this.spriteTileBudget = 160;
+      this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
+
       this.resize();
     }
 
     resetTiles() {
       this.tiles.clear();
+      this.spriteTiles.clear();
       if (this.queue) this.queue.length = 0;
       if (this.queued) this.queued.clear();
       this.clearScratch();
@@ -331,15 +338,30 @@
       if (state.grid) this.#drawGrid(ctx, doc);
 
       // спрайты
-      if (state.stamps && state.stamps.length) {
+      this.#drawSprites(ctx, doc, state.stamps, zoom);
+
+      // рамки выбранных символов
+      if (state.selected && state.selected.length) {
+        const ids = new Set(state.selected);
         for (const s of state.stamps) {
-          if (!s.img) continue;
-          const w = s.img.width * s.scale;
-          const h = s.img.height * s.scale;
-          ctx.globalAlpha = s.alpha == null ? 1 : s.alpha;
-          ctx.drawImage(s.img, s.x - w / 2, s.y - h / 2, w, h);
+          if (ids.has(s.id)) this.#drawSelection(ctx, s, zoom);
         }
-        ctx.globalAlpha = 1;
+      }
+
+      // рамка выделения
+      if (state.marquee) {
+        const m = state.marquee;
+        const x = Math.min(m.x0, m.x1);
+        const y = Math.min(m.y0, m.y1);
+        const w = Math.abs(m.x1 - m.x0);
+        const h = Math.abs(m.y1 - m.y0);
+        ctx.fillStyle = 'rgba(217, 164, 65, 0.1)';
+        ctx.fillRect(x, y, w, h);
+        ctx.lineWidth = 1.2 / zoom;
+        ctx.setLineDash([6 / zoom, 4 / zoom]);
+        ctx.strokeStyle = 'rgba(217, 164, 65, 0.9)';
+        ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
       }
 
       // призрак штампа под курсором
@@ -348,7 +370,15 @@
         const w = g.img.width * g.scale;
         const h = g.img.height * g.scale;
         ctx.globalAlpha = 0.55;
-        ctx.drawImage(g.img, g.x - w / 2, g.y - h / 2, w, h);
+        if (g.rot) {
+          ctx.save();
+          ctx.translate(g.x, g.y);
+          ctx.rotate(g.rot);
+          ctx.drawImage(g.img, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        } else {
+          ctx.drawImage(g.img, g.x - w / 2, g.y - h / 2, w, h);
+        }
         ctx.globalAlpha = 1;
       }
 
@@ -387,6 +417,167 @@
         }
         ctx.restore();
       }
+    }
+
+    /**
+     * Спрайты на карте. На отдалённой камере они рисуются в тайлы —
+     * как и сама карта: шесть сотен символов превращаются в один-два блита.
+     * Вблизи (зум >= 1) рисуем поштучно, но отсекаем всё за пределами экрана.
+     */
+    #drawSprites(ctx, doc, stamps, zoom) {
+      this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
+      if (!stamps || !stamps.length) return;
+
+      if (zoom < 1 && stamps.length >= 30) {
+        this.stats.mode = 'tiles';
+        this.#drawSpriteTiles(ctx, doc, stamps, zoom);
+        return;
+      }
+
+      const tl = this.screenToWorld(0, 0);
+      const br = this.screenToWorld(this.vw, this.vh);
+      let alpha = 1;
+      ctx.globalAlpha = 1;
+      for (const s of stamps) {
+        if (!s.img) continue;
+        const w = s.img.width * s.scale;
+        const h = s.img.height * s.scale;
+        // повёрнутый спрайт вписан в окружность — по ней и отсекаем невидимое
+        const r = Math.hypot(w, h) / 2 + 1;
+        if (s.x + r < tl.x || s.x - r > br.x || s.y + r < tl.y || s.y - r > br.y) {
+          this.stats.culled++;
+          continue;
+        }
+        if (Math.max(w, h) * zoom < 1.2) {
+          this.stats.culled++;
+          continue;
+        }
+        const a = s.alpha == null ? 1 : s.alpha;
+        if (a !== alpha) {
+          alpha = a;
+          ctx.globalAlpha = a;
+        }
+        this.stats.drawn++;
+        if (s.rot) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rot);
+          ctx.drawImage(s.img, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        } else {
+          ctx.drawImage(s.img, s.x - w / 2, s.y - h / 2, w, h);
+        }
+      }
+      if (alpha !== 1) ctx.globalAlpha = 1;
+    }
+
+    #drawSpriteTiles(ctx, doc, stamps, zoom) {
+      const TILE = this.TILE;
+      let mip = Math.floor(Math.log2(1 / zoom));
+      mip = Math.max(0, Math.min(6, mip));
+      const stride = 1 << mip;
+      const tileWorld = TILE * stride;
+      const tl = this.screenToWorld(0, 0);
+      const br = this.screenToWorld(this.vw, this.vh);
+      const x0 = Math.max(0, Math.floor(tl.x / tileWorld));
+      const x1 = Math.min(Math.ceil(doc.w / tileWorld) - 1, Math.floor(br.x / tileWorld));
+      const y0 = Math.max(0, Math.floor(tl.y / tileWorld));
+      const y1 = Math.min(Math.ceil(doc.h / tileWorld) - 1, Math.floor(br.y / tileWorld));
+      if (x1 < x0 || y1 < y0) return;
+      const bleed = 0.5 / zoom;
+
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          const wx = tx * tileWorld;
+          const wy = ty * tileWorld;
+          const ww = Math.min(tileWorld, doc.w - wx);
+          const wh = Math.min(tileWorld, doc.h - wy);
+          const tile = this.#spriteTile(stamps, tx, ty, mip);
+          this.stats.tiles++;
+          ctx.drawImage(
+            tile,
+            0, 0, Math.ceil(ww / stride), Math.ceil(wh / stride),
+            wx, wy, ww + bleed, wh + bleed
+          );
+        }
+      }
+    }
+
+    #spriteTile(stamps, tx, ty, mip) {
+      const key = `${mip}:${tx}:${ty}`;
+      let canvas = this.spriteTiles.get(key);
+      if (canvas) {
+        this.spriteTiles.delete(key);
+        this.spriteTiles.set(key, canvas);
+        return canvas;
+      }
+
+      const size = this.TILE;
+      const stride = 1 << mip;
+      const tileWorld = size * stride;
+      const wx = tx * tileWorld;
+      const wy = ty * tileWorld;
+      canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const tctx = canvas.getContext('2d');
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
+
+      for (const s of stamps) {
+        if (!s.img) continue;
+        const w = s.img.width * s.scale;
+        const h = s.img.height * s.scale;
+        const r = Math.hypot(w, h) / 2;
+        if (s.x + r < wx || s.x - r > wx + tileWorld || s.y + r < wy || s.y - r > wy + tileWorld) continue;
+        tctx.save();
+        tctx.translate((s.x - wx) / stride, (s.y - wy) / stride);
+        if (s.rot) tctx.rotate(s.rot);
+        tctx.globalAlpha = s.alpha == null ? 1 : s.alpha;
+        tctx.drawImage(s.img, -w / (2 * stride), -h / (2 * stride), w / stride, h / stride);
+        tctx.restore();
+        this.stats.drawn++;
+      }
+
+      this.spriteTiles.set(key, canvas);
+      while (this.spriteTiles.size > this.spriteTileBudget) {
+        this.spriteTiles.delete(this.spriteTiles.keys().next().value);
+      }
+      return canvas;
+    }
+
+    /** Сбросить кэш спрайтовых тайлов: вызывается после любой правки символов. */
+    invalidateSprites() {
+      this.spriteTiles.clear();
+    }
+
+    /** Рамка выделенного символа: повёрнутый прямоугольник с уголками. */
+    #drawSelection(ctx, s, zoom) {
+      if (!s || !s.img) return;
+      const pad = 4 / zoom;
+      const w = s.img.width * s.scale + pad * 2;
+      const h = s.img.height * s.scale + pad * 2;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rot || 0);
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.setLineDash([7 / zoom, 5 / zoom]);
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.95)';
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.setLineDash([]);
+      const tick = Math.min(w, h) * 0.18;
+      ctx.lineWidth = 2.2 / zoom;
+      ctx.strokeStyle = 'rgba(240, 200, 120, 1)';
+      ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const cx = (sx * w) / 2;
+        const cy = (sy * h) / 2;
+        ctx.moveTo(cx, cy + (sy > 0 ? -tick : tick));
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx + (sx > 0 ? -tick : tick), cy);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     #drawGrid(ctx, doc) {

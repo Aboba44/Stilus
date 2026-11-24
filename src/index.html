@@ -25,10 +25,7 @@
       <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)">↶</button>
       <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)">↷</button>
       <span class="divider"></span>
-      <button class="icon-btn" data-action="toggle-grid" title="Сетка (G)" id="grid-toggle">#</button>
-      <button class="icon-btn" data-action="zoom-out" title="Отдалить">−</button>
-      <button class="zoom-label" data-action="zoom-fit" title="Вписать карту (0)" id="zoom-label">100%</button>
-      <button class="icon-btn" data-action="zoom-in" title="Приблизить">+</button>
+      <button class="icon-btn" data-action="toggle-grid" title="Сетка (G)" id="grid-toggle" aria-pressed="true">#</button>
     </div>
   </header>
 
@@ -46,36 +43,43 @@
         <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
         <span>Символ</span>
       </button>
-      <span class="tool-sep"></span>
+      <button class="tool" data-tool="select" title="Правка символов (V)">
+        <svg viewBox="0 0 24 24"><path d="M5.4 2.8 5.4 18.4 9.5 14.4 12.1 20.4 14.8 19.2 12.2 13.3 17.8 13.3z"/></svg>
+        <span>Правка</span>
+      </button>
       <button class="tool" data-tool="pan" title="Перемещение (H / пробел)">
         <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
         <span>Сдвиг</span>
-      </button>
-      <span class="tool-sep"></span>
-      <button class="tool tool-gen" data-action="generate-world" title="Сгенерировать мир по правилам географии">
-        <svg viewBox="0 0 24 24"><path d="M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8zm0 1.6c1.5 0 2.6 3.5 2.6 7.8S13.5 19.8 12 19.8 9.4 16.3 9.4 12 10.5 4.2 12 4.2zM3.1 10.4h17.8M3.1 13.6h17.8" fill-rule="evenodd"/></svg>
-        <span>Мир</span>
       </button>
     </aside>
 
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
-      <div class="stage-badge" id="stage-badge">ЛКМ — рисовать · ПКМ — вода · Пробел — сдвиг · Колесо — зум</div>
       <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text">Строим карту…</span></div>
     </section>
 
     <aside class="panel">
       <section class="panel-block">
-        <h3>Генератор мира</h3>
-        <label class="field"><span>Суша <b data-gen-val="land">30%</b></span><input type="range" data-gen="land" min="12" max="55" step="1" value="30" /></label>
-        <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
-        <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
-        <label class="field"><span>Литосферные плиты <b data-gen-val="plates">8</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="8" /></label>
-        <label class="field"><span>Острова <b data-gen-val="islands">50%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="50" /></label>
-        <label class="field"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="10" max="100" step="1" value="65" /></label>
-        <label class="field"><span>Реки <b data-gen-val="rivers">60%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="60" /></label>
-        <button class="btn btn-accent btn-wide" data-action="generate-world">Сгенерировать мир</button>
-        <p class="panel-note">Материки вырастают из групп континентальных плит; сближение плит даёт хребты, расхождение — рифты.</p>
+        <details class="disclosure" id="gen-section">
+          <summary>
+            <span class="disclosure-head">
+              <span class="disclosure-title">Генератор мира</span>
+              <span class="disclosure-hint" id="gen-summary">25% суши · 3×5 материков</span>
+            </span>
+            <span class="chevron" aria-hidden="true"></span>
+          </summary>
+          <div class="disclosure-body">
+            <label class="field"><span>Суша <b data-gen-val="land">30%</b></span><input type="range" data-gen="land" min="12" max="55" step="1" value="30" /></label>
+            <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
+            <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
+            <label class="field"><span>Литосферные плиты <b data-gen-val="plates">8</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="8" /></label>
+            <label class="field"><span>Острова <b data-gen-val="islands">50%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="50" /></label>
+            <label class="field"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="10" max="100" step="1" value="65" /></label>
+            <label class="field"><span>Реки <b data-gen-val="rivers">60%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="60" /></label>
+            <p class="panel-note">Материки вырастают из групп континентальных плит; сближение плит даёт хребты, расхождение — рифты.</p>
+          </div>
+        </details>
+        <button class="btn btn-accent btn-wide btn-gen" data-action="generate-world" title="Новый мир по текущим параметрам (каждый клик — новый seed)">Сгенерировать мир</button>
       </section>
 
       <section class="panel-block">
@@ -109,12 +113,32 @@
       </section>
 
       <section class="panel-block" id="assets-block">
-        <h3>Символы <span class="hint" id="assets-count">—</span></h3>
+        <h3>
+          <span>Символы</span>
+          <span class="hint" id="assets-count">—</span>
+        </h3>
+        <button class="folder-link" data-action="reveal-assets" title="Открыть папку с символами">
+          <span id="assets-dir">папка символов</span>
+          <span class="folder-glyph" aria-hidden="true">↗</span>
+        </button>
+        <input class="asset-search" id="asset-search" type="search" placeholder="Поиск символа…" autocomplete="off" spellcheck="false" />
+        <div class="asset-groups" id="asset-groups"></div>
         <div class="asset-grid" id="asset-grid"></div>
+        <button class="btn btn-ghost btn-wide btn-browser" data-action="open-browser" title="Открыть большую библиотеку символов (Y)">
+          <span>Библиотека символов</span>
+          <kbd>Y</kbd>
+        </button>
+        <label class="field">
+          <span>Размер символа <b id="stamp-size-val">120</b></span>
+          <input type="range" id="stamp-size" min="20" max="600" step="2" value="120" />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="stamp-jitter" />
+          <span>Разброс поворота и размера при штампе</span>
+        </label>
         <div class="asset-actions">
-          <button class="btn btn-ghost" data-action="reveal-assets" title="Открыть папку с символами">Папка</button>
-          <button class="btn btn-ghost" data-action="choose-assets" title="Выбрать другую папку с символами">Сменить</button>
-          <button class="btn btn-ghost" data-action="refresh-assets" title="Перечитать папку">Обновить</button>
+          <button class="btn btn-ghost" data-action="choose-assets" title="Выбрать другую папку с символами">Сменить папку</button>
+          <button class="btn btn-ghost btn-refresh" data-action="refresh-assets" title="Перечитать папку">↻</button>
         </div>
       </section>
 
@@ -135,41 +159,60 @@
     <span class="dot"></span>
     <span id="status-coords">0, 0</span>
     <span class="dot"></span>
-    <span id="status-zoom">100%</span>
-    <span class="grow"></span>
+    <span class="status-hint" id="status-hint">ЛКМ — суша · ПКМ — вода · Пробел — сдвиг</span>
+    <span class="zoom-group">
+      <button class="icon-btn" data-action="zoom-out" title="Отдалить">−</button>
+      <button class="zoom-value" data-action="zoom-fit" title="Вписать карту (0)" id="zoom-label">100%</button>
+      <button class="icon-btn" data-action="zoom-in" title="Приблизить">+</button>
+    </span>
+    <span class="dot"></span>
     <span id="status-dirty" class="saved">Сохранено</span>
   </footer>
 
-  <div class="start" id="start-screen">
+  <div class="browser" id="symbols-browser" hidden>
+    <div class="browser-card" role="dialog" aria-modal="true" aria-label="Библиотека символов">
+      <header class="browser-head">
+        <div class="browser-title">
+          <span class="browser-title-row">
+            <span class="disclosure-title">Библиотека символов</span>
+            <span class="hint" id="browser-count">—</span>
+          </span>
+          <span class="browser-sub">Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть</span>
+        </div>
+        <input class="asset-search browser-search" id="browser-search" type="search" placeholder="Поиск по имени и папке…" autocomplete="off" spellcheck="false" />
+        <div class="browser-current" id="browser-current">Выбрано: —</div>
+        <button class="icon-btn" id="browser-close" title="Закрыть (Esc)">✕</button>
+      </header>
+      <div class="browser-body">
+        <nav class="browser-groups" id="browser-groups" aria-label="Группы символов"></nav>
+        <div class="browser-grid" id="browser-grid"></div>
+      </div>
+      <footer class="browser-foot">
+        <span id="browser-dir"></span>
+        <span id="browser-shown"></span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="start" id="start-screen" hidden>
     <div class="start-card">
       <header class="start-head">
         <span class="brand-mark big"></span>
         <div>
           <h1>ATLAS FORGE</h1>
-          <p class="start-sub">Новый мир: сначала параметры суши, потом генерация</p>
+          <p class="start-sub">Выберите размер листа — мир сгенерируется сразу</p>
         </div>
       </header>
 
-      <div class="start-grid">
-        <section class="start-col">
-          <h3>Размер листа</h3>
-          <div class="size-grid" id="start-sizes"></div>
-          <p class="panel-note">Карта хранится как маска суши, поэтому её всегда можно доработать кистью.</p>
-        </section>
-
-        <section class="start-col">
-          <h3>Геология и суша</h3>
-          <label class="field"><span>Суша <b data-gen-val="land">30%</b></span><input type="range" data-gen="land" min="12" max="55" step="1" value="30" /></label>
-          <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
-        <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
-          <label class="field"><span>Литосферные плиты <b data-gen-val="plates">8</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="8" /></label>
-          <label class="field"><span>Острова <b data-gen-val="islands">50%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="50" /></label>
-          <label class="field"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="10" max="100" step="1" value="65" /></label>
-          <label class="field"><span>Реки <b data-gen-val="rivers">60%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="60" /></label>
-        </section>
-      </div>
+      <section class="start-body">
+        <h3>Размер листа</h3>
+        <div class="size-grid" id="start-sizes"></div>
+        <p class="panel-note" id="start-gen-summary">Параметры мира берутся из панели «Генератор мира».</p>
+      </section>
 
       <footer class="start-actions">
+        <button class="btn btn-ghost" id="start-cancel" hidden>← К карте</button>
+        <span class="grow"></span>
         <button class="btn btn-ghost" id="start-open">Открыть карту</button>
         <button class="btn btn-accent" id="start-create">Создать мир</button>
       </footer>
