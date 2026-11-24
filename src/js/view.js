@@ -1,0 +1,387 @@
+'use strict';
+
+/**
+ * Вьюпорт карты: камера (зум/пан), сетка, спрайты и курсор кисти.
+ */
+(() => {
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+  class MapView {
+    constructor(canvas, stage) {
+      this.canvas = canvas;
+      this.stage = stage;
+      this.ctx = canvas.getContext('2d');
+      this.dpr = window.devicePixelRatio || 1;
+      this.zoom = 1;
+      this.cx = 0;
+      this.cy = 0;
+      this.vw = 0;
+      this.vh = 0;
+
+      // Кэш тайлов: карта рисуется кусками 256×256 на своём уровне детализации,
+      // поэтому память и время кадра не зависят от размера карты.
+      this.TILE = 256;
+      this.tiles = new Map();
+      this.tileBudget = 140;
+      this.renderedTiles = 0;
+      this.lastTileMs = 0;
+
+      this.resize();
+    }
+
+    resetTiles() {
+      this.tiles.clear();
+      if (this.queue) this.queue.length = 0;
+      if (this.queued) this.queued.clear();
+    }
+
+    /** Сбросить тайлы, пересекающиеся с мировым прямоугольником. */
+    invalidateRect(rect) {
+      if (!rect || !this.tiles.size) return;
+      for (let mip = 0; mip <= 6; mip++) {
+        const tileWorld = this.TILE * (1 << mip);
+        const tx0 = Math.floor(rect.x0 / tileWorld);
+        const tx1 = Math.floor((rect.x1 - 0.001) / tileWorld);
+        const ty0 = Math.floor(rect.y0 / tileWorld);
+        const ty1 = Math.floor((rect.y1 - 0.001) / tileWorld);
+        for (let ty = ty0; ty <= ty1; ty++) {
+          for (let tx = tx0; tx <= tx1; tx++) this.tiles.delete(`${mip}:${tx}:${ty}`);
+        }
+      }
+    }
+
+    #tile(doc, tx, ty, mip) {
+      const key = `${mip}:${tx}:${ty}`;
+      let canvas = this.tiles.get(key);
+      if (canvas) {
+        this.tiles.delete(key);
+        this.tiles.set(key, canvas);
+        return canvas;
+      }
+
+      const t0 = performance.now();
+      const size = this.TILE;
+      const stride = 1 << mip;
+      const tileWorld = size * stride;
+      canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const tctx = canvas.getContext('2d');
+      const img = tctx.createImageData(size, size);
+      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride);
+      tctx.putImageData(img, 0, 0);
+      this.lastTileMs = performance.now() - t0;
+      this.renderedTiles++;
+
+      this.tiles.set(key, canvas);
+      while (this.tiles.size > this.tileBudget) {
+        const oldest = this.tiles.keys().next().value;
+        this.tiles.delete(oldest);
+      }
+      return canvas;
+    }
+
+    /** Тайл из ближайшего готового уровня — чтобы зум не ждал полной отрисовки. */
+    #fallbackTile(tx, ty, mip) {
+      for (let d = 1; d <= 4; d++) {
+        for (const m of [mip - d, mip + d]) {
+          if (m < 0 || m > 6) continue;
+          const scale = 1 << Math.abs(m - mip);
+          const fx = m < mip ? tx * scale : Math.floor(tx / scale);
+          const fy = m < mip ? ty * scale : Math.floor(ty / scale);
+          const c = this.tiles.get(`${m}:${fx}:${fy}`);
+          if (c) return { canvas: c, mip: m, fx, fy };
+        }
+      }
+      return null;
+    }
+
+    /** Доотрисовать очередь тайлов в пределах бюджета кадра. */
+    pump(doc, budgetMs = 12) {
+      if (!this.queue || !this.queue.length) return false;
+      const started = performance.now();
+      const queued = this.queued || (this.queued = new Set());
+      while (this.queue.length && performance.now() - started < budgetMs) {
+        const job = this.queue.shift();
+        queued.delete(job.key);
+        this.#tile(doc, job.tx, job.ty, job.mip);
+      }
+      return this.queue.length > 0;
+    }
+
+    /** Синхронно перерисовать тайлы под прямоугольником (для мазка кистью). */
+    renderNow(doc, rect) {
+      const zoom = this.zoom;
+      let mip = Math.floor(Math.log2(1 / zoom));
+      mip = Math.max(0, Math.min(6, mip));
+      const tileWorld = this.TILE * (1 << mip);
+      const tx0 = Math.floor(rect.x0 / tileWorld);
+      const tx1 = Math.floor(rect.x1 / tileWorld);
+      const ty0 = Math.floor(rect.y0 / tileWorld);
+      const ty1 = Math.floor(rect.y1 / tileWorld);
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) this.#tile(doc, tx, ty, mip);
+      }
+    }
+
+    #drawMap(ctx, doc, zoom) {
+      const TILE = this.TILE;
+      let mip = Math.floor(Math.log2(1 / zoom));
+      mip = Math.max(0, Math.min(6, mip));
+      const stride = 1 << mip;
+      const tileWorld = TILE * stride;
+
+      const tl = this.screenToWorld(0, 0);
+      const br = this.screenToWorld(this.vw, this.vh);
+      const x0 = Math.max(0, Math.floor(tl.x / tileWorld));
+      const x1 = Math.min(Math.ceil(doc.w / tileWorld) - 1, Math.floor(br.x / tileWorld));
+      const y0 = Math.max(0, Math.floor(tl.y / tileWorld));
+      const y1 = Math.min(Math.ceil(doc.h / tileWorld) - 1, Math.floor(br.y / tileWorld));
+      if (x1 < x0 || y1 < y0) return;
+
+      const bleed = 0.5 / zoom; // перекрытие в мировых пикселях, чтобы не было швов
+      this.queue = this.queue || [];
+      const queued = this.queued || (this.queued = new Set());
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          const key = `${mip}:${tx}:${ty}`;
+          const wx = tx * tileWorld;
+          const wy = ty * tileWorld;
+          const ww = Math.min(tileWorld, doc.w - wx);
+          const wh = Math.min(tileWorld, doc.h - wy);
+
+          const cached = this.tiles.get(key);
+          if (cached) {
+            ctx.drawImage(cached, 0, 0, Math.ceil(ww / stride), Math.ceil(wh / stride), wx, wy, ww + bleed, wh + bleed);
+            continue;
+          }
+
+          // нет готового тайла — рисуем увеличенный кусок соседнего уровня,
+          // а полный тайл ставим в очередь (карта «доотрисовывается» кадрами)
+          const fb = this.#fallbackTile(tx, ty, mip);
+          if (fb) {
+            const fbStride = 1 << fb.mip;
+            const fbTileWorld = TILE * fbStride;
+            const sx = (wx - fb.fx * fbTileWorld) / fbStride;
+            const sy = (wy - fb.fy * fbTileWorld) / fbStride;
+            const sw = ww / fbStride;
+            const sh = wh / fbStride;
+            if (sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= TILE + 0.5 && sy + sh <= TILE + 0.5) {
+              ctx.drawImage(fb.canvas, sx, sy, sw, sh, wx, wy, ww + bleed, wh + bleed);
+            }
+          } else {
+            // совсем нет данных — закрываем дырку цветом моря, чтобы не было чёрных квадратов
+            const sea = (doc.colors && doc.colors.seaDeep) || [70, 110, 130];
+            ctx.fillStyle = `rgb(${sea[0] | 0}, ${sea[1] | 0}, ${sea[2] | 0})`;
+            ctx.fillRect(wx, wy, ww + bleed, wh + bleed);
+          }
+
+          if (!queued.has(key)) {
+            queued.add(key);
+            this.queue.push({ mip, tx, ty, key });
+          }
+        }
+      }
+    }
+
+
+    resize() {
+      const rect = this.stage.getBoundingClientRect();
+      this.dpr = window.devicePixelRatio || 1;
+      this.vw = Math.max(1, Math.round(rect.width));
+      this.vh = Math.max(1, Math.round(rect.height));
+      this.canvas.width = Math.round(this.vw * this.dpr);
+      this.canvas.height = Math.round(this.vh * this.dpr);
+      this.canvas.style.width = this.vw + 'px';
+      this.canvas.style.height = this.vh + 'px';
+    }
+
+    fit(doc) {
+      const pad = 0.92;
+      this.zoom = clamp(Math.min(this.vw / doc.w, this.vh / doc.h) * pad, 0.02, 8);
+      this.cx = doc.w / 2;
+      this.cy = doc.h / 2;
+    }
+
+    centerOn(x, y) {
+      this.cx = x;
+      this.cy = y;
+    }
+
+    zoomAt(sx, sy, factor) {
+      const before = this.screenToWorld(sx, sy);
+      this.zoom = clamp(this.zoom * factor, 0.02, 12);
+      const after = this.screenToWorld(sx, sy);
+      this.cx += before.x - after.x;
+      this.cy += before.y - after.y;
+    }
+
+    panBy(dxScreen, dyScreen) {
+      this.cx -= dxScreen / this.zoom;
+      this.cy -= dyScreen / this.zoom;
+    }
+
+    screenToWorld(sx, sy) {
+      return {
+        x: (sx - this.vw / 2) / this.zoom + this.cx,
+        y: (sy - this.vh / 2) / this.zoom + this.cy
+      };
+    }
+
+    worldToScreen(wx, wy) {
+      return {
+        x: (wx - this.cx) * this.zoom + this.vw / 2,
+        y: (wy - this.cy) * this.zoom + this.vh / 2
+      };
+    }
+
+    visibleWorldRect(doc) {
+      const tl = this.screenToWorld(0, 0);
+      const br = this.screenToWorld(this.vw, this.vh);
+      return {
+        x0: Math.max(0, Math.floor(tl.x)),
+        y0: Math.max(0, Math.floor(tl.y)),
+        x1: Math.min(doc.w, Math.ceil(br.x)),
+        y1: Math.min(doc.h, Math.ceil(br.y))
+      };
+    }
+
+    gridStep() {
+      let step = 100;
+      while (step * this.zoom < 46) step *= 2;
+      while (step * this.zoom > 190 && step > 8) step /= 2;
+      return step;
+    }
+
+    // ------------------------------------------------------------------ draw
+
+    draw(doc, state) {
+      const ctx = this.ctx;
+      const { vw, vh, dpr, zoom } = this;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+
+      // фон рабочей области
+      const bg = ctx.createRadialGradient(vw / 2, vh / 2, 40, vw / 2, vh / 2, Math.max(vw, vh) * 0.75);
+      bg.addColorStop(0, '#141922');
+      bg.addColorStop(1, '#0a0c10');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, vw, vh);
+
+      ctx.save();
+      ctx.translate(vw / 2, vh / 2);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-this.cx, -this.cy);
+
+      // тень листа карты
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 28 / zoom;
+      ctx.shadowOffsetY = 8 / zoom;
+      ctx.fillStyle = '#05070a';
+      ctx.fillRect(0, 0, doc.w, doc.h);
+      ctx.restore();
+
+      ctx.imageSmoothingEnabled = zoom < 3;
+      this.#drawMap(ctx, doc, zoom);
+
+      // рамка листа
+      ctx.lineWidth = 1 / zoom;
+      ctx.strokeStyle = 'rgba(220, 200, 160, 0.22)';
+      ctx.strokeRect(0.5 / zoom, 0.5 / zoom, doc.w - 1 / zoom, doc.h - 1 / zoom);
+
+      if (state.grid) this.#drawGrid(ctx, doc);
+
+      // спрайты
+      if (state.stamps && state.stamps.length) {
+        for (const s of state.stamps) {
+          if (!s.img) continue;
+          const w = s.img.width * s.scale;
+          const h = s.img.height * s.scale;
+          ctx.globalAlpha = s.alpha == null ? 1 : s.alpha;
+          ctx.drawImage(s.img, s.x - w / 2, s.y - h / 2, w, h);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // призрак штампа под курсором
+      if (state.ghost && state.ghost.img) {
+        const g = state.ghost;
+        const w = g.img.width * g.scale;
+        const h = g.img.height * g.scale;
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(g.img, g.x - w / 2, g.y - h / 2, w, h);
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
+
+      // курсор кисти
+      if (state.brush && state.brush.visible) {
+        const p = this.worldToScreen(state.brush.x, state.brush.y);
+        const r = state.brush.radius * zoom;
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 0.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = state.brush.mode === 'water' ? 'rgba(140, 205, 220, 0.9)' : 'rgba(240, 226, 190, 0.9)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        if (r > 12) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.beginPath();
+          ctx.moveTo(p.x - 5, p.y);
+          ctx.lineTo(p.x + 5, p.y);
+          ctx.moveTo(p.x, p.y - 5);
+          ctx.lineTo(p.x, p.y + 5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    #drawGrid(ctx, doc) {
+      const step = this.gridStep();
+      const vis = this.visibleWorldRect(doc);
+      ctx.save();
+      ctx.lineWidth = 1 / this.zoom;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+      ctx.beginPath();
+      const startX = Math.floor(vis.x0 / step) * step;
+      const startY = Math.floor(vis.y0 / step) * step;
+      for (let x = startX; x <= vis.x1; x += step) {
+        ctx.moveTo(x, vis.y0);
+        ctx.lineTo(x, vis.y1);
+      }
+      for (let y = startY; y <= vis.y1; y += step) {
+        ctx.moveTo(vis.x0, y);
+        ctx.lineTo(vis.x1, y);
+      }
+      ctx.stroke();
+
+      // крупные линии каждые 5 шагов
+      const major = step * 5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.beginPath();
+      const mx = Math.floor(vis.x0 / major) * major;
+      const my = Math.floor(vis.y0 / major) * major;
+      for (let x = mx; x <= vis.x1; x += major) {
+        ctx.moveTo(x, vis.y0);
+        ctx.lineTo(x, vis.y1);
+      }
+      for (let y = my; y <= vis.y1; y += major) {
+        ctx.moveTo(vis.x0, y);
+        ctx.lineTo(vis.x1, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  window.AF = window.AF || {};
+  window.AF.MapView = MapView;
+})();

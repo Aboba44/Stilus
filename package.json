@@ -1,0 +1,17 @@
+{
+  "name": "atlas-forge",
+  "productName": "Atlas Forge",
+  "version": "0.1.0",
+  "description": "Редактор фэнтези-карт в духе Wonderdraft",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/launch.js",
+    "samples": "node scripts/make-sample-assets.js",
+    "render-test": "node scripts/render-test.js"
+  },
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}
