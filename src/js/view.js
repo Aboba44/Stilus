@@ -33,6 +33,38 @@
       this.tiles.clear();
       if (this.queue) this.queue.length = 0;
       if (this.queued) this.queued.clear();
+      this.clearScratch();
+    }
+
+    /** Черновой слой: во время мазка рисуем только задетый прямоугольник. */
+    clearScratch() {
+      if (!this.scratch) return;
+      const sctx = this.scratch.getContext('2d');
+      sctx.clearRect(0, 0, this.scratch.width, this.scratch.height);
+      this.scratchDirty = false;
+    }
+
+    paintScratch(doc, worldRect) {
+      if (!this.scratch || this.scratch.width !== this.vw || this.scratch.height !== this.vh) {
+        this.scratch = document.createElement('canvas');
+        this.scratch.width = this.vw;
+        this.scratch.height = this.vh;
+      }
+      const p0 = this.worldToScreen(worldRect.x0, worldRect.y0);
+      const p1 = this.worldToScreen(worldRect.x1, worldRect.y1);
+      const sx = Math.max(0, Math.floor(p0.x) - 1);
+      const sy = Math.max(0, Math.floor(p0.y) - 1);
+      const w = Math.min(this.vw - sx, Math.ceil(p1.x) - sx + 2);
+      const h = Math.min(this.vh - sy, Math.ceil(p1.y) - sy + 2);
+      if (w <= 0 || h <= 0) return;
+
+      const stride = 1 / this.zoom;
+      const origin = this.screenToWorld(sx, sy);
+      const img = this.ctx.createImageData(w, h);
+      doc.renderInto(img, w, h, origin.x, origin.y, stride);
+      const sctx = this.scratch.getContext('2d');
+      sctx.putImageData(img, sx, sy);
+      this.scratchDirty = true;
     }
 
     /** Сбросить тайлы, пересекающиеся с мировым прямоугольником. */
@@ -109,18 +141,23 @@
       return this.queue.length > 0;
     }
 
-    /** Синхронно перерисовать тайлы под прямоугольником (для мазка кистью). */
-    renderNow(doc, rect) {
+    /**
+     * Синхронно перерисовать тайлы под прямоугольником (для мазка кистью).
+     * fast=true — рисуем на уровень детализации ниже: вчетверо дешевле,
+     * а полный тайл догрузится после отпускания кисти.
+     */
+    renderNow(doc, rect, fast = false) {
       const zoom = this.zoom;
       let mip = Math.floor(Math.log2(1 / zoom));
       mip = Math.max(0, Math.min(6, mip));
-      const tileWorld = this.TILE * (1 << mip);
+      const useMip = fast ? Math.min(6, mip + 1) : mip;
+      const tileWorld = this.TILE * (1 << useMip);
       const tx0 = Math.floor(rect.x0 / tileWorld);
       const tx1 = Math.floor(rect.x1 / tileWorld);
       const ty0 = Math.floor(rect.y0 / tileWorld);
       const ty1 = Math.floor(rect.y1 / tileWorld);
       for (let ty = ty0; ty <= ty1; ty++) {
-        for (let tx = tx0; tx <= tx1; tx++) this.#tile(doc, tx, ty, mip);
+        for (let tx = tx0; tx <= tx1; tx++) this.#tile(doc, tx, ty, useMip);
       }
     }
 
@@ -316,6 +353,14 @@
       }
 
       ctx.restore();
+
+      // черновой слой мазка — в экранных координатах, поверх карты
+      if (this.scratchDirty && this.scratch) {
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.drawImage(this.scratch, 0, 0);
+        ctx.restore();
+      }
 
       // курсор кисти
       if (state.brush && state.brush.visible) {

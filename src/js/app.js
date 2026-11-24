@@ -113,13 +113,19 @@
       y1: rect.y1 + pad
     };
     state.doc.updateSdf(dirty.x0, dirty.y0, dirty.x1, dirty.y1);
-    state.view.invalidateRect(dirty);
-    state.view.renderNow(state.doc, dirty);
+    if (state.drawing) {
+      // во время мазка рисуем только задетый прямоугольник — дёшево и ровно
+      state.view.paintScratch(state.doc, dirty);
+    } else {
+      state.view.invalidateRect(dirty);
+      state.view.renderNow(state.doc, dirty);
+    }
     drawScene();
   }
 
   function drawScene() {
     if (!state.doc || !state.view) return;
+    if (!state.drawing) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     const showBrush = state.pointer.inside && !state.panning && state.tool !== 'pan' && state.spaceDown === false;
     let ghost = null;
@@ -221,6 +227,10 @@
     state.redo.length = 0;
     state.strokeBefore = null;
     state.strokeRect = null;
+    // после мазка перерисовываем задетые тайлы в полном разрешении
+    state.view.clearScratch();
+    state.view.invalidateRect(rect);
+    requestFlush(rect);
     setDirty(true);
     updateMeta();
   }

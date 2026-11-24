@@ -380,7 +380,7 @@
             const idx = row + gx;
             if (v > field[idx]) {
               field[idx] = v;
-              if (fieldR) fieldR[idx] = rr;
+              if (fieldR) fieldR[idx] = Math.min(65535, (rr * 4) | 0);
             }
           }
         }
@@ -442,11 +442,11 @@
     // ------------------------------------------------- 4. маска, высоты, реки
     report('Береговые линии', 0.4);
     const field = newField(w, h);
-    const fieldR = new Float32Array(N);
+    // радиусы капсул храним в Uint16 (шаг 1/4 px): экономит память на больших картах
+    const fieldR = new Uint16Array(N);
     rasterize(field, fieldR, w, h, 1, scaleK, true);
 
     const mask = new Uint8Array(N);
-    const height = new Float32Array(N);
     let maxField = 1;
     for (let i = 0; i < N; i++) if (field[i] > maxField) maxField = field[i];
 
@@ -461,7 +461,7 @@
           // многооктавная шероховатость берега. Амплитуда привязана к местному
           // радиусу: у мелкого острова не может быть бухты в 20 пикселей,
           // иначе берег обрезается границей bbox и получаются прямоугольники
-          const rLocal = fieldR[i] > 0 ? fieldR[i] : 1;
+          const rLocal = fieldR[i] > 0 ? fieldR[i] * 0.25 : 1;
           const amp = clamp(rLocal * 0.55, 1.2, 38) * roughness;
           const n1 = (fbm2(x * 0.004, y * 0.004, seed + 61) - 0.5) * 2;
           const n2 = (noise2(x * 0.012, y * 0.012, seed + 67) - 0.5) * 2;
@@ -481,9 +481,10 @@
 
         if (v > 0) {
           mask[i] = 255;
-          height[i] = clamp(v / maxField, 0.004, 1);
+          // переиспользуем буфер поля под высоты: второй массив на 24 Мп — это +96 МБ
+          field[i] = clamp(v / maxField, 0.004, 1);
         } else {
-          height[i] = -1;
+          field[i] = -1;
         }
       }
       if ((y & 127) === 0) {
@@ -491,6 +492,9 @@
         await tick();
       }
     }
+
+    // дальше высоты живут в том же буфере, что и поле
+    const height = field;
 
     function maxDimSafe() {
       return minDim * 0.5;
