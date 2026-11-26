@@ -32,7 +32,20 @@
       this.spriteTileBudget = 160;
       this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
 
+      // Цвета сцены приходят из темы интерфейса: фон, сетка, линии.
+      this.ui = {
+        stage1: '#141922',
+        stage2: '#0a0c10',
+        grid: 'rgba(255, 255, 255, 0.055)',
+        gridMajor: 'rgba(255, 255, 255, 0.09)'
+      };
+
       this.resize();
+    }
+
+    setUiTheme(ui) {
+      if (!ui) return;
+      Object.assign(this.ui, ui);
     }
 
     resetTiles() {
@@ -308,32 +321,47 @@
 
       // фон рабочей области
       const bg = ctx.createRadialGradient(vw / 2, vh / 2, 40, vw / 2, vh / 2, Math.max(vw, vh) * 0.75);
-      bg.addColorStop(0, '#141922');
-      bg.addColorStop(1, '#0a0c10');
+      bg.addColorStop(0, this.ui.stage1);
+      bg.addColorStop(1, this.ui.stage2);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, vw, vh);
+
+      const A = window.AF && window.AF.Appearance;
+      const style = doc.style || {};
+      const tearAmp = A ? A.tearAmount(style.ragged, doc.w, doc.h) : 0;
+      const seed = doc.seed || 0;
 
       ctx.save();
       ctx.translate(vw / 2, vh / 2);
       ctx.scale(zoom, zoom);
       ctx.translate(-this.cx, -this.cy);
 
-      // тень листа карты
+      // тень листа карты: у рваного листа — по его контуру, а не по прямоугольнику
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
       ctx.shadowBlur = 28 / zoom;
       ctx.shadowOffsetY = 8 / zoom;
       ctx.fillStyle = '#05070a';
-      ctx.fillRect(0, 0, doc.w, doc.h);
+      if (tearAmp > 0 && A) {
+        ctx.beginPath();
+        A.traceTear(ctx, doc.w, doc.h, tearAmp, seed, 0);
+        ctx.fill();
+      } else {
+        ctx.fillRect(0, 0, doc.w, doc.h);
+      }
       ctx.restore();
+
+      // всё содержимое карты — под тем же рваным контуром, что и рендер
+      const clipped = tearAmp > 0 && A;
+      if (clipped) {
+        ctx.save();
+        ctx.beginPath();
+        A.traceTear(ctx, doc.w, doc.h, tearAmp, seed, 1.5 / zoom);
+        ctx.clip();
+      }
 
       ctx.imageSmoothingEnabled = zoom < 3;
       this.#drawMap(ctx, doc, zoom);
-
-      // рамка листа
-      ctx.lineWidth = 1 / zoom;
-      ctx.strokeStyle = 'rgba(220, 200, 160, 0.22)';
-      ctx.strokeRect(0.5 / zoom, 0.5 / zoom, doc.w - 1 / zoom, doc.h - 1 / zoom);
 
       if (state.grid) this.#drawGrid(ctx, doc);
       if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
@@ -382,6 +410,19 @@
         }
         ctx.globalAlpha = 1;
       }
+
+      if (clipped) ctx.restore();
+
+      // рамка листа — по рваному контуру, если он включён
+      ctx.save();
+      ctx.lineWidth = 1 / zoom;
+      ctx.globalAlpha = 0.3;
+      ctx.strokeStyle = (doc.palette && doc.palette.frame) || '#dcc8a0';
+      ctx.beginPath();
+      if (A) A.traceTear(ctx, doc.w, doc.h, tearAmp, seed, 0);
+      else ctx.rect(0, 0, doc.w, doc.h);
+      ctx.stroke();
+      ctx.restore();
 
       ctx.restore();
 
@@ -586,7 +627,7 @@
       const vis = this.visibleWorldRect(doc);
       ctx.save();
       ctx.lineWidth = 1 / this.zoom;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+      ctx.strokeStyle = this.ui.grid;
       ctx.beginPath();
       const startX = Math.floor(vis.x0 / step) * step;
       const startY = Math.floor(vis.y0 / step) * step;
@@ -602,7 +643,7 @@
 
       // крупные линии каждые 5 шагов
       const major = step * 5;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.strokeStyle = this.ui.gridMajor;
       ctx.beginPath();
       const mx = Math.floor(vis.x0 / major) * major;
       const my = Math.floor(vis.y0 / major) * major;

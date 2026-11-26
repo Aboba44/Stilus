@@ -44,6 +44,50 @@
     return noise2(x, y, seed) * 0.62 + noise2(x * 2.07, y * 2.07, seed + 17) * 0.26 + noise2(x * 4.11, y * 4.11, seed + 43) * 0.12;
   }
 
+  /**
+   * Билинейная выборка бесшовной текстуры. Текстуры нормализуются к степени
+   * двойки (512×512), поэтому вместо дорогого % можно брать битовую маску.
+   */
+  function sampleTexture(tex, x, y, mul, out) {
+    const tw = tex.w;
+    const th = tex.h;
+    const maskX = tw - 1;
+    const maskY = th - 1;
+    const u = x * mul;
+    const v = y * mul;
+    const fx0 = Math.floor(u);
+    const fy0 = Math.floor(v);
+    const fx = u - fx0;
+    const fy = v - fy0;
+    const ix = fx0 & maskX;
+    const iy = fy0 & maskY;
+    const ix1 = (ix + 1) & maskX;
+    const iy1 = (iy + 1) & maskY;
+    const d = tex.data;
+    const i00 = (iy * tw + ix) << 2;
+    const i10 = (iy * tw + ix1) << 2;
+    const i01 = (iy1 * tw + ix) << 2;
+    const i11 = (iy1 * tw + ix1) << 2;
+    for (let c = 0; c < 3; c++) {
+      const a = d[i00 + c] + (d[i10 + c] - d[i00 + c]) * fx;
+      const b = d[i01 + c] + (d[i11 + c] - d[i01 + c]) * fx;
+      out[c] = a + (b - a) * fy;
+    }
+    const a = d[i00 + 3] + (d[i10 + 3] - d[i00 + 3]) * fx;
+    const b = d[i01 + 3] + (d[i11 + 3] - d[i01 + 3]) * fx;
+    out[3] = a + (b - a) * fy;
+  }
+
+  function blendChannel(base, tex, mode) {
+    if (mode === 'mix') return tex;
+    if (mode === 'overlay') {
+      const b = base / 255;
+      const t = tex / 255;
+      return (b < 0.5 ? 2 * b * t : 1 - 2 * (1 - b) * (1 - t)) * 255;
+    }
+    return (base * tex) / 255;
+  }
+
   // -------------------------------------------------------- преобразование
   // расстояний (Felzenszwalb & Huttenlocher).
 
@@ -78,10 +122,10 @@
   // -------------------------------------------------------------- палитры
 
   const PRESETS = [
-    { id: 'parchment', name: 'Пергамент', land: '#d9c9a2', sea: '#5f8492', coast: '#5a472f', veg: '#c3b184', shore: 34 },
-    { id: 'emerald', name: 'Изумруд', land: '#b6cba3', sea: '#3f7f92', coast: '#3c4a37', veg: '#8fa87c', shore: 28 },
-    { id: 'ash', name: 'Пепел', land: '#bab4a6', sea: '#4c5a68', coast: '#3a362f', veg: '#a49d8d', shore: 44 },
-    { id: 'ink', name: 'Тушь', land: '#e7e2d4', sea: '#2f3f4a', coast: '#1c2228', veg: '#d6d0c0', shore: 22 }
+    { id: 'parchment', name: 'Пергамент', land: '#d9c9a2', sea: '#5f8492', coast: '#5a472f', veg: '#c3b184', frame: '#dcc8a0', shore: 34 },
+    { id: 'emerald', name: 'Изумруд', land: '#b6cba3', sea: '#3f7f92', coast: '#3c4a37', veg: '#8fa87c', frame: '#c6d2b4', shore: 28 },
+    { id: 'ash', name: 'Пепел', land: '#bab4a6', sea: '#4c5a68', coast: '#3a362f', veg: '#a49d8d', frame: '#c2beb2', shore: 44 },
+    { id: 'ink', name: 'Тушь', land: '#e7e2d4', sea: '#2f3f4a', coast: '#1c2228', veg: '#d6d0c0', frame: '#d8d1c0', shore: 22 }
   ];
 
   function hexToRgb(hex) {
@@ -117,6 +161,11 @@
       /** Слои сгенерированного мира: height/biome/shade/river + параметры. */
       this.world = null;
 
+      // Оформление: текстуры и атмосфера. Цвета живут в palette.
+      const A = window.AF && window.AF.Appearance;
+      this.style = A ? A.normalizeMapStyle() : { textureScale: 512, textureStrength: 0.65, textureBlend: 'multiply', ragged: 0, grain: 0, vignette: 0 };
+      this.textures = { land: null, water: null };
+
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
 
@@ -135,25 +184,49 @@
       const sea = hexToRgb(p.sea);
       const coast = hexToRgb(p.coast);
       const veg = p.veg ? hexToRgb(p.veg) : shade(land, -0.12);
+      // Пользователь может переопределить любой производный цвет. Если поле
+      // не задано, работает прежняя формула от основного цвета.
+      const pick = (key, fallback) => (typeof p[key] === 'string' ? hexToRgb(p[key]) : fallback);
       this.colors = {
-        landLo: shade(land, -0.22),
+        landLo: pick('landLo', shade(land, -0.22)),
         landMid: land,
-        landHi: shade(land, 0.13),
-        landDry: shade(land, 0.06),
+        landHi: pick('landHi', shade(land, 0.13)),
+        landDry: pick('landDry', shade(land, 0.06)),
         veg,
-        seaDeep: shade(sea, -0.1),
-        seaShallow: shade(sea, 0.02),
-        seaFoam: shade(sea, 0.26),
-        seaShadow: shade(sea, -0.3),
-        river: shade(sea, -0.34),
+        seaDeep: pick('seaDeep', shade(sea, -0.1)),
+        seaShallow: pick('seaShallow', shade(sea, 0.02)),
+        seaFoam: pick('seaFoam', shade(sea, 0.26)),
+        seaShadow: pick('seaShadow', shade(sea, -0.3)),
+        river: pick('river', shade(sea, -0.34)),
         coast,
-        shadow: shade(land, -0.45)
+        shadow: pick('shadow', shade(land, -0.45))
       };
     }
 
     setPalette(palette) {
       this.palette = Object.assign({}, palette);
       this.rebuildColors();
+    }
+
+    /** Атмосфера и параметры текстур. Не трогает SDF и мир. */
+    setStyle(style) {
+      const A = window.AF && window.AF.Appearance;
+      this.style = A ? A.normalizeMapStyle(style) : Object.assign({}, style);
+    }
+
+    setTexture(kind, texture) {
+      if (kind !== 'land' && kind !== 'water') return;
+      if (!this.textures) this.textures = { land: null, water: null };
+      const ok = texture && texture.data && texture.w && texture.h &&
+        (texture.w & (texture.w - 1)) === 0 && (texture.h & (texture.h - 1)) === 0;
+      this.textures[kind] = ok ? texture : null;
+    }
+
+    setTextures(textures) {
+      this.textures = { land: null, water: null };
+      if (!textures) return;
+      this.setTexture('land', textures.land);
+      this.setTexture('water', textures.water);
     }
 
     // --------------------------------------------------------------- рендер
@@ -352,22 +425,30 @@
       const sh = this.sdfH;
       const half = this.SDF_STRIDE;
 
-      const lLo = c.landLo;
+      const A = window.AF && window.AF.Appearance;
+      const style = this.style || {};
+      const tearAmp = A ? A.tearAmount(style.ragged, W, H) : 0;
+      const grainAmt = clamp((style.grain || 0) / 100, 0, 1);
+      const vignette = clamp((style.vignette || 0) / 100, 0, 1);
+      const texScale = style.textureScale || 512;
+      const texStrength = clamp(style.textureStrength == null ? 0 : style.textureStrength, 0, 1);
+      const texBlend = style.textureBlend || 'multiply';
+      const landTex = this.textures && this.textures.land;
+      const waterTex = this.textures && this.textures.water;
+      const landMul = landTex ? landTex.w / texScale : 0;
+      const waterMul = waterTex ? waterTex.w / texScale : 0;
+      const texSample = [0, 0, 0, 0];
+      const vignetteW = Math.max(1, Math.min(W, H) * 0.09);
+
       const lMid = c.landMid;
-      const lHi = c.landHi;
-      const lDry = c.landDry;
       const sDeep = c.seaDeep;
       const sShallow = c.seaShallow;
       const sFoam = c.seaFoam;
       const sShadow = c.seaShadow;
       const coast = c.coast;
-      const veg = c.veg;
       const shadow = c.shadow;
       const riverCol = c.river;
 
-      const lr = lHi[0] - lLo[0];
-      const lg = lHi[1] - lLo[1];
-      const lb = lHi[2] - lLo[2];
       const shoreInv = 1 / shoreW;
       const maxHx = sw - 1.002;
       const maxHy = sh - 1.002;
@@ -381,6 +462,13 @@
           const x = wx0 + ox * stride;
           const mx = clamp(Math.round(x), 0, W - 1);
           const i = rowM + mx;
+          const p = (oy * outW + ox) << 2;
+
+          // --- рваный край: пиксель за контуром листа просто прозрачен
+          if (tearAmp > 0 && A && A.isTornOut(x, y, W, H, tearAmp, seed)) {
+            data[p + 3] = 0;
+            continue;
+          }
 
           // билинейная выборка поля расстояний
           let hx = x / half;
@@ -410,6 +498,17 @@
           let g = sDeep[1] + (sShallow[1] - sDeep[1]) * shallowW;
           let b = sDeep[2] + (sShallow[2] - sDeep[2]) * shallowW;
 
+          // текстура воды ложится на базовый градиент, а прибой и тень — поверх
+          if (waterTex && texStrength > 0) {
+            sampleTexture(waterTex, x, y, waterMul, texSample);
+            const ta = (texSample[3] / 255) * texStrength;
+            if (ta > 0) {
+              r += (blendChannel(r, texSample[0], texBlend) - r) * ta;
+              g += (blendChannel(g, texSample[1], texBlend) - g) * ta;
+              b += (blendChannel(b, texSample[2], texBlend) - b) * ta;
+            }
+          }
+
           if (d < 0 && d > -2.2 * Math.max(1, stride * 0.5)) {
             const w = 2.2 * Math.max(1, stride * 0.5);
             const foam = (1 + d / w) * 0.3;
@@ -426,10 +525,11 @@
             b += (sShadow[2] - b) * t;
           }
 
-          // рябь воды
+          // рябь воды; «зерно» добавляет ей бумажной шероховатости
           const wn = noise2(x * 0.0042, y * 0.0042, seed + 3);
           const wn2 = noise2(x * 0.011 + 31.7, y * 0.011 - 12.3, seed + 11);
-          const ws = ((wn - 0.5) * 14 + (wn2 - 0.5) * 8) * (0.45 + shallowW * 0.55);
+          const ws = ((wn - 0.5) * 14 + (wn2 - 0.5) * 8) *
+            (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
           r += ws;
           g += ws;
           b += ws;
@@ -441,52 +541,30 @@
               let lr0;
               let lg0;
               let lb0;
-              const hg = world ? world.height[i] : -1;
 
-              if (world && hg > 0) {
-                const sh = world.shade ? world.shade[i] * (1 / 128) : 1;
-                lr0 = lMid[0] * sh;
-                lg0 = lMid[1] * sh;
-                lb0 = lMid[2] * sh;
-                const grain0 = (hash2(mx, my, seed + 7) - 0.5) * 4;
-                lr0 += grain0;
-                lg0 += grain0;
-                lb0 += grain0;
-              } else {
-                const nm = fbm2(x * 0.0105, y * 0.0105, seed + 31);
-                const nMid = nm < 0.5 ? nm * 1.2 : 1 - (1 - nm) * 1.2;
-                const nMacro = noise2(x * 0.0032, y * 0.0032, seed + 61);
-                const nFine = noise2(x * 0.09, y * 0.09, seed + 83);
+              // Одна ветка на всю сушу: цвет палитры плюс едва заметное зерно.
+              // Сгенерированная земля и мазок кистью выглядят одинаково — иначе
+              // на стыке видно шов. Рельеф мира (world.shade) входит множителем;
+              // пока генератор держит его ровным, это просто 1.
+              const wShade = world && world.shade ? world.shade[i] / 128 : 1;
+              lr0 = lMid[0] * wShade;
+              lg0 = lMid[1] * wShade;
+              lb0 = lMid[2] * wShade;
 
-                lr0 = lLo[0] + lr * nMid;
-                lg0 = lLo[1] + lg * nMid;
-                lb0 = lLo[2] + lb * nMid;
+              const grain = (hash2(mx, my, seed + 7) - 0.5) * (4 + grainAmt * 26);
+              lr0 += grain;
+              lg0 += grain;
+              lb0 += grain;
 
-                let pv = (nMacro - 0.46) * 2.2;
-                pv = pv < 0 ? 0 : pv > 1 ? 1 : pv;
-                pv *= 0.32;
-                lr0 += (veg[0] - lr0) * pv;
-                lg0 += (veg[1] - lg0) * pv;
-                lb0 += (veg[2] - lb0) * pv;
-
-                const nMid2 = noise2(x * 0.028 + 3.3, y * 0.028 - 6.1, seed + 97);
-                const fine = 1 + (nFine - 0.5) * 0.1 + (nMid2 - 0.5) * 0.09;
-                lr0 *= fine;
-                lg0 *= fine;
-                lb0 *= fine;
-
-                if (d < 3.2 * Math.max(1, stride)) {
-                  const w = 3.2 * Math.max(1, stride);
-                  const t = (1 - d / w) * 0.18;
-                  lr0 += (lDry[0] - lr0) * t;
-                  lg0 += (lDry[1] - lg0) * t;
-                  lb0 += (lDry[2] - lb0) * t;
+              // текстура суши поверх базового цвета, до береговой тени и рек
+              if (landTex && texStrength > 0) {
+                sampleTexture(landTex, x, y, landMul, texSample);
+                const ta = (texSample[3] / 255) * texStrength;
+                if (ta > 0) {
+                  lr0 += (blendChannel(lr0, texSample[0], texBlend) - lr0) * ta;
+                  lg0 += (blendChannel(lg0, texSample[1], texBlend) - lg0) * ta;
+                  lb0 += (blendChannel(lb0, texSample[2], texBlend) - lb0) * ta;
                 }
-
-                const grain = (hash2(mx, my, seed + 7) - 0.5) * 6;
-                lr0 += grain;
-                lg0 += grain;
-                lb0 += grain;
               }
 
               if (d < 22) {
@@ -522,7 +600,18 @@
             b += (coast[2] - b) * t;
           }
 
-          const p = (oy * outW + ox) << 2;
+          // --- виньетка по краям листа
+          if (vignette > 0) {
+            const ex = Math.max(0, Math.min(x, W - 1 - x));
+            const ey = Math.max(0, Math.min(y, H - 1 - y));
+            const e = Math.min(ex, ey);
+            const t = 1 - Math.min(1, e / vignetteW);
+            const f = 1 - vignette * 0.55 * t * t;
+            r *= f;
+            g *= f;
+            b *= f;
+          }
+
           data[p] = r;
           data[p + 1] = g;
           data[p + 2] = b;

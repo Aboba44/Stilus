@@ -43,24 +43,28 @@ global.document = {
   }
 };
 
-for (const file of ['mapdoc.js', 'worldgen.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 
-const { MapDoc, PRESETS, WorldGen } = global.window.AF;
+const { MapDoc, PRESETS, WorldGen, WorldTypes } = global.window.AF;
+
+// Тип мира задаёт рекомендованные параметры, как это делает интерфейс:
+// явные аргументы командной строки их перекрывают.
+const worldType = process.env.WORLD_TYPE || 'clusters';
+const preset = WorldTypes[worldType] || WorldTypes.clusters;
 
 const out = process.argv[2] || path.join(root, 'shots', 'gen.png');
 const w = Number(process.argv[3] || 1200);
 const h = Number(process.argv[4] || 800);
 const seed = Number(process.argv[5] || 20261124);
-const landShare = Number(process.argv[6] || 0.3);
-const continents = Number(process.argv[7] || 3);
-const plates = Number(process.argv[8] || 8);
-const islands = Number(process.argv[9] || 0.5);
-const coast = Number(process.argv[10] || 0.6);
-const rivers = Number(process.argv[11] || 0.6);
-const clusters = Number(process.env.CLUSTERS || 3);
-const worldType = process.env.WORLD_TYPE || 'clusters';
+const landShare = Number(process.argv[6] || preset.land / 100);
+const continents = Number(process.argv[7] || preset.continents);
+const plates = Number(process.argv[8] || 10);
+const islands = Number(process.argv[9] || 0.55);
+const coast = Number(process.argv[10] || 0.65);
+const rivers = Number(process.argv[11] || 0.4);
+const clusters = Number(process.env.CLUSTERS || preset.clusters);
 
 (async () => {
   const t0 = Date.now();

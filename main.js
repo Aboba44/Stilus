@@ -5,10 +5,21 @@ const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const zlib = require('zlib');
+const crypto = require('crypto');
 
 const APP_NAME = 'Atlas Forge';
 const MAP_EXT = 'wmap';
 const APP_ID = 'org.atlasforge.app';
+
+// Тестовый профиль: не трогает настоящие настройки пользователя.
+// Должно стоять до первого app.getPath('userData').
+if (process.env.ATLAS_USER_DATA) {
+  try {
+    app.setPath('userData', path.resolve(process.env.ATLAS_USER_DATA));
+  } catch (err) {
+    console.error('Не удалось задать тестовый userData:', err.message);
+  }
+}
 
 // Иначе Windows показывает окно без значка в панели задач и путает группы окон.
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
@@ -88,12 +99,97 @@ function settingsPath() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+function themePath() {
+  return path.join(app.getPath('userData'), 'theme.json');
+}
+
 function readSettings() {
   try {
     return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
   } catch {
     return {};
   }
+}
+
+function readTheme() {
+  try {
+    return JSON.parse(fs.readFileSync(themePath(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeTheme(theme) {
+  try {
+    fs.mkdirSync(path.dirname(themePath()), { recursive: true });
+    fs.writeFileSync(themePath(), JSON.stringify(theme), 'utf8');
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить тему:', err.message);
+    return false;
+  }
+}
+
+function appearancePath() {
+  return path.join(app.getPath('userData'), 'appearance.json');
+}
+
+function readAppearance() {
+  try {
+    return JSON.parse(fs.readFileSync(appearancePath(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeAppearance(appearance) {
+  try {
+    fs.mkdirSync(path.dirname(appearancePath()), { recursive: true });
+    fs.writeFileSync(appearancePath(), JSON.stringify(appearance), 'utf8');
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить оформление:', err.message);
+    return false;
+  }
+}
+
+// ------------------------------------------------- личная библиотека текстур
+
+function texturesDir() {
+  return ensureDir(path.join(app.getPath('userData'), 'textures'));
+}
+
+function textureIndexPath() {
+  return path.join(texturesDir(), 'index.json');
+}
+
+function readTextureIndex() {
+  try {
+    const list = JSON.parse(fs.readFileSync(textureIndexPath(), 'utf8'));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTextureIndex(list) {
+  try {
+    fs.writeFileSync(textureIndexPath(), JSON.stringify(list, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Не удалось сохранить индекс текстур:', err.message);
+  }
+}
+
+function textureMime(ext) {
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+function textureDataUrl(file) {
+  const data = fs.readFileSync(file);
+  const ext = path.extname(file).slice(1).toLowerCase();
+  return `data:${textureMime(ext)};base64,${data.toString('base64')}`;
 }
 
 function writeSettings(patch) {
@@ -231,6 +327,8 @@ function buildMenu() {
         { label: 'Вписать карту', accelerator: 'CmdOrCtrl+0', click: () => send('menu:action', 'zoom-fit') },
         { type: 'separator' },
         { label: 'Сетка', accelerator: 'CmdOrCtrl+G', click: () => send('menu:action', 'toggle-grid') },
+        { type: 'separator' },
+        { label: 'Оформление…', accelerator: 'CmdOrCtrl+,', click: () => send('menu:action', 'open-customize') },
         { type: 'separator' },
         { label: 'Инструменты разработчика', accelerator: 'F12', role: 'toggleDevTools' }
       ]
@@ -437,6 +535,189 @@ ipcMain.handle('assets:read', async (_e, file) => {
   return { ok: true, dataUrl: `data:${mime};base64,${data.toString('base64')}` };
 });
 
+// ---------------------------------------------------- IPC: текстура оформления
+
+ipcMain.handle('texture:choose', async () => {
+  // В тестовом режиме диалог заменяется файлом texture.png — как и карты.
+  const fixed = fixedPath('texture.png');
+  let file;
+  if (fixed && fs.existsSync(fixed)) {
+    file = fixed;
+  } else {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Текстура для карты или интерфейса',
+      filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      properties: ['openFile']
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+    file = res.filePaths[0];
+  }
+  try {
+    const stat = await fsp.stat(file);
+    if (stat.size > 20 * 1024 * 1024) {
+      return { ok: false, error: 'Файл больше 20 МБ — выберите текстуру поменьше' };
+    }
+    const data = await fsp.readFile(file);
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const mime = ext === 'png' ? 'image/png'
+      : ext === 'webp' ? 'image/webp'
+        : ext === 'bmp' ? 'image/bmp'
+          : 'image/jpeg';
+    return {
+      ok: true,
+      name: path.basename(file),
+      dataUrl: `data:${mime};base64,${data.toString('base64')}`
+    };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+// ------------------------------------------------------- IPC: тема интерфейса
+
+ipcMain.handle('theme:get', () => readTheme());
+
+ipcMain.handle('theme:set', (_e, theme) => {
+  if (!theme || typeof theme !== 'object') return false;
+  let json;
+  try {
+    json = JSON.stringify(theme);
+  } catch {
+    return false;
+  }
+  if (json.length > 4_000_000) return false;
+  return writeTheme(theme);
+});
+
+// ---------------------------------------------------- IPC: библиотека текстур
+
+ipcMain.handle('textures:list', () => {
+  const dir = texturesDir();
+  const indexed = readTextureIndex();
+  const items = [];
+  for (const item of indexed) {
+    if (!item || typeof item.id !== 'string' || typeof item.file !== 'string') continue;
+    const full = path.join(dir, path.basename(item.file));
+    if (!fs.existsSync(full)) continue;
+    try {
+      items.push({
+        id: item.id,
+        name: String(item.name || 'Текстура'),
+        file: path.basename(item.file),
+        width: Number(item.width) || 512,
+        height: Number(item.height) || 512,
+        addedAt: item.addedAt || null,
+        dataUrl: textureDataUrl(full)
+      });
+    } catch {
+      /* битый файл пропускаем */
+    }
+  }
+  if (items.length !== indexed.length) {
+    writeTextureIndex(items.map(({ dataUrl, ...rest }) => rest));
+  }
+  return { dir, items };
+});
+
+ipcMain.handle('textures:save', (_e, payload) => {
+  if (!payload || typeof payload.dataUrl !== 'string') return { ok: false, error: 'Нет текстуры' };
+  const match = /^data:image\/(png|jpe?g|webp);base64,([a-z0-9+/=\s]+)$/i.exec(payload.dataUrl);
+  if (!match) return { ok: false, error: 'Неподдерживаемый формат' };
+  let buf;
+  try {
+    buf = Buffer.from(match[2], 'base64');
+  } catch {
+    return { ok: false, error: 'Не удалось прочитать текстуру' };
+  }
+  if (!buf.length || buf.length > 4 * 1024 * 1024) {
+    return { ok: false, error: 'Текстура пустая или больше 4 МБ' };
+  }
+
+  const id = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
+  const dir = texturesDir();
+  const index = readTextureIndex();
+  const existing = index.find((item) => item && item.id === id);
+  if (existing) {
+    const full = path.join(dir, path.basename(existing.file));
+    if (fs.existsSync(full)) {
+      return {
+        ok: true,
+        duplicate: true,
+        item: {
+          id,
+          name: String(existing.name || 'Текстура'),
+          width: Number(existing.width) || 512,
+          height: Number(existing.height) || 512,
+          addedAt: existing.addedAt || null,
+          dataUrl: textureDataUrl(full)
+        }
+      };
+    }
+  }
+
+  const ext = match[1].toLowerCase() === 'png' ? 'png'
+    : match[1].toLowerCase() === 'webp' ? 'webp' : 'jpg';
+  const file = `${id}.${ext}`;
+  const name = String(payload.name || 'Текстура')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .trim()
+    .slice(0, 80) || 'Текстура';
+  try {
+    fs.writeFileSync(path.join(dir, file), buf);
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+  const item = {
+    id,
+    name,
+    file,
+    width: Number(payload.width) || 512,
+    height: Number(payload.height) || 512,
+    addedAt: new Date().toISOString()
+  };
+  const next = [item].concat(index.filter((it) => it && it.id !== id));
+  writeTextureIndex(next);
+  return { ok: true, duplicate: false, item: { ...item, dataUrl: payload.dataUrl } };
+});
+
+ipcMain.handle('textures:delete', (_e, id) => {
+  if (typeof id !== 'string') return { ok: false };
+  const dir = texturesDir();
+  const index = readTextureIndex();
+  const item = index.find((it) => it && it.id === id);
+  if (item && item.file) {
+    try {
+      fs.unlinkSync(path.join(dir, path.basename(item.file)));
+    } catch {
+      /* файла уже нет */
+    }
+  }
+  writeTextureIndex(index.filter((it) => !it || it.id !== id));
+  return { ok: true };
+});
+
+ipcMain.handle('textures:reveal', async () => {
+  const dir = texturesDir();
+  await shell.openPath(dir);
+  return dir;
+});
+
+// ------------------------------------------- IPC: последнее оформление карты
+
+ipcMain.handle('appearance:get', () => readAppearance());
+
+ipcMain.handle('appearance:set', (_e, appearance) => {
+  if (!appearance || typeof appearance !== 'object') return false;
+  let json;
+  try {
+    json = JSON.stringify(appearance);
+  } catch {
+    return false;
+  }
+  if (json.length > 8_000_000) return false;
+  return writeAppearance(appearance);
+});
+
 // -------------------------------------------------------------- настройки
 
 ipcMain.handle('settings:favorites', () => {
@@ -450,6 +731,27 @@ ipcMain.handle('settings:favorites:set', (_e, list) => {
     : [];
   writeSettings({ favorites: clean });
   return clean;
+});
+
+// Последние настройки «Новой карты»: лист, тип мира, слои. Держим их рядом
+// с избранным — это такая же память интерфейса, а не данные карты.
+ipcMain.handle('settings:newmap', () => {
+  const saved = readSettings().newMap;
+  return saved && typeof saved === 'object' ? saved : null;
+});
+
+ipcMain.handle('settings:newmap:set', (_e, options) => {
+  if (!options || typeof options !== 'object') return false;
+  try {
+    const json = JSON.stringify(options);
+    // защита от случайно раздутого файла настроек
+    if (json.length > 4000) return false;
+    writeSettings({ newMap: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить настройки новой карты:', err.message);
+    return false;
+  }
 });
 
 // ---------------------------------------------------------------- lifecycle

@@ -77,8 +77,8 @@ function makeDoc(width, height) {
     })
   };
 
-  // генератор живёт в worldgen.js, документ — в mapdoc.js; грузим оба
-  for (const file of ['mapdoc.js', 'worldgen.js']) {
+  // генератор живёт в worldgen.js, документ — в mapdoc.js; оформление — в appearance.js
+  for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js']) {
     const code = fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8');
     vm.runInThisContext(code, { filename: file });
   }

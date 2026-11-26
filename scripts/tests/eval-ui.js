@@ -12,14 +12,17 @@
   };
   const out = {};
 
-  // 1. стартовый экран: только размер листа, без дубля ползунков генератора
+  // 1. стартовый экран — единственное место создания мира: ползунки только
+  //    здесь, в правой панели их нет, кнопки «Сгенерировать мир» тоже
   const startEl = document.getElementById('start-screen');
   out.startVisible = !startEl.hidden;
   out.sizeOptions = document.querySelectorAll('#start-sizes .size-option').length;
+  out.aspectOptions = document.querySelectorAll('#start-aspects .chip').length;
+  out.typeOptions = document.querySelectorAll('#world-types .type-option').length;
   out.startGenInputs = document.querySelectorAll('#start-screen [data-gen]').length;
   out.panelGenInputs = document.querySelectorAll('.panel [data-gen]').length;
   out.generateButtons = document.querySelectorAll('[data-action="generate-world"]').length;
-  out.startSummary = document.getElementById('start-gen-summary').textContent.slice(0, 40);
+  out.startSummary = document.getElementById('sheet-note').textContent.slice(0, 40);
 
   document.querySelectorAll('#start-sizes .size-option')[0].click();
   document.getElementById('start-create').click();
@@ -28,8 +31,8 @@
   await idle(120000);
   out.metaSize = document.getElementById('meta-size').textContent;
   out.metaWorld = document.getElementById('meta-world').textContent;
+  out.metaSeed = document.getElementById('meta-seed').textContent;
   out.dirty = document.getElementById('status-dirty').textContent;
-  out.genSummary = document.getElementById('gen-summary').textContent;
 
   // 2. символы: выбор плитки включает инструмент «Символ»
   out.assetTiles = document.querySelectorAll('.asset-tile').length;

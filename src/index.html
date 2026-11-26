@@ -55,6 +55,11 @@
         <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
         <span>Сдвиг</span>
       </button>
+      <div class="toolbar-sep" aria-hidden="true"></div>
+      <button class="tool tool-util" data-action="open-customize" title="Оформление карты и интерфейса (O)">
+        <svg viewBox="0 0 24 24"><path d="M12 3.1c-4.9 0-8.8 3.7-8.8 8.2 0 4.1 3.1 6.9 6.3 6.9 1.6 0 2.4-.9 2.4-2 0-.7-.3-1.1-.3-1.8 0-1 .8-1.8 1.9-1.8h1.3c2.7 0 4.9-1.9 4.9-4.6 0-2.8-3.1-4.9-7.7-4.9zM7.2 10.5a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm3.2-3a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm4.3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm2.4 3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6z"/></svg>
+        <span>Оформление</span>
+      </button>
     </aside>
 
     <section class="stage" id="stage">
@@ -63,37 +68,6 @@
     </section>
 
     <aside class="panel">
-      <section class="panel-block">
-        <details class="disclosure" id="gen-section">
-          <summary>
-            <span class="disclosure-head">
-              <span class="disclosure-title">Генератор мира</span>
-              <span class="disclosure-hint" id="gen-summary">25% суши · 3×5 материков</span>
-            </span>
-            <span class="chevron" aria-hidden="true"></span>
-          </summary>
-          <div class="disclosure-body">
-            <label class="field"><span>Тип мира</span>
-              <select id="world-type" class="world-type">
-                <option value="clusters" selected>Континентальные скопления</option>
-                <option value="archipelago">Архипелаг</option>
-                <option value="supercontinent">Сверхконтинент</option>
-                <option value="twoContinents">Два континента</option>
-              </select>
-            </label>
-            <label class="field"><span>Суша <b data-gen-val="land">30%</b></span><input type="range" data-gen="land" min="12" max="55" step="1" value="30" /></label>
-            <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
-            <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
-            <label class="field"><span>Литосферные плиты <b data-gen-val="plates">8</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="8" /></label>
-            <label class="field"><span>Острова <b data-gen-val="islands">50%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="50" /></label>
-            <label class="field"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="10" max="100" step="1" value="65" /></label>
-            <label class="field"><span>Реки <b data-gen-val="rivers">60%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="60" /></label>
-            <p class="panel-note">Материки вырастают из групп континентальных плит; сближение плит даёт хребты, расхождение — рифты.</p>
-          </div>
-        </details>
-        <button class="btn btn-accent btn-wide btn-gen" data-action="generate-world" title="Новый мир по текущим параметрам (каждый клик — новый seed)">Сгенерировать мир</button>
-      </section>
-
       <section class="panel-block">
         <h3>Кисть</h3>
         <label class="field">
@@ -107,20 +81,6 @@
         <label class="field">
           <span>Мягкость <b id="soft-val">60%</b></span>
           <input type="range" id="brush-soft" min="0" max="100" step="1" value="60" />
-        </label>
-      </section>
-
-      <section class="panel-block">
-        <h3>Стиль карты</h3>
-        <div class="swatches" id="preset-list"></div>
-        <div class="color-row">
-          <label class="color-field"><input type="color" id="col-land" /><span>Суша</span></label>
-          <label class="color-field"><input type="color" id="col-sea" /><span>Море</span></label>
-          <label class="color-field"><input type="color" id="col-coast" /><span>Берег</span></label>
-        </div>
-        <label class="field">
-          <span>Ширина отмели <b id="shore-val">48</b></span>
-          <input type="range" id="shore-width" min="0" max="200" step="2" value="48" />
         </label>
       </section>
 
@@ -159,9 +119,11 @@
         <dl>
           <div><dt>Размер</dt><dd id="meta-size">—</dd></div>
           <div><dt>Мир</dt><dd id="meta-world">вручную</dd></div>
+          <div><dt>Seed</dt><dd id="meta-seed">—</dd></div>
           <div><dt>Символов</dt><dd id="meta-stamps">0</dd></div>
           <div><dt>История</dt><dd id="meta-history">0</dd></div>
         </dl>
+        <p class="panel-note">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
       </section>
     </aside>
   </main>
@@ -206,21 +168,148 @@
     </div>
   </div>
 
+  <div class="customize" id="customize-modal" hidden>
+    <div class="cust-card" role="dialog" aria-modal="true" aria-label="Оформление">
+      <header class="browser-head cust-head">
+        <div class="browser-title cust-title">
+          <span class="browser-title-row">
+            <span class="disclosure-title">Оформление</span>
+            <span class="hint">ателье Atlas Forge</span>
+          </span>
+          <span class="browser-sub">Карта и интерфейс настраиваются отдельно: стиль карты хранится в файле карты, оформление программы — в приложении.</span>
+        </div>
+        <div class="cust-head-badge" id="cust-head-badge">Карта</div>
+        <button class="icon-btn" data-action="close-customize" title="Закрыть (Esc)">✕</button>
+      </header>
+      <div class="cust-body">
+        <aside class="cust-nav" id="cust-nav">
+          <div class="cust-nav-caption">Оформление</div>
+          <button class="cust-nav-item active" data-cust-tab="map">
+            <span class="cust-nav-icon" aria-hidden="true">◈</span>
+            <span class="cust-nav-text"><b>Карта</b><small>Текстуры, цвета, атмосфера</small></span>
+          </button>
+          <button class="cust-nav-item" data-cust-tab="ui">
+            <span class="cust-nav-icon" aria-hidden="true">▤</span>
+            <span class="cust-nav-text"><b>Интерфейс</b><small>Цвета и текстура меню</small></span>
+          </button>
+          <button class="cust-nav-item" data-cust-tab="library">
+            <span class="cust-nav-icon" aria-hidden="true">▦</span>
+            <span class="cust-nav-text"><b>Библиотека</b><small>Мои текстуры</small></span>
+          </button>
+          <div class="cust-nav-caption">Сброс</div>
+          <button class="cust-reset" data-cust-reset="map">Сбросить карту</button>
+          <button class="cust-reset" data-cust-reset="ui">Сбросить интерфейс</button>
+          <p class="cust-note">Текстуры карты и текстура меню — разные вещи. Первые едут вместе с картой, вторая — с настройками программы.</p>
+        </aside>
+        <div class="cust-content">
+          <section class="cust-panel" data-cust-panel="map">
+            <div class="cust-section" id="cust-map-presets"></div>
+            <div class="cust-section" id="cust-map-preview"></div>
+            <div class="cust-section" id="cust-map-colors"></div>
+            <div class="cust-section" id="cust-map-textures"></div>
+            <div class="cust-section" id="cust-map-atmosphere"></div>
+          </section>
+          <section class="cust-panel" data-cust-panel="ui" hidden>
+            <div class="cust-section" id="cust-ui-presets"></div>
+            <div class="cust-section" id="cust-ui-colors"></div>
+            <div class="cust-section" id="cust-ui-texture"></div>
+          </section>
+          <section class="cust-panel" data-cust-panel="library" hidden>
+            <div class="cust-section" id="cust-library"></div>
+          </section>
+        </div>
+      </div>
+      <footer class="browser-foot cust-foot">
+        <span id="cust-status">Изменения применяются сразу</span>
+        <span class="cust-foot-actions">
+          <span class="cust-foot-hint">Карта: в файле карты · Интерфейс: в приложении</span>
+          <button class="btn btn-accent" id="cust-done" data-action="close-customize">Готово</button>
+        </span>
+      </footer>
+    </div>
+  </div>
+
   <div class="start" id="start-screen" hidden>
     <div class="start-card">
       <header class="start-head">
         <span class="brand-mark big"></span>
-        <div>
+        <div class="start-title">
           <h1>ATLAS FORGE</h1>
-          <p class="start-sub">Выберите размер листа — мир сгенерируется сразу</p>
+          <p class="start-sub">Лист, мир и слои. Мир создаётся здесь и только здесь — в редакторе его потом не пересоздать.</p>
         </div>
       </header>
 
-      <section class="start-body">
-        <h3>Размер листа</h3>
-        <div class="size-grid" id="start-sizes"></div>
-        <p class="panel-note" id="start-gen-summary">Параметры мира берутся из панели «Генератор мира».</p>
-      </section>
+      <div class="start-body">
+        <section class="start-col start-sheet">
+          <h3>Лист</h3>
+          <div class="sheet-preview" id="sheet-preview"><div class="sheet-rect" id="sheet-rect"></div></div>
+
+          <div class="start-caption">Пропорции</div>
+          <div class="chips" id="start-aspects"></div>
+
+          <div class="start-caption">Размер</div>
+          <div class="chips" id="start-sizes"></div>
+
+          <div class="sheet-dims">
+            <label class="sheet-dim"><span>Ширина</span>
+              <input class="num-input" id="sheet-w" type="number" min="320" max="16384" step="2" inputmode="numeric" spellcheck="false" />
+            </label>
+            <span class="sheet-times">×</span>
+            <label class="sheet-dim"><span>Высота</span>
+              <input class="num-input" id="sheet-h" type="number" min="320" max="16384" step="2" inputmode="numeric" spellcheck="false" />
+            </label>
+            <button class="icon-btn sheet-swap" id="sheet-swap" title="Поменять стороны: альбом ↔ портрет">⇄</button>
+          </div>
+          <label class="check check-lock">
+            <input type="checkbox" id="sheet-lock" />
+            <span>Держать пропорцию при вводе</span>
+          </label>
+
+          <p class="start-note" id="sheet-note"></p>
+
+          <details class="start-fold" id="start-legacy-fold">
+            <summary><span>Готовые размеры</span><span class="chevron" aria-hidden="true"></span></summary>
+            <div class="chips chips-legacy" id="start-legacy"></div>
+          </details>
+        </section>
+
+        <section class="start-col start-world">
+          <h3>Мир</h3>
+          <label class="check start-empty">
+            <input type="checkbox" id="start-empty" />
+            <span>Пустой лист — без генерации</span>
+          </label>
+
+          <div id="world-fields">
+            <div class="type-grid" id="world-types"></div>
+            <p class="start-note" id="world-type-note"></p>
+
+            <div class="start-caption">Что в карте</div>
+            <div class="start-layers" id="start-layers"></div>
+
+            <div class="seed-row">
+              <label class="sheet-dim seed-field"><span>Seed</span>
+                <input class="num-input" id="seed-input" type="number" min="1" max="2147483646" step="1" inputmode="numeric" spellcheck="false" />
+              </label>
+              <button class="icon-btn seed-roll" id="seed-roll" title="Случайный seed">⚂</button>
+            </div>
+
+            <details class="start-fold" id="start-advanced">
+              <summary><span>Расширенные параметры</span><span class="chevron" aria-hidden="true"></span></summary>
+              <div class="start-fold-body">
+                <label class="field"><span>Суша <b data-gen-val="land">25%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="25" /></label>
+                <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
+                <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
+                <label class="field"><span>Литосферные плиты <b data-gen-val="plates">10</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="10" /></label>
+                <label class="field" data-gen-row="islands"><span>Острова <b data-gen-val="islands">55%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="coast"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
+                <label class="field" data-gen-row="rivers"><span>Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
+                <p class="panel-note">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
 
       <footer class="start-actions">
         <button class="btn btn-ghost" id="start-cancel" hidden>← К карте</button>
@@ -231,6 +320,7 @@
     </div>
   </div>
 
+  <script src="js/appearance.js"></script>
   <script src="js/mapdoc.js"></script>
   <script src="js/worldgen.js"></script>
   <script src="js/view.js"></script>

@@ -21,9 +21,22 @@ contextBridge.exposeInMainWorld('api', {
   revealAssets: () => ipcRenderer.invoke('assets:reveal'),
   chooseAssets: () => ipcRenderer.invoke('assets:choose'),
   readAsset: (file) => ipcRenderer.invoke('assets:read', file),
+  chooseTexture: () => ipcRenderer.invoke('texture:choose'),
+  listTextures: () => ipcRenderer.invoke('textures:list'),
+  saveTexture: (payload) => ipcRenderer.invoke('textures:save', payload),
+  deleteTexture: (id) => ipcRenderer.invoke('textures:delete', id),
+  revealTextures: () => ipcRenderer.invoke('textures:reveal'),
+
+  getTheme: () => ipcRenderer.invoke('theme:get'),
+  setTheme: (theme) => ipcRenderer.invoke('theme:set', theme),
+  getAppearance: () => ipcRenderer.invoke('appearance:get'),
+  setAppearance: (appearance) => ipcRenderer.invoke('appearance:set', appearance),
 
   getFavorites: () => ipcRenderer.invoke('settings:favorites'),
   setFavorites: (list) => ipcRenderer.invoke('settings:favorites:set', list),
+
+  getNewMapOptions: () => ipcRenderer.invoke('settings:newmap'),
+  setNewMapOptions: (options) => ipcRenderer.invoke('settings:newmap:set', options),
 
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));

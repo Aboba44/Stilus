@@ -32,23 +32,51 @@
   const WORLD_TYPES = {
     clusters: {
       label: 'Континентальные скопления',
+      hint: 'Три неравные группы материков: в каждой главный материк и спутники.',
       land: 25, clusters: 3, continents: 5,
       massDecay: 0.75, mainSize: 1, islandGain: 1
     },
     archipelago: {
       label: 'Архипелаг',
+      hint: 'Много мелких массивов и островов, крупных материков нет.',
       land: 18, clusters: 5, continents: 6,
       massDecay: 0.9, mainSize: 0.7, islandGain: 1.55
     },
+    twoContinents: {
+      label: 'Два континента',
+      hint: 'Два сопоставимых массива суши и океан между ними.',
+      land: 30, clusters: 2, continents: 4,
+      massDecay: 0.95, mainSize: 1.15, islandGain: 0.9
+    },
     supercontinent: {
       label: 'Сверхконтинент',
+      hint: 'Одно скопление с крупным ядром: почти вся суша — один массив.',
       land: 42, clusters: 1, continents: 6,
       massDecay: 1, mainSize: 1.45, islandGain: 0.6
     },
-    twoContinents: {
-      label: 'Два континента',
-      land: 30, clusters: 2, continents: 4,
-      massDecay: 0.95, mainSize: 1.15, islandGain: 0.9
+    pangaea: {
+      label: 'Пангея',
+      hint: 'Единый сплошной материк с заливами, внутренними морями и редкими островами.',
+      land: 44, clusters: 1, continents: 3,
+      massDecay: 1, mainSize: 1.8, islandGain: 0.35
+    },
+    threeEqual: {
+      label: 'Три равных',
+      hint: 'Три одинаковых по весу материка — без главного и без мелкоты.',
+      land: 28, clusters: 3, continents: 3,
+      massDecay: 1, mainSize: 1.1, islandGain: 0.85
+    },
+    shattered: {
+      label: 'Раздробленный',
+      hint: 'Много средних материков: ни один не больше остальных.',
+      land: 32, clusters: 5, continents: 7,
+      massDecay: 1, mainSize: 1, islandGain: 0.8
+    },
+    ocean: {
+      label: 'Мир-океан',
+      hint: 'Почти всё — вода: редкие острова, атоллы и мелкие архипелаги.',
+      land: 9, clusters: 5, continents: 6,
+      massDecay: 1, mainSize: 0.5, islandGain: 2.2
     }
   };
 
@@ -897,8 +925,9 @@
       height[i] = clamp(height[i] * 0.88 + macro * 0.12, 0.004, 1);
     }
 
-    // Суша рендерится ровным цветом палитры: подсветку рельефа не считаем,
-    // горы будут спрайтами. Массив оставляем для совместимости формата.
+    // Подсветку рельефа не считаем: суша рисуется ровным цветом палитры — так же,
+    // как мазок кистью, иначе на стыке виден шов. Массив держим ровным для
+    // совместимости формата и будущего рельефа.
     const shade = new Uint8Array(N).fill(128);
 
     // ------------------------------------------------- 5. реки и озёра
