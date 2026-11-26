@@ -26,6 +26,10 @@
       <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)">↷</button>
       <span class="divider"></span>
       <button class="icon-btn" data-action="toggle-grid" title="Сетка (G)" id="grid-toggle" aria-pressed="true">#</button>
+      <button class="btn btn-plates" data-action="toggle-plates" title="Показывать литосферные плиты (P)" id="plates-toggle" aria-pressed="false">
+        <span class="plates-mark" aria-hidden="true">◈</span>
+        <span>Плиты</span>
+      </button>
     </div>
   </header>
 
@@ -69,6 +73,14 @@
             <span class="chevron" aria-hidden="true"></span>
           </summary>
           <div class="disclosure-body">
+            <label class="field"><span>Тип мира</span>
+              <select id="world-type" class="world-type">
+                <option value="clusters" selected>Континентальные скопления</option>
+                <option value="archipelago">Архипелаг</option>
+                <option value="supercontinent">Сверхконтинент</option>
+                <option value="twoContinents">Два континента</option>
+              </select>
+            </label>
             <label class="field"><span>Суша <b data-gen-val="land">30%</b></span><input type="range" data-gen="land" min="12" max="55" step="1" value="30" /></label>
             <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
             <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>

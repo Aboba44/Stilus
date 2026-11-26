@@ -1,9 +1,13 @@
 node_modules/
 .npm-cache/
 .electron-cache/
+.cache/
 shots/
 dist/
 *.log
+
+# генерируется при сборке установщика (scripts/make-installer.js)
+scripts/installer/BuildInfo.g.cs
 
 # ---------------------------------------------------------------- ассеты
 # В репозиторий попадают только наши сгенерированные демо-символы

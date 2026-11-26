@@ -7,11 +7,68 @@
   "scripts": {
     "start": "node scripts/launch.js",
     "samples": "node scripts/make-sample-assets.js",
-    "render-test": "node scripts/render-test.js"
+    "render-test": "node scripts/render-test.js",
+    "icon": "python scripts/make-icon.py",
+    "dist:dir": "electron-builder --win --dir -c.electronDist=node_modules/electron/dist",
+    "dist:zip": "node scripts/make-zip.js",
+    "dist:setup": "node scripts/make-installer.js",
+    "dist:installer": "electron-builder --win nsis portable -c.electronDist=node_modules/electron/dist"
   },
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^33.2.0"
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "org.atlasforge.app",
+    "productName": "Atlas Forge",
+    "copyright": "Atlas Forge",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "src/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "assets-samples",
+        "to": "assets-samples"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Atlas Forge",
+      "artifactName": "Atlas-Forge-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Atlas-Forge-${version}-portable.${ext}"
+    }
   }
 }

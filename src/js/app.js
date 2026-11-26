@@ -4,7 +4,7 @@
  * Atlas Forge — связка интерфейса, инструментов, истории и файлов.
  */
 (() => {
-  const { MapDoc, MapView, PRESETS, WorldGen } = window.AF;
+  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes } = window.AF;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const plural = (n, one, few, many) => {
     const m10 = n % 10;
@@ -44,7 +44,7 @@
     stampDrag: null,
     favorites: [],
     browserOpen: false,
-    gen: { land: 25, clusters: 3, continents: 5, plates: 10, islands: 55, coast: 65, rivers: 40 },
+    gen: { type: 'clusters', land: 25, clusters: 3, continents: 5, plates: 10, islands: 55, coast: 65, rivers: 40 },
     generating: false,
     undo: [],
     redo: [],
@@ -58,6 +58,7 @@
     strokeRect: null,
     lastWorld: null,
     spaceDown: false,
+    showPlates: false,
     pendingRect: null,
     rafId: 0,
     newSize: SIZES[1],
@@ -159,6 +160,7 @@
     }
     state.view.draw(state.doc, {
       grid: state.grid,
+      showPlates: state.showPlates,
       stamps: state.stamps,
       ghost,
       selected: state.tool === 'select' ? state.sel : [],
@@ -313,7 +315,14 @@
         busy('Восстанавливаем мир…');
         try {
           const world = await WorldGen.generate(
-            { w: doc.w, h: doc.h, seed: params.seed, ...params.params },
+            {
+              w: doc.w,
+              h: doc.h,
+              seed: params.seed,
+              ...params.params,
+              plateData: params.plates,
+              hotspotData: params.hotspots
+            },
             (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
           );
           world.mask = new Uint8Array(mask);
@@ -341,6 +350,7 @@
     const seed = (Math.random() * 2147483646) | 0;
     const params = {
       landShare: state.gen.land / 100,
+      worldType: state.gen.type,
       clusters: state.gen.clusters,
       continents: state.gen.continents,
       plates: state.gen.plates,
@@ -349,7 +359,14 @@
       rivers: state.gen.rivers / 100
     };
     const maskBefore = doc.mask.slice();
-    const paramsBefore = doc.world ? { seed: doc.world.seed, params: doc.world.params } : null;
+    const paramsBefore = doc.world
+      ? {
+          seed: doc.world.seed,
+          params: doc.world.params,
+          plates: doc.world.plates,
+          hotspots: doc.world.hotspots
+        }
+      : null;
 
     busy('Генерируем мир… 0%');
     try {
@@ -366,7 +383,12 @@
           maskBefore,
           paramsBefore,
           maskAfter: world.mask.slice(),
-          paramsAfter: { seed, params }
+          paramsAfter: {
+            seed,
+            params,
+            plates: world.plates,
+            hotspots: world.hotspots
+          }
         });
         if (state.undo.length > 40) state.undo.shift();
         state.redo.length = 0;
@@ -1227,7 +1249,10 @@
 
   function updateHint() {
     let hint;
-    if (state.tool === 'stamp') {
+    const plates = state.doc && state.doc.world && state.doc.world.plates;
+    if (state.showPlates && plates && plates.length) {
+      hint = `Плиты: ${plates.length} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка`;
+    } else if (state.tool === 'stamp') {
       hint = state.selectedAsset
         ? `${state.selectedAsset.name} · ЛКМ — поставить · тянуть — рассыпать · [ ] — размер`
         : 'Выберите символ в панели справа';
@@ -1279,7 +1304,14 @@
       seed: doc.seed,
       palette: doc.palette,
       mask: maskB64,
-      world: doc.world ? { seed: doc.world.seed, params: doc.world.params } : null,
+      world: doc.world
+        ? {
+            seed: doc.world.seed,
+            params: doc.world.params,
+            plates: doc.world.plates,
+            hotspots: doc.world.hotspots
+          }
+        : null,
       stamps: state.stamps.map((s) => ({
         name: s.name,
         rel: s.rel,
@@ -1298,12 +1330,11 @@
     return true;
   }
 
-  async function openMap() {
-    if (state.dirty && !window.confirm('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?')) {
-      return;
-    }
-    const res = await window.api.openMap();
-    if (!res.ok) return;
+  /**
+   * Загружает карту из ответа main-процесса: { json, name, path }.
+   * Одним путём идёт и «Файл → Открыть», и двойной клик по .wmap в проводнике.
+   */
+  function openMapData(res) {
     busy('Открываем карту…');
     setTimeout(async () => {
       try {
@@ -1318,7 +1349,14 @@
         if (data.world && data.world.seed != null) {
           busy('Восстанавливаем рельеф…');
           const world = await WorldGen.generate(
-            { w: doc.w, h: doc.h, seed: data.world.seed | 0, ...data.world.params },
+            {
+              w: doc.w,
+              h: doc.h,
+              seed: data.world.seed | 0,
+              ...data.world.params,
+              plateData: data.world.plates,
+              hotspotData: data.world.hotspots
+            },
             (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
           );
           world.mask = new Uint8Array(mask);
@@ -1372,6 +1410,9 @@
         renderPresets();
         updateMeta();
         updateHint();
+        // путь запоминаем только после удачной загрузки: иначе Ctrl+S перезапишет
+        // чужой файл, который пользователь открывать передумал
+        if (res.path) await window.api.adopt(res.path);
         setDirty(false);
         drawScene();
         updateZoomLabel();
@@ -1381,6 +1422,24 @@
         alert('Не удалось открыть карту: ' + err.message);
       }
     }, 30);
+  }
+
+  async function openMap() {
+    if (state.dirty && !window.confirm('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?')) {
+      return;
+    }
+    const res = await window.api.openMap();
+    if (!res.ok) return;
+    openMapData(res);
+  }
+
+  /** Двойной клик по .wmap в проводнике: файл прислал main-процесс. */
+  function openMapFromShell(res) {
+    if (!res || !res.ok) return;
+    if (state.dirty && !window.confirm('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?')) {
+      return;
+    }
+    openMapData(res);
   }
 
   async function exportPng() {
@@ -1441,8 +1500,11 @@
       const v = state.gen[key];
       label.textContent = key === 'continents' || key === 'plates' || key === 'clusters' ? String(v) : v + '%';
     });
+    const typeSelect = $('world-type');
+    if (typeSelect) typeSelect.value = state.gen.type;
     // та же сводка видна и в свёрнутом блоке генератора, и на стартовом экране
-    const brief = `${state.gen.land}% суши · ${state.gen.clusters}×${state.gen.continents} материков`;
+    const typeLabel = (WorldTypes[state.gen.type] || {}).label || 'Мир';
+    const brief = `${typeLabel} · ${state.gen.land}% суши · ${state.gen.clusters}×${state.gen.continents} материков`;
     el.genSummary.textContent = brief;
     el.startGenSummary.textContent =
       `Параметры мира: ${brief} · ${state.gen.plates} плит. ` +
@@ -1456,6 +1518,22 @@
         syncGenUI();
       });
     });
+    // Тип мира — это профиль формы: при выборе подставляем рекомендованные
+    // «Суша / Скопления / Материков», дальше ползунки можно крутить свободно.
+    const typeSelect = $('world-type');
+    if (typeSelect) {
+      typeSelect.addEventListener('change', () => {
+        const type = typeSelect.value;
+        state.gen.type = type;
+        const preset = WorldTypes[type];
+        if (preset) {
+          state.gen.land = preset.land;
+          state.gen.clusters = preset.clusters;
+          state.gen.continents = preset.continents;
+        }
+        syncGenUI();
+      });
+    }
   }
 
   function showStart() {
@@ -1649,6 +1727,7 @@
       else if (k === 'y') openBrowser();
       else if (k === 'h') setTool('pan');
       else if (k === 'g') toggleGrid();
+      else if (k === 'p') togglePlates();
       else if (k === '[') adjustSize(-8);
       else if (k === ']') adjustSize(8);
       else if (k === '0') fitView();
@@ -1674,6 +1753,9 @@
       }
       handleAction(action);
     });
+
+    // карту открыли двойным кликом в проводнике (ассоциация .wmap)
+    window.api.onOpenFile((res) => openMapFromShell(res));
   }
 
   function adjustBrush(delta) {
@@ -1706,6 +1788,19 @@
     drawScene();
   }
 
+  function togglePlates() {
+    const plates = state.doc && state.doc.world && state.doc.world.plates;
+    if (!plates || !plates.length) {
+      alert('У этой карты нет плит: сгенерируйте мир.');
+      return;
+    }
+    state.showPlates = !state.showPlates;
+    el.platesToggle.classList.toggle('active', state.showPlates);
+    el.platesToggle.setAttribute('aria-pressed', String(state.showPlates));
+    updateHint();
+    drawScene();
+  }
+
   function fitView() {
     state.view.fit(state.doc);
     drawScene();
@@ -1726,6 +1821,7 @@
       case 'zoom-out': zoomBy(1 / 1.25); break;
       case 'zoom-fit': fitView(); break;
       case 'toggle-grid': toggleGrid(); break;
+      case 'toggle-plates': togglePlates(); break;
       case 'refresh-assets': loadAssets(); break;
       case 'reveal-assets': window.api.revealAssets(); break;
       case 'open-browser': openBrowser(); break;
@@ -1749,6 +1845,7 @@
     el.docName = $('doc-name');
     el.zoomLabel = $('zoom-label');
     el.gridToggle = $('grid-toggle');
+    el.platesToggle = $('plates-toggle');
     el.presetList = $('preset-list');
     el.colLand = $('col-land');
     el.colSea = $('col-sea');

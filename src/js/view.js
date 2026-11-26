@@ -336,6 +336,7 @@
       ctx.strokeRect(0.5 / zoom, 0.5 / zoom, doc.w - 1 / zoom, doc.h - 1 / zoom);
 
       if (state.grid) this.#drawGrid(ctx, doc);
+      if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
 
       // спрайты
       this.#drawSprites(ctx, doc, state.stamps, zoom);
@@ -614,6 +615,117 @@
         ctx.lineTo(vis.x1, y);
       }
       ctx.stroke();
+      ctx.restore();
+    }
+
+    /**
+     * Оверлей литосферных плит: границы Вороного, ядра с направлением
+     * движения и горячие точки. Рисуется только для просмотра и ничего
+     * не меняет в данных.
+     */
+    #drawPlates(ctx, doc, zoom) {
+      const plates = doc.world && doc.world.plates;
+      if (!plates || !plates.length) return;
+      const hotspots = doc.world.hotspots || [];
+
+      // Ячейка Вороного, обрезанная по листу: полуплоскости «ближе к p,
+      // чем к q». Полигонов всего несколько, поэтому это дешевле выборки
+      // по пикселям и не зависит от зума.
+      const clip = (poly, A, B, C) => {
+        const out = [];
+        for (let i = 0; i < poly.length; i++) {
+          const cur = poly[i];
+          const prev = poly[(i + poly.length - 1) % poly.length];
+          const fc = A * cur[0] + B * cur[1] - C;
+          const fp = A * prev[0] + B * prev[1] - C;
+          if (fc <= 0) {
+            if (fp > 0) {
+              const t = fp / (fp - fc);
+              out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
+            }
+            out.push(cur);
+          } else if (fp <= 0) {
+            const t = fp / (fp - fc);
+            out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
+          }
+        }
+        return out;
+      };
+
+      const cells = [];
+      for (const p of plates) {
+        let poly = [[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h]];
+        for (const q of plates) {
+          if (q === p) continue;
+          const A = 2 * (q.x - p.x);
+          const B = 2 * (q.y - p.y);
+          const C = q.x * q.x + q.y * q.y - p.x * p.x - p.y * p.y;
+          poly = clip(poly, A, B, C);
+          if (!poly.length) break;
+        }
+        cells.push({ p, poly });
+      }
+
+      ctx.save();
+      ctx.lineWidth = 1.25 / zoom;
+      ctx.strokeStyle = 'rgba(14, 18, 24, 0.55)';
+      for (const { p, poly } of cells) {
+        if (poly.length < 3) continue;
+        ctx.beginPath();
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = p.c ? 'rgba(224, 138, 60, 0.14)' : 'rgba(63, 143, 216, 0.12)';
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // ядра плит: цвет — тип, стрелка — движение
+      for (const p of plates) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.5 / zoom, 0, Math.PI * 2);
+        ctx.fillStyle = p.c ? '#e08a3c' : '#3f8fd8';
+        ctx.fill();
+        ctx.lineWidth = 1.5 / zoom;
+        ctx.strokeStyle = 'rgba(8, 10, 14, 0.9)';
+        ctx.stroke();
+
+        const speed = Math.hypot(p.vx, p.vy);
+        if (speed > 0.03) {
+          const dx = p.vx / speed;
+          const dy = p.vy / speed;
+          const len = 30 / zoom;
+          const ax = p.x + dx * len;
+          const ay = p.y + dy * len;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(ax, ay);
+          ctx.lineWidth = 1.6 / zoom;
+          ctx.strokeStyle = 'rgba(8, 10, 14, 0.9)';
+          ctx.stroke();
+          const h = 5 / zoom;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax - dx * h - dy * h * 0.6, ay - dy * h + dx * h * 0.6);
+          ctx.lineTo(ax - dx * h + dy * h * 0.6, ay - dy * h - dx * h * 0.6);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(8, 10, 14, 0.9)';
+          ctx.fill();
+        }
+      }
+
+      // горячие точки
+      for (const hs of hotspots) {
+        ctx.beginPath();
+        ctx.arc(hs.x, hs.y, 6 / zoom, 0, Math.PI * 2);
+        ctx.lineWidth = 1.8 / zoom;
+        ctx.strokeStyle = '#ff5a36';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(hs.x, hs.y, 2.2 / zoom, 0, Math.PI * 2);
+        ctx.fillStyle = '#ff5a36';
+        ctx.fill();
+      }
       ctx.restore();
     }
   }

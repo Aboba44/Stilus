@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   saveMap: (payload) => ipcRenderer.invoke('map:save', payload),
   openMap: () => ipcRenderer.invoke('map:open'),
+  openMapPath: (file) => ipcRenderer.invoke('map:open-path', file),
+  adopt: (file) => ipcRenderer.invoke('map:adopt', file),
   markDirty: (dirty) => ipcRenderer.invoke('map:mark-dirty', dirty),
   currentPath: () => ipcRenderer.invoke('map:current-path'),
   memory: () => ipcRenderer.invoke('app:memory'),
@@ -25,5 +27,8 @@ contextBridge.exposeInMainWorld('api', {
 
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));
+  },
+  onOpenFile: (cb) => {
+    ipcRenderer.on('open-file', (_event, payload) => cb(payload));
   }
 });

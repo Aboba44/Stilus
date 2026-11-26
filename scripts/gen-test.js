@@ -60,11 +60,12 @@ const islands = Number(process.argv[9] || 0.5);
 const coast = Number(process.argv[10] || 0.6);
 const rivers = Number(process.argv[11] || 0.6);
 const clusters = Number(process.env.CLUSTERS || 3);
+const worldType = process.env.WORLD_TYPE || 'clusters';
 
 (async () => {
   const t0 = Date.now();
   const world = await WorldGen.generate(
-    { w, h, seed, landShare, clusters, continents, plates, islands, coast, rivers },
+    { w, h, seed, landShare, worldType, clusters, continents, plates, islands, coast, rivers },
     () => {}
   );
   const tGen = Date.now() - t0;
@@ -91,6 +92,8 @@ const clusters = Number(process.env.CLUSTERS || 3);
     plates: world.stats.plates,
     continentalPlates: world.stats.continental,
     capsules: world.stats.capsules,
+    nuclei: world.stats.nuclei,
+    scale: world.stats.scale,
     riverPixels: world.stats.rivers,
     silhouette: analyzeLand(world.mask, w, h)
   }, null, 2));

@@ -8,12 +8,76 @@ const zlib = require('zlib');
 
 const APP_NAME = 'Atlas Forge';
 const MAP_EXT = 'wmap';
+const APP_ID = 'org.atlasforge.app';
+
+// Иначе Windows показывает окно без значка в панели задач и путает группы окон.
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 /** @type {BrowserWindow | null} */
 let win = null;
 let currentMapPath = null;
 let hasUnsavedChanges = false;
 let allowClose = false;
+
+// ------------------------------------- открытие карты из проводника (.wmap)
+
+/** Путь к карте из аргументов командной строки: так приходит двойной клик. */
+function mapArgFrom(argv) {
+  for (const arg of argv || []) {
+    if (typeof arg === 'string' && /\.wmap$/i.test(arg) && fs.existsSync(arg)) {
+      return path.resolve(arg);
+    }
+  }
+  return null;
+}
+
+/** Путь, который пришёл до готовности окна: отдадим, когда отрисуется. */
+let pendingMapPath = null;
+
+async function openFromShell(file) {
+  if (!file) return;
+  try {
+    const payload = {
+      ok: true,
+      path: file,
+      name: path.basename(file),
+      json: await fsp.readFile(file, 'utf8')
+    };
+    if (!win) {
+      pendingMapPath = file;
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    send('open-file', payload);
+  } catch (err) {
+    dialog.showMessageBox(win || undefined, {
+      type: 'error',
+      title: APP_NAME,
+      message: 'Не удалось открыть карту',
+      detail: String((err && err.message) || err)
+    });
+  }
+}
+
+// Одно окно на программу: второй двойной клик по карте открывает файл
+// в уже запущенном редакторе, а не плодит процессы.
+// В dev-режиме (npm start) ограничение не нужно: иначе запущенная установленная
+// копия не даст поднять dev-окно — у них одна и та же папка настроек.
+const isPrimaryInstance = !app.isPackaged || app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const file = mapArgFrom(argv);
+    if (file) {
+      openFromShell(file);
+    } else if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+}
 
 function assetsDir() {
   const settings = readSettings();
@@ -43,13 +107,23 @@ function writeSettings(patch) {
   return next;
 }
 
+/**
+ * Демо-символы в упакованном виде лежат рядом с asar (extraResources),
+ * в исходниках — в папке проекта.
+ */
+function samplesDir() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'assets-samples')
+    : path.join(__dirname, 'assets-samples');
+}
+
 /** Демонстрационные символы ставятся один раз, чтобы панель не была пустой. */
 function installSamples() {
   const dst = ensureDir(assetsDir());
   const marker = path.join(dst, '.samples-installed');
   if (fs.existsSync(marker)) return;
   try {
-    const samples = path.join(__dirname, 'assets-samples');
+    const samples = samplesDir();
     // папка символов может быть указана прямо на демо-набор: копировать в себя нельзя и нечего
     if (!fs.existsSync(samples) || path.resolve(samples) === path.resolve(dst)) return;
     fs.cpSync(samples, dst, { recursive: true, force: false });
@@ -91,7 +165,9 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
 
   if (process.env.ATLAS_SHOT) {
-    require('./scripts/devshot')({ win, app, fs });
+    // в упакованной сборке папки scripts нет — снимать кадры там и нечего
+    const shotScript = path.join(__dirname, 'scripts', 'devshot.js');
+    if (fs.existsSync(shotScript)) require(shotScript)({ win, app, fs });
   }
 
   win.on('close', (event) => {
@@ -228,6 +304,25 @@ ipcMain.handle('map:mark-dirty', (_e, dirty) => {
   return true;
 });
 
+// Файл открыли двойным кликом: читаем, но текущим путём ещё не делаем —
+// решение за окном (пользователь может отказаться от потери изменений).
+ipcMain.handle('map:open-path', async (_e, file) => {
+  if (typeof file !== 'string' || !/\.wmap$/i.test(file)) return { ok: false };
+  try {
+    return { ok: true, path: file, name: path.basename(file), json: await fsp.readFile(file, 'utf8') };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('map:adopt', (_e, file) => {
+  if (typeof file === 'string' && file) {
+    currentMapPath = file;
+    hasUnsavedChanges = false;
+  }
+  return true;
+});
+
 ipcMain.handle('map:current-path', () => currentMapPath);
 
 ipcMain.handle('app:memory', () => {
@@ -360,10 +455,22 @@ ipcMain.handle('settings:favorites:set', (_e, list) => {
 // ---------------------------------------------------------------- lifecycle
 
 app.whenReady().then(() => {
+  // вторичный экземпляр уже попросил quit — окно ему не нужно
+  if (!isPrimaryInstance) return;
   buildMenu();
   installSamples();
   createWindow();
   ensureDir(assetsDir());
+
+  // карту запустили двойным кликом — открываем после того, как окно отрисовалось
+  const initial = mapArgFrom(process.argv) || pendingMapPath;
+  pendingMapPath = null;
+  if (initial) {
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => openFromShell(initial), 300);
+    });
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -626,6 +626,8 @@
       this.world = {
         seed: world.seed,
         params: world.params,
+        plates: world.plates,
+        hotspots: world.hotspots,
         height: world.height,
         biome: world.biome,
         shade: world.shade,
