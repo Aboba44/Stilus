@@ -1406,8 +1406,10 @@
         state.view.resize();
         state.view.resetTiles();
         state.view.fit(doc);
+        if (data.world && data.world.params) applyGenParams(data.world.params);
         syncPaletteInputs();
         renderPresets();
+        syncGenUI();
         updateMeta();
         updateHint();
         // путь запоминаем только после удачной загрузки: иначе Ctrl+S перезапишет
@@ -1488,6 +1490,24 @@
         b.classList.add('active');
       });
       el.startSizes.appendChild(b);
+    }
+  }
+
+  /**
+   * Параметры мира из файла → ползунки панели. Без этого карта открывается
+   * правильно, а панель показывает параметры прошлой карты: и сводка врёт,
+   * и следующая генерация идёт уже не в том стиле.
+   */
+  function applyGenParams(params) {
+    if (!params) return;
+    if (params.worldType && WorldTypes[params.worldType]) state.gen.type = params.worldType;
+    for (const key of ['clusters', 'continents', 'plates']) {
+      const v = Number(params[key]);
+      if (Number.isFinite(v)) state.gen[key] = v;
+    }
+    for (const key of ['landShare', 'islands', 'coast', 'rivers']) {
+      const v = Number(params[key]);
+      if (Number.isFinite(v)) state.gen[key === 'landShare' ? 'land' : key] = Math.round(v * 100);
     }
   }
 
