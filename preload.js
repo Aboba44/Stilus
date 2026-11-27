@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('api', {
   memory: () => ipcRenderer.invoke('app:memory'),
   confirmClose: () => ipcRenderer.invoke('map:confirm-close'),
 
+  windowControl: (action) => ipcRenderer.invoke('window:control', action),
+  windowState: () => ipcRenderer.invoke('window:state'),
+
   deflate: (bytes) => ipcRenderer.invoke('codec:deflate', bytes),
   inflate: (base64) => ipcRenderer.invoke('codec:inflate', base64),
 
@@ -26,6 +29,12 @@ contextBridge.exposeInMainWorld('api', {
   saveTexture: (payload) => ipcRenderer.invoke('textures:save', payload),
   deleteTexture: (id) => ipcRenderer.invoke('textures:delete', id),
   revealTextures: () => ipcRenderer.invoke('textures:reveal'),
+
+  listFonts: () => ipcRenderer.invoke('fonts:list'),
+  readFont: (file) => ipcRenderer.invoke('fonts:read', file),
+  addFonts: () => ipcRenderer.invoke('fonts:add'),
+  deleteFont: (file) => ipcRenderer.invoke('fonts:delete', file),
+  revealFonts: () => ipcRenderer.invoke('fonts:reveal'),
 
   getTheme: () => ipcRenderer.invoke('theme:get'),
   setTheme: (theme) => ipcRenderer.invoke('theme:set', theme),
@@ -43,5 +52,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   onOpenFile: (cb) => {
     ipcRenderer.on('open-file', (_event, payload) => cb(payload));
+  },
+  onWindowState: (cb) => {
+    ipcRenderer.on('window:state-changed', (_event, state) => cb(state));
   }
 });

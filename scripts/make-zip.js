@@ -4,8 +4,8 @@
  * Упаковка готовой сборки в zip для раздачи.
  *
  * Берёт dist/win-unpacked (его делает `npm run dist:dir`) и кладёт рядом
- * dist/Atlas-Forge-<версия>-win64.zip. Внутри — папка приложения целиком:
- * распаковал, запустил Atlas Forge.exe.
+ * dist/Stilus-<версия>-win64.zip. Внутри — папка приложения целиком:
+ * распаковал, запустил Stilus.exe.
  *
  * Сначала пробуем tar.exe из Windows 10 (быстрее и без лишних зависимостей),
  * если его нет — PowerShell Compress-Archive.
@@ -26,7 +26,7 @@ if (!fs.existsSync(exe)) {
   process.exit(1);
 }
 
-const out = path.join(root, 'dist', `Atlas-Forge-${pkg.version}-win64.zip`);
+const out = path.join(root, 'dist', `Stilus-${pkg.version}-win64.zip`);
 fs.rmSync(out, { force: true });
 
 let ok = false;

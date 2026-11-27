@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * Запуск Atlas Forge.
+ * Запуск Stilus.
  *
  * Два обходных пути, без которых приложение не стартует на этой машине:
  *  1. ELECTRON_RUN_AS_NODE — если переменная унаследована от редактора,
  *     Electron запускается как обычный Node и падает на ipcMain.
  *  2. Кириллица в пути проекта — Electron/Chromium падает с 0xC0000005,
  *     если exe лежит в пути с не-ASCII символами, поэтому runtime копируется
- *     в %LOCALAPPDATA%\AtlasForge\runtime.
+ *     в %LOCALAPPDATA%\Stilus\runtime.
  */
 const { spawn } = require('child_process');
 const path = require('path');
@@ -30,7 +30,34 @@ const isAscii = (p) => /^[\x20-\x7E]*$/.test(p);
 
 function runtimeDir() {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return path.join(base, 'AtlasForge', 'runtime');
+  const dir = path.join(base, 'Stilus', 'runtime');
+  const old = path.join(base, 'AtlasForge', 'runtime');
+  // Переименование Atlas Forge → Stilus: старый движок не копируем заново
+  // (200 МБ), а переносим на новое место.
+  if (!fs.existsSync(dir) && fs.existsSync(old)) {
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      fs.renameSync(old, dir);
+      console.log('Движок перенесён в ' + dir);
+    } catch (err) {
+      console.warn('Не удалось перенести старый движок: ' + err.message);
+    }
+  } else if (fs.existsSync(dir) && fs.existsSync(old)) {
+    // Перенос не удался (папку держала запущенная старая сборка) и движок
+    // скопировался заново — убираем дубль на 200 МБ. Сначала переименовываем:
+    // если старая сборка всё ещё работает, переименование не пройдёт и мы
+    // ничего не тронем. Удаляем только после удачного переименования.
+    const trash = old + '-old';
+    try {
+      fs.rmSync(trash, { recursive: true, force: true });
+      fs.renameSync(old, trash);
+      fs.rmSync(trash, { recursive: true, force: true });
+      console.log('Убран прежний движок в ' + old);
+    } catch (err) {
+      console.warn('Прежний движок занят, оставлен: ' + err.message);
+    }
+  }
+  return dir;
 }
 
 function ensureRuntime() {

@@ -1,16 +1,16 @@
 'use strict';
 
 /**
- * Сборка установщика Atlas Forge.
+ * Сборка установщика Stilus.
  *
  * NSIS на этой машине не работает (AGENTS.md §14), поэтому установщик — свой,
  * маленький C#-exe: scripts/installer/Setup.cs. Компилируется csc.exe из
  * .NET Framework, который есть в Windows 10/11 из коробки.
  *
  * Что получается:
- *   dist/Atlas-Forge-<версия>-setup/Atlas-Forge-Setup.exe   — установщик
- *   dist/Atlas-Forge-<версия>-setup/app/…                   — сама программа
- *   dist/Atlas-Forge-<версия>-setup.zip                      — это всё архивом
+ *   dist/Stilus-<версия>-setup/Stilus-Setup.exe   — установщик
+ *   dist/Stilus-<версия>-setup/app/…                   — сама программа
+ *   dist/Stilus-<версия>-setup.zip                      — это всё архивом
  *
  * Запуск: node scripts/make-installer.js  (после npm run dist:dir)
  */
@@ -21,7 +21,7 @@ const path = require('path');
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const appDir = path.join(root, 'dist', 'win-unpacked');
-const pkgDir = path.join(root, 'dist', `Atlas-Forge-${pkg.version}-setup`);
+const pkgDir = path.join(root, 'dist', `Stilus-${pkg.version}-setup`);
 
 const cscCandidates = [
   path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
@@ -52,7 +52,7 @@ fs.writeFileSync(
 );
 
 console.log('2/3 компилирую установщик…');
-const setupPath = path.join(pkgDir, 'Atlas-Forge-Setup.exe');
+const setupPath = path.join(pkgDir, 'Stilus-Setup.exe');
 const res = spawnSync(csc, [
   '/nologo',
   '/target:winexe',
@@ -69,7 +69,7 @@ if (res.status !== 0 || !fs.existsSync(setupPath)) {
 }
 
 console.log('3/3 упаковываю в zip…');
-const zip = path.join(root, 'dist', `Atlas-Forge-${pkg.version}-setup.zip`);
+const zip = path.join(root, 'dist', `Stilus-${pkg.version}-setup.zip`);
 fs.rmSync(zip, { force: true });
 let ok = spawnSync('tar.exe', ['-a', '-c', '-f', zip, '-C', pkgDir, '.'], { stdio: 'inherit' }).status === 0;
 if (!ok) {

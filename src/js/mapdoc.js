@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Atlas Forge — документ карты.
+ * Stilus — документ карты.
  *
  * Карта хранится как 8-битная маска «суша/вода» (0 = море, 255 = суша).
  * Чтобы берег был ровным при любой мягкости кисти, рендер строит знаковое поле
@@ -161,6 +161,11 @@
       /** Слои сгенерированного мира: height/biome/shade/river + параметры. */
       this.world = null;
 
+      /** Векторная гидросеть (реки и озёра) — см. hydro.js. */
+      this.hydro = null;
+      this._hLayer = null;
+      this._hCov = null;
+
       // Оформление: текстуры и атмосфера. Цвета живут в palette.
       const A = window.AF && window.AF.Appearance;
       this.style = A ? A.normalizeMapStyle() : { textureScale: 512, textureStrength: 0.65, textureBlend: 'multiply', ragged: 0, grain: 0, vignette: 0 };
@@ -174,6 +179,15 @@
       this.sdfHalf = null;
       this.sdfW = 0;
       this.sdfH = 0;
+
+      // Смещение куска в мировых координатах и размеры всей карты. У монолита
+      // смещение нулевое, а размеры карты совпадают с маской. Кусок карты
+      // (WorldDoc) держит только свой прямоугольник, но шум, рваный край и
+      // виньетка обязаны считаться от мировых координат и размеров всей карты.
+      this.originX = 0;
+      this.originY = 0;
+      this.mapW = width;
+      this.mapH = height;
 
       this.rebuildColors();
     }
@@ -197,7 +211,9 @@
         seaShallow: pick('seaShallow', shade(sea, 0.02)),
         seaFoam: pick('seaFoam', shade(sea, 0.26)),
         seaShadow: pick('seaShadow', shade(sea, -0.3)),
-        river: pick('river', shade(sea, -0.34)),
+        // Реки по умолчанию того же цвета, что и море: вода есть вода.
+        // Явно заданный в палитре цвет реки по-прежнему уважается.
+        river: pick('river', sea),
         coast,
         shadow: pick('shadow', shade(land, -0.45))
       };
@@ -405,11 +421,64 @@
       return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
     }
 
+    // ------------------------------------------------------------ вода
+
+    setHydro(hydro) {
+      this.hydro = hydro || null;
+    }
+
+    clearHydro() {
+      this.hydro = null;
+    }
+
+    /**
+     * Слой воды для текущего региона: вода озёр, их берег, реки.
+     * Возвращает готовый RGBA-слой и прямоугольник, где он не пуст.
+     */
+    #buildHydroLayer(outW, outH, wx0, wy0, stride) {
+      const hydro = this.hydro;
+      const n = outW * outH;
+      if (!this._hLayer || this._hLayer.length !== n * 4) this._hLayer = new Uint8ClampedArray(n * 4);
+      const layer = this._hLayer;
+      layer.fill(0);
+      const c = this.colors;
+      const lakeCol = mixRgb(c.seaShallow, c.seaDeep, 0.35);
+      let bb = null;
+
+      // 1. вода озёр
+      for (const lake of hydro.lakes) {
+        if (!lake.pts || lake.pts.length < 3) continue;
+        bb = hydroUnion2(bb, hydroFill(lake.pts, layer, outW, outH, wx0, wy0, stride, lakeCol));
+      }
+
+      // 2. берег озёр — тонкая линия постоянной толщины на экране
+      const rimW = 1.2;
+      for (const lake of hydro.lakes) {
+        if (!lake.pts || lake.pts.length < 3) continue;
+        bb = hydroUnion2(bb, hydroStroke(lake.pts, rimW, rimW, layer, outW, outH, wx0, wy0, stride, 0.9, true, c.coast, false));
+      }
+
+      // 3. реки; на отдалённой камере ручьи не рисуем — иначе на общем плане
+      // получается чаща из одинаковых ниток. Чем дальше камера, тем меньше
+      // подробностей; минимум на экране — тонкая нитка, а не полоса.
+      const lod = stride > 8 ? 5 : stride > 4 ? 3 : stride > 2 ? 1 : 0;
+      for (const river of hydro.rivers) {
+        if (!river.pts || river.pts.length < 2) continue;
+        if ((river.order || 1) <= lod) continue;
+        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w[0], river.w[1], layer, outW, outH, wx0, wy0, stride, 0.7, false, c.river, true));
+      }
+      return { layer, bb: bb || HYDRO_EMPTY };
+    }
+
     renderInto(img, outW, outH, wx0, wy0, stride) {
       if (outW <= 0 || outH <= 0) return;
       if (!this.sdfHalf) this.rebuildSdfAll();
       const shoreW = Math.max(6, this.palette.shore || 40);
-      this.#shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW);
+      // Мировые координаты считаются от начала карты. У монолита начало — 0,0.
+      // Кусок карты (см. WorldDoc) держит только свой прямоугольник, поэтому
+      // ему задают смещение — иначе шум, рваный край и текстуры поедут
+      // относительно мира и на стыке появится шов.
+      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW);
     }
 
     /** Цвет по знаковому расстоянию (берётся из кэша поля). */
@@ -427,7 +496,13 @@
 
       const A = window.AF && window.AF.Appearance;
       const style = this.style || {};
-      const tearAmp = A ? A.tearAmount(style.ragged, W, H) : 0;
+      // Рваный край и виньетка живут в координатах ВСЕЙ карты, а не куска:
+      // иначе у чанка рвалась бы своя кромка, и на стыке был бы виден шов.
+      const mapW = this.mapW || W;
+      const mapH = this.mapH || H;
+      const ox0 = this.originX || 0;
+      const oy0 = this.originY || 0;
+      const tearAmp = A ? A.tearAmount(style.ragged, mapW, mapH) : 0;
       const grainAmt = clamp((style.grain || 0) / 100, 0, 1);
       const vignette = clamp((style.vignette || 0) / 100, 0, 1);
       const texScale = style.textureScale || 512;
@@ -438,7 +513,7 @@
       const landMul = landTex ? landTex.w / texScale : 0;
       const waterMul = waterTex ? waterTex.w / texScale : 0;
       const texSample = [0, 0, 0, 0];
-      const vignetteW = Math.max(1, Math.min(W, H) * 0.09);
+      const vignetteW = Math.max(1, Math.min(mapW, mapH) * 0.09);
 
       const lMid = c.landMid;
       const sDeep = c.seaDeep;
@@ -449,30 +524,64 @@
       const shadow = c.shadow;
       const riverCol = c.river;
 
+      // Вода — векторный слой: строим его один раз на регион. Для тайла и для
+      // экспорта геометрия переводится в пиксели одной формулой, поэтому шва
+      // на стыке тайлов нет.
+      const hydro = this.hydro;
+      const hasHydro = !!(hydro && hydro.visible !== false && ((hydro.rivers && hydro.rivers.length) || (hydro.lakes && hydro.lakes.length)));
+      const hydroData = hasHydro ? this.#buildHydroLayer(outW, outH, wx0, wy0, stride) : null;
+
       const shoreInv = 1 / shoreW;
       const maxHx = sw - 1.002;
       const maxHy = sh - 1.002;
 
+      // --- рябь воды
+      // Поле гладкое (волны ~90 и ~240 px), поэтому считать шум на каждый
+      // пиксель незачем: строим сетку с шагом NF мировых пикселей и сэмплируем
+      // билинейно. На 24 Мп это убирает ~70 % работы рендера: кадр и экспорт
+      // дешевеют втрое, а рисунок ряби остаётся тем же — шаг много меньше волны.
+      const NF = 4;
+      const nGx0 = Math.floor(wx0 / NF) - 1;
+      const nGy0 = Math.floor(wy0 / NF) - 1;
+      const nGw = Math.ceil((outW * stride) / NF) + 3;
+      const nGh = Math.ceil((outH * stride) / NF) + 3;
+      const wnNeed = nGw * nGh;
+      if (!this._wnBuf || this._wnBuf.length < wnNeed) this._wnBuf = new Float32Array(wnNeed);
+      const waterNoise = this._wnBuf;
+      for (let gy = 0; gy < nGh; gy++) {
+        const wy = (nGy0 + gy) * NF;
+        for (let gx = 0; gx < nGw; gx++) {
+          const wx = (nGx0 + gx) * NF;
+          // обе октавы складываем сразу: билинейная выборка линейна, поэтому
+          // интерполировать сумму — то же самое, что сумму интерполяций
+          waterNoise[gy * nGw + gx] =
+            (noise2(wx * 0.0042, wy * 0.0042, seed + 3) - 0.5) * 14 +
+            (noise2(wx * 0.011 + 31.7, wy * 0.011 - 12.3, seed + 11) - 0.5) * 8;
+        }
+      }
+      const nMaxGx = nGw - 2;
+      const nMaxGy = nGh - 2;
+
       for (let oy = 0; oy < outH; oy++) {
         const y = wy0 + oy * stride;
-        const my = clamp(Math.round(y), 0, H - 1);
+        const my = clamp(Math.round(y - oy0), 0, H - 1);
         const rowM = my * W;
 
         for (let ox = 0; ox < outW; ox++) {
           const x = wx0 + ox * stride;
-          const mx = clamp(Math.round(x), 0, W - 1);
+          const mx = clamp(Math.round(x - ox0), 0, W - 1);
           const i = rowM + mx;
           const p = (oy * outW + ox) << 2;
 
           // --- рваный край: пиксель за контуром листа просто прозрачен
-          if (tearAmp > 0 && A && A.isTornOut(x, y, W, H, tearAmp, seed)) {
+          if (tearAmp > 0 && A && A.isTornOut(x, y, mapW, mapH, tearAmp, seed)) {
             data[p + 3] = 0;
             continue;
           }
 
-          // билинейная выборка поля расстояний
-          let hx = x / half;
-          let hy = y / half;
+          // билинейная выборка поля расстояний (поле своё, у куска — своё начало)
+          let hx = (x - ox0) / half;
+          let hy = (y - oy0) / half;
           if (hx < 0) hx = 0;
           else if (hx > maxHx) hx = maxHx;
           if (hy < 0) hy = 0;
@@ -525,14 +634,28 @@
             b += (sShadow[2] - b) * t;
           }
 
-          // рябь воды; «зерно» добавляет ей бумажной шероховатости
-          const wn = noise2(x * 0.0042, y * 0.0042, seed + 3);
-          const wn2 = noise2(x * 0.011 + 31.7, y * 0.011 - 12.3, seed + 11);
-          const ws = ((wn - 0.5) * 14 + (wn2 - 0.5) * 8) *
-            (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
-          r += ws;
-          g += ws;
-          b += ws;
+          // рябь воды; «зерно» добавляет ей бумажной шероховатости.
+          // Только по воде: на суше (d >= 0) этот слой всё равно перекрывается.
+          if (d < 0) {
+            const nfx = x / NF - nGx0;
+            const nfy = y / NF - nGy0;
+            let nix = nfx | 0;
+            let niy = nfy | 0;
+            if (nix < 0) nix = 0;
+            else if (nix > nMaxGx) nix = nMaxGx;
+            if (niy < 0) niy = 0;
+            else if (niy > nMaxGy) niy = nMaxGy;
+            const ntx = nfx - nix;
+            const nty = nfy - niy;
+            const nk = niy * nGw + nix;
+            const nk2 = nk + nGw;
+            const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
+              (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;
+            const ws = wn * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
+            r += ws;
+            g += ws;
+            b += ws;
+          }
 
           // --- суша
           if (d > -0.75 * Math.max(1, stride)) {
@@ -551,7 +674,11 @@
               lg0 = lMid[1] * wShade;
               lb0 = lMid[2] * wShade;
 
-              const grain = (hash2(mx, my, seed + 7) - 0.5) * (4 + grainAmt * 26);
+              // Зерно берётся от пикселя ВСЕЙ карты, а не от пикселя куска:
+              // иначе у чанка своё зерно и на стыке видна сетка.
+              const gx = clamp(Math.round(x), 0, mapW - 1);
+              const gy = clamp(Math.round(y), 0, mapH - 1);
+              const grain = (hash2(gx, gy, seed + 7) - 0.5) * (4 + grainAmt * 26);
               lr0 += grain;
               lg0 += grain;
               lb0 += grain;
@@ -578,7 +705,7 @@
               g += (lg0 - g) * aLand;
               b += (lb0 - b) * aLand;
 
-              if (world && world.river) {
+              if (world && world.river && !hasHydro) {
                 const rv = world.river[i];
                 if (rv > 0) {
                   const t = (rv / 255) * 0.9 * aLand;
@@ -586,6 +713,20 @@
                   g += (riverCol[1] - g) * t;
                   b += (riverCol[2] - b) * t;
                 }
+              }
+            }
+          }
+
+          // --- вода: реки и озёра поверх суши, под линией берега
+          if (hydroData) {
+            const hb = hydroData.bb;
+            if (ox >= hb.x0 && ox < hb.x1 && oy >= hb.y0 && oy < hb.y1) {
+              const ha = hydroData.layer[p + 3];
+              if (ha) {
+                const k = ha * INV;
+                r += (hydroData.layer[p] - r) * k;
+                g += (hydroData.layer[p + 1] - g) * k;
+                b += (hydroData.layer[p + 2] - b) * k;
               }
             }
           }
@@ -602,8 +743,8 @@
 
           // --- виньетка по краям листа
           if (vignette > 0) {
-            const ex = Math.max(0, Math.min(x, W - 1 - x));
-            const ey = Math.max(0, Math.min(y, H - 1 - y));
+            const ex = Math.max(0, Math.min(x, mapW - 1 - x));
+            const ey = Math.max(0, Math.min(y, mapH - 1 - y));
             const e = Math.min(ex, ey);
             const t = 1 - Math.min(1, e / vignetteW);
             const f = 1 - vignette * 0.55 * t * t;
@@ -710,19 +851,18 @@
 
     // ---------------------------------------------------------- служебное
 
-    /** Применить сгенерированный мир (рельеф, биомы, реки). */
+    /** Применить сгенерированный мир: документу нужны маска и реки. */
     applyWorld(world) {
+      // В документе держим только то, что читает рендер и сохранение.
+      // height (4 байта на пиксель) и shade (1 байт) рисованию больше не нужны:
+      // суша ровная, рельеф не считается. На 24 Мп это 120 МБ, которые иначе
+      // висят в памяти до закрытия карты; в файл они и так не пишутся.
       this.world = {
         seed: world.seed,
         params: world.params,
         plates: world.plates,
         hotspots: world.hotspots,
-        height: world.height,
-        biome: world.biome,
-        shade: world.shade,
-        river: world.river,
-        tint: world.tint,
-        colors: world.biomeColors
+        river: world.river
       };
       this.mask = world.mask;
       this.sdfHalf = null; // поле расстояний пересоберётся
@@ -731,6 +871,7 @@
     /** Убрать слои мира (остаётся только маска суши). */
     clearWorld() {
       this.world = null;
+      this.hydro = null;
     }
 
     setMask(mask) {
@@ -746,8 +887,166 @@
     }
   }
 
+  // ------------------------------------------------------- вода (гидросеть)
+  // Реки и озёра — векторные фичи в мировых координатах. Рисуем их в отдельный
+  // слой одной и той же формулой для тайла и для экспорта: геометрия переводится
+  // в пиксели вывода, поэтому на стыке тайлов шва нет — оба считают расстояние
+  // до одной и той же линии. Canvas не нужен: работает и в headless-проверках.
+
+  const HYDRO_EMPTY = { x0: 0, y0: 0, x1: 0, y1: 0 };
+
+  function hydroUnion(bb, x0, y0, x1, y1) {
+    if (!bb) return { x0, y0, x1, y1 };
+    if (x0 < bb.x0) bb.x0 = x0;
+    if (y0 < bb.y0) bb.y0 = y0;
+    if (x1 > bb.x1) bb.x1 = x1;
+    if (y1 > bb.y1) bb.y1 = y1;
+    return bb;
+  }
+
+  function hydroUnion2(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return hydroUnion(a, b.x0, b.y0, b.x1, b.y1);
+  }
+
+  /** Толстая линия с мягким краем: покрытие = близость к осевой, не больше 1. */
+  function hydroStroke(pts, w0, w1, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth) {
+    const n = pts.length;
+    if (n < 2) return null;
+    const cr = color[0];
+    const cg = color[1];
+    const cb = color[2];
+    let bb = null;
+    const segs = closed ? n : n - 1;
+    for (let s = 0; s < segs; s++) {
+      const i0 = s;
+      const i1 = (s + 1) % n;
+      const ax = (pts[i0][0] - wx0) / stride;
+      const ay = (pts[i0][1] - wy0) / stride;
+      const bx = (pts[i1][0] - wx0) / stride;
+      const by = (pts[i1][1] - wy0) / stride;
+      const t0 = closed ? 0 : s / (n - 1);
+      const t1 = closed ? 0 : (s + 1) / (n - 1);
+      // Ширина реки хранится в мировых пикселях, поэтому на экране она делится
+      // на stride. Оформление (берег озера) задаётся сразу в пикселях экрана.
+      const wa = w0 + (w1 - w0) * t0;
+      const wb = w0 + (w1 - w0) * t1;
+      const halfA = Math.max(minPx, worldWidth ? wa / stride : wa) * 0.5;
+      const halfB = Math.max(minPx, worldWidth ? wb / stride : wb) * 0.5;
+      const half = (halfA + halfB) * 0.5;
+
+      let x0 = Math.floor(Math.min(ax, bx) - half - 1);
+      let x1 = Math.ceil(Math.max(ax, bx) + half + 1);
+      let y0 = Math.floor(Math.min(ay, by) - half - 1);
+      let y1 = Math.ceil(Math.max(ay, by) + half + 1);
+      if (x1 < 0 || y1 < 0 || x0 >= outW || y0 >= outH) continue;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > outW) x1 = outW;
+      if (y1 > outH) y1 = outH;
+      bb = hydroUnion(bb, x0, y0, x1, y1);
+
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy || 1e-9;
+      for (let py = y0; py < y1; py++) {
+        const cy = py + 0.5;
+        const row = py * outW;
+        for (let px = x0; px < x1; px++) {
+          const cx = px + 0.5;
+          let t = ((cx - ax) * dx + (cy - ay) * dy) / len2;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const qx = ax + dx * t - cx;
+          const qy = ay + dy * t - cy;
+          const dist = Math.sqrt(qx * qx + qy * qy);
+          const c = half + 0.5 - dist;
+          if (c <= 0) continue;
+          const v = c > 1 ? 255 : (c * 255) | 0;
+          const idx = (row + px) << 2;
+          if (v > layer[idx + 3]) {
+            layer[idx] = cr;
+            layer[idx + 1] = cg;
+            layer[idx + 2] = cb;
+            layer[idx + 3] = v;
+          }
+        }
+      }
+    }
+    return bb;
+  }
+
+  /** Заливка полигона: 4 подсэмпла на строку, дробное покрытие по X. */
+  function hydroFill(pts, layer, outW, outH, wx0, wy0, stride, color) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const cr = color[0];
+    const cg = color[1];
+    const cb = color[2];
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const px = new Float32Array(n);
+    const py = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      px[i] = (pts[i][0] - wx0) / stride;
+      py[i] = (pts[i][1] - wy0) / stride;
+      if (px[i] < minX) minX = px[i];
+      if (px[i] > maxX) maxX = px[i];
+      if (py[i] < minY) minY = py[i];
+      if (py[i] > maxY) maxY = py[i];
+    }
+    const x0 = Math.max(0, Math.floor(minX));
+    const x1 = Math.min(outW, Math.ceil(maxX) + 1);
+    const y0 = Math.max(0, Math.floor(minY));
+    const y1 = Math.min(outH, Math.ceil(maxY) + 1);
+    if (x1 <= x0 || y1 <= y0) return null;
+
+    const xs = [];
+    for (let y = y0; y < y1; y++) {
+      const row = y * outW;
+      for (let sub = 0; sub < 4; sub++) {
+        const sy = y + (sub + 0.5) / 4;
+        xs.length = 0;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const ay = py[i];
+          const by = py[j];
+          if (ay <= sy === by <= sy) continue;
+          const ax = px[i];
+          const bx = px[j];
+          xs.push(ax + ((sy - ay) * (bx - ax)) / (by - ay || 1e-9));
+        }
+        if (xs.length < 2) continue;
+        xs.sort((a, b) => a - b);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const xa = xs[k];
+          const xb = xs[k + 1];
+          if (xb <= xa) continue;
+          const ia = Math.max(x0, Math.floor(xa));
+          const ib = Math.min(x1, Math.ceil(xb));
+          for (let ix = ia; ix < ib; ix++) {
+            const ov = Math.min(ix + 1, xb) - Math.max(ix, xa);
+            if (ov <= 0) continue;
+            const p = (row + ix) << 2;
+            const add = (ov * 0.25 * 255) | 0;
+            const a = layer[p + 3] + add;
+            layer[p] = cr;
+            layer[p + 1] = cg;
+            layer[p + 2] = cb;
+            layer[p + 3] = a > 255 ? 255 : a;
+          }
+        }
+      }
+    }
+    return { x0, y0, x1, y1 };
+  }
+
   window.AF = window.AF || {};
   window.AF.MapDoc = MapDoc;
+
   window.AF.PRESETS = PRESETS;
   window.AF.colorUtils = { hexToRgb, shade, mixRgb };
   window.AF.noise = { hash2, noise2, fbm2, clamp };

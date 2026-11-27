@@ -33,6 +33,20 @@
   rivers.dispatchEvent(new Event('change', { bubbles: true }));
   out.riversSliderDisabled = document.querySelector('[data-gen="rivers"]').disabled;
   out.landSlider = document.querySelector('[data-gen="land"]').value;
+  out.shapeAfterType = {
+    fragment: document.querySelector('[data-gen="islandFragment"]').value,
+    elongation: document.querySelector('[data-gen="islandElongation"]').value
+  };
+
+  // Оба ползунка формы принадлежат слою «Острова»: при снятой галочке
+  // должны гаснуть оба, а не только первый.
+  const islands = document.getElementById('layer-islands');
+  islands.checked = false;
+  islands.dispatchEvent(new Event('change', { bubbles: true }));
+  out.shapeDisabled = [...document.querySelectorAll('[data-gen="islandFragment"], [data-gen="islandElongation"]')]
+    .every((input) => input.disabled);
+  islands.checked = true;
+  islands.dispatchEvent(new Event('change', { bubbles: true }));
 
   // seed и «не менять инструмент»
   const seedEl = document.getElementById('seed-input');
@@ -48,7 +62,7 @@
   await idle(240000);
   out.generateMs = Math.round(performance.now() - t0);
 
-  const doc = window.__atlas.doc;
+  const doc = window.__stilus.doc;
   let riverPixels = 0;
   if (doc && doc.world && doc.world.river) {
     for (let i = 0; i < doc.world.river.length; i++) if (doc.world.river[i] > 0) riverPixels++;
@@ -68,10 +82,12 @@
     type: doc.world ? doc.world.params.worldType : null,
     riverPixels,
     islandsParam: doc.world ? doc.world.params.islands : null,
+    islandFragment: doc.world ? doc.world.params.islandFragment : null,
+    islandElongation: doc.world ? doc.world.params.islandElongation : null,
     coastParam: doc.world ? doc.world.params.coast : null
   };
   out.toolAfter = document.querySelector('.tool.active').dataset.tool;
-  out.tiles = window.__atlas.view ? window.__atlas.view.renderedTiles : null;
+  out.tiles = window.__stilus.view ? window.__stilus.view.renderedTiles : null;
   out.fails = [];
   if (!out.startHiddenAfterClick) out.fails.push('стартовый экран не закрылся');
   if (!out.doc.hasWorld) out.fails.push('мир не сгенерирован');
@@ -81,7 +97,12 @@
   if (out.doc.w !== out.sheet.w || out.doc.h !== out.sheet.h) out.fails.push('размер листа не тот');
   if (out.toolAfter !== 'water') out.fails.push('создание сменило инструмент на ' + out.toolAfter);
   if (!out.riversSliderDisabled) out.fails.push('ползунок рек не погас');
+  if (!out.shapeDisabled) out.fails.push('ползунки формы островов не погасли вместе со слоем');
+  if (out.shapeAfterType.fragment !== '75') out.fails.push('тип не подставил дробность: ' + out.shapeAfterType.fragment);
+  if (out.shapeAfterType.elongation !== '70') out.fails.push('тип не подставил вытянутость: ' + out.shapeAfterType.elongation);
   if (out.doc.islandsParam === 0) out.fails.push('острова выключились сами');
+  if (Math.abs(out.doc.islandFragment - 0.75) > 0.001) out.fails.push('дробность не доехала до мира: ' + out.doc.islandFragment);
+  if (Math.abs(out.doc.islandElongation - 0.7) > 0.001) out.fails.push('вытянутость не доехала до мира: ' + out.doc.islandElongation);
   out.ok = out.fails.length === 0;
   return out;
 })()

@@ -1,7 +1,7 @@
 /**
  * Сохранение и повторное открытие мира: размер листа, seed, тип и галочки
  * слоёв должны пережить круг «сохранил → открыл», а маска — совпасть побайтно.
- * Запускать с ATLAS_TEST_DIR (диалоги заменяются фиксированным путём).
+ * Запускать с STILUS_TEST_DIR (диалоги заменяются фиксированным путём).
  */
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,12 +34,14 @@
   await wait(250);
   await idle(240000);
 
-  const doc = window.__atlas.doc;
+  const doc = window.__stilus.doc;
   const maskBefore = checksum(doc.mask);
   out.created = {
     size: document.getElementById('meta-size').textContent,
     world: document.getElementById('meta-world').textContent,
-    seed: document.getElementById('meta-seed').textContent
+    seed: document.getElementById('meta-seed').textContent,
+    islandFragment: doc.world ? doc.world.params.islandFragment : null,
+    islandElongation: doc.world ? doc.world.params.islandElongation : null
   };
 
   // сохранить
@@ -53,7 +55,7 @@
   await wait(1200);
   await idle(240000);
 
-  const opened = window.__atlas.doc;
+  const opened = window.__stilus.doc;
   out.opened = {
     size: document.getElementById('meta-size').textContent,
     world: document.getElementById('meta-world').textContent,
@@ -63,9 +65,13 @@
     sameMask: checksum(opened.mask) === maskBefore,
     plates: opened.world ? opened.world.plates.length : 0,
     paramsRivers: opened.world ? opened.world.params.rivers : null,
-    layersRivers: window.__atlas.layers.rivers,
+    paramsIslandFragment: opened.world ? opened.world.params.islandFragment : null,
+    paramsIslandElongation: opened.world ? opened.world.params.islandElongation : null,
+    layersRivers: window.__stilus.layers.rivers,
     riversCheckbox: document.getElementById('layer-rivers').checked,
-    genRivers: window.__atlas.gen.rivers
+    genRivers: window.__stilus.gen.rivers,
+    genIslandFragment: window.__stilus.gen.islandFragment,
+    genIslandElongation: window.__stilus.gen.islandElongation
   };
 
   if (!out.opened.hasWorld) fail('мир не восстановился');
@@ -76,6 +82,18 @@
   if (out.opened.layersRivers !== false) fail('галочка рек не восстановилась');
   if (out.opened.riversCheckbox !== false) fail('чекбокс рек не вернулся выключенным');
   if (out.opened.genRivers !== 40) fail('сила рек потерялась: ' + out.opened.genRivers);
+  if (Math.abs(out.opened.paramsIslandFragment - out.created.islandFragment) > 0.001) {
+    fail('дробность не сохранилась: ' + out.opened.paramsIslandFragment);
+  }
+  if (Math.abs(out.opened.paramsIslandElongation - out.created.islandElongation) > 0.001) {
+    fail('вытянутость не сохранилась: ' + out.opened.paramsIslandElongation);
+  }
+  if (Math.round(out.opened.genIslandFragment) !== Math.round(out.created.islandFragment * 100)) {
+    fail('ползунок дробности не восстановился: ' + out.opened.genIslandFragment);
+  }
+  if (Math.round(out.opened.genIslandElongation) !== Math.round(out.created.islandElongation * 100)) {
+    fail('ползунок вытянутости не восстановился: ' + out.opened.genIslandElongation);
+  }
   if (out.opened.dirty !== 'Сохранено') fail('карта после открытия грязная');
   out.ok = out.fails.length === 0;
   return out;

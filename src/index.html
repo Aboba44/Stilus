@@ -2,73 +2,161 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline';" />
-  <title>Atlas Forge</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline';" />
+  <title>Stilus</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="fonts/fonts.css" />
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar" id="topbar">
     <div class="brand">
-      <span class="brand-mark"></span>
-      <span class="brand-name">ATLAS FORGE</span>
+      <img class="brand-mark" src="assets/stilus-mark.webp" alt="" width="30" height="30" />
+      <span class="brand-name">STILUS</span>
       <span class="brand-sub" id="doc-name">Новая карта</span>
     </div>
 
-    <div class="top-actions">
-      <button class="btn" data-action="new" title="Новая карта (Ctrl+N)">Новая</button>
-      <button class="btn" data-action="open" title="Открыть (Ctrl+O)">Открыть</button>
-      <button class="btn" data-action="save" title="Сохранить (Ctrl+S)">Сохранить</button>
-      <button class="btn btn-accent" data-action="export" title="Экспорт PNG (Ctrl+E)">Экспорт PNG</button>
+    <div class="top-actions" role="group" aria-label="Файл">
+      <button class="btn-bar" data-action="new" title="Новая карта (Ctrl+N)">Новая</button>
+      <button class="btn-bar" data-action="open" title="Открыть (Ctrl+O)">Открыть</button>
+      <span class="bar-sep" aria-hidden="true"></span>
+      <button class="btn-bar" data-action="save" title="Сохранить (Ctrl+S)">Сохранить</button>
+      <button class="btn-bar btn-bar-quiet" data-action="save-as" title="Сохранить как… (Ctrl+Shift+S)">Сохранить как…</button>
+      <button class="btn-bar btn-bar-accent" data-action="export" title="Экспорт PNG (Ctrl+E)">Экспорт PNG</button>
     </div>
 
+    <button class="top-utility" data-action="open-customize" title="Оформление карты и интерфейса (Ctrl+,)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.1c-4.9 0-8.8 3.7-8.8 8.2 0 4.1 3.1 6.9 6.3 6.9 1.6 0 2.4-.9 2.4-2 0-.7-.3-1.1-.3-1.8 0-1 .8-1.8 1.9-1.8h1.3c2.7 0 4.9-1.9 4.9-4.6 0-2.8-3.1-4.9-7.7-4.9zM7.2 10.5a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm3.2-3a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm4.3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm2.4 3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6z"/></svg>
+      <span>Оформление</span>
+    </button>
+
     <div class="top-right">
-      <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)">↶</button>
-      <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)">↷</button>
-      <span class="divider"></span>
-      <button class="icon-btn" data-action="toggle-grid" title="Сетка (G)" id="grid-toggle" aria-pressed="true">#</button>
-      <button class="btn btn-plates" data-action="toggle-plates" title="Показывать литосферные плиты (P)" id="plates-toggle" aria-pressed="false">
-        <span class="plates-mark" aria-hidden="true">◈</span>
+      <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)" aria-label="Отменить">
+        <svg viewBox="0 0 24 24"><path d="M9.2 7.4h6.3a4.6 4.6 0 0 1 0 9.2H8.4"/><path d="m11.8 4.6-2.9 2.8 2.9 2.8"/></svg>
+      </button>
+      <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)" aria-label="Повторить">
+        <svg viewBox="0 0 24 24"><path d="M14.8 7.4H8.5a4.6 4.6 0 0 0 0 9.2h7.1"/><path d="m12.2 4.6 2.9 2.8-2.9 2.8"/></svg>
+      </button>
+      <span class="divider" aria-hidden="true"></span>
+      <button class="icon-btn" data-action="toggle-grid" title="Сетка (Ctrl+G)" id="grid-toggle" aria-pressed="true" aria-label="Сетка">
+        <svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
+      </button>
+      <button class="btn-plates" data-action="toggle-plates" title="Показывать литосферные плиты (P)" id="plates-toggle" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 20.6 12 12 20.6 3.4 12z"/></svg>
         <span>Плиты</span>
       </button>
+      <button class="icon-btn" data-action="edit-plates" title="Редактор плит" id="plates-edit" aria-label="Редактор плит">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8z"/><path d="m12.9 6.9 4.2 4.2"/></svg>
+      </button>
+      <span class="divider" aria-hidden="true"></span>
+      <div class="win-controls">
+        <button class="win-btn" data-win="minimize" title="Свернуть" aria-label="Свернуть">
+          <svg viewBox="0 0 12 12"><path d="M2.5 6.5h7"/></svg>
+        </button>
+        <button class="win-btn" data-win="maximize" id="win-maximize" title="Развернуть" aria-label="Развернуть">
+          <svg class="ico-max" viewBox="0 0 12 12"><rect x="2.7" y="2.7" width="6.6" height="6.6" rx="1"/></svg>
+          <svg class="ico-restore" viewBox="0 0 12 12"><rect x="2.2" y="3.8" width="6" height="6" rx="1"/><path d="M4.2 3.8V2.6a.9.9 0 0 1 .9-.9h4.3a.9.9 0 0 1 .9.9v4.3a.9.9 0 0 1-.9.9H8.2"/></svg>
+        </button>
+        <button class="win-btn win-close" data-win="close" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 12 12"><path d="m2.9 2.9 6.2 6.2M9.1 2.9 2.9 9.1"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
   <main class="workspace">
-    <aside class="toolbar">
-      <button class="tool" data-tool="land" title="Кисть суши (B)">
-        <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
-        <span>Суша</span>
-      </button>
-      <button class="tool" data-tool="water" title="Кисть воды (E)">
-        <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
-        <span>Вода</span>
-      </button>
-      <button class="tool" data-tool="stamp" title="Штамп символа (S)">
-        <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
-        <span>Символ</span>
-      </button>
-      <button class="tool" data-tool="select" title="Правка символов (V)">
-        <svg viewBox="0 0 24 24"><path d="M5.4 2.8 5.4 18.4 9.5 14.4 12.1 20.4 14.8 19.2 12.2 13.3 17.8 13.3z"/></svg>
-        <span>Правка</span>
-      </button>
-      <button class="tool" data-tool="pan" title="Перемещение (H / пробел)">
-        <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
-        <span>Сдвиг</span>
-      </button>
-      <div class="toolbar-sep" aria-hidden="true"></div>
-      <button class="tool tool-util" data-action="open-customize" title="Оформление карты и интерфейса (O)">
-        <svg viewBox="0 0 24 24"><path d="M12 3.1c-4.9 0-8.8 3.7-8.8 8.2 0 4.1 3.1 6.9 6.3 6.9 1.6 0 2.4-.9 2.4-2 0-.7-.3-1.1-.3-1.8 0-1 .8-1.8 1.9-1.8h1.3c2.7 0 4.9-1.9 4.9-4.6 0-2.8-3.1-4.9-7.7-4.9zM7.2 10.5a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm3.2-3a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm4.3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm2.4 3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6z"/></svg>
-        <span>Оформление</span>
-      </button>
-    </aside>
-
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
       <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text">Строим карту…</span></div>
     </section>
 
-    <aside class="panel">
-      <section class="panel-block">
+    <div class="side" id="side">
+      <button class="tools-toggle" id="tools-toggle" type="button" title="Инструменты" aria-expanded="false" aria-controls="tools-drawer">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h8M16 7h4M4 12h4M12 12h8M4 17h10M18 17h2"/>
+          <circle cx="14" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>
+        </svg>
+      </button>
+
+      <div class="tools-drawer" id="tools-drawer" aria-hidden="true">
+        <button class="tool" data-tool="land" title="Кисть суши (B)">
+          <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
+          <span>Суша</span>
+        </button>
+
+        <div class="tool-group">
+          <button class="tool tool-parent" data-tool="water" id="water-tool" title="Кисть воды (E)" aria-expanded="false" aria-controls="water-flyout">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
+            <span>Вода</span>
+            <span class="tool-caret" aria-hidden="true"></span>
+          </button>
+          <div class="tools-flyout" id="water-flyout">
+            <button class="fly-tool" data-tool="river" title="Провести реку (R)">
+              <svg viewBox="0 0 24 24"><path d="M4 5.5c3.1 0 3.1 3.4 6.2 3.4S13.3 5.5 16.4 5.5s3.1 3.4 3.1 3.4M3.8 12c2.6 0 2.6 3 5.2 3s2.6-3 5.2-3 2.6 3 5.2 3M4.4 18.4c2 0 2 2.2 4 2.2s2-2.2 4-2.2 2 2.2 4 2.2 2-2.2 4-2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <span>Река</span>
+              <kbd>R</kbd>
+            </button>
+            <button class="fly-tool" data-tool="lake" title="Нарисовать озеро (L)">
+              <svg viewBox="0 0 24 24"><path d="M12 3.4c-4.4 0-7.4 3.5-7.4 7.8 0 5.1 4.3 9.4 7.4 9.4s7.4-4.3 7.4-9.4c0-4.3-3-7.8-7.4-7.8z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.6 11.2c.7-1.2 1.9-1.9 3.4-1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".6"/></svg>
+              <span>Озеро</span>
+              <kbd>L</kbd>
+            </button>
+          </div>
+        </div>
+
+        <button class="tool" data-tool="stamp" title="Штамп символа (S)">
+          <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
+          <span>Символ</span>
+        </button>
+        <button class="tool" data-tool="select" title="Правка символов и надписей (V)">
+          <svg viewBox="0 0 24 24"><path d="M5.4 2.8 5.4 18.4 9.5 14.4 12.1 20.4 14.8 19.2 12.2 13.3 17.8 13.3z"/></svg>
+          <span>Правка</span>
+        </button>
+        <button class="tool" data-tool="text" title="Поставить надпись (T)">
+          <svg viewBox="0 0 24 24"><path d="M4 5.2h16M12 5.2v14.6M8.4 19.8h7.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Надпись</span>
+        </button>
+        <button class="tool" data-tool="pan" title="Перемещение (H / пробел)">
+          <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
+          <span>Сдвиг</span>
+        </button>
+      </div>
+
+      <aside class="panel">
+      <section class="panel-block" id="plate-block" hidden>
+        <h3>
+          <span>Плиты</span>
+          <span class="hint" id="plate-count">—</span>
+        </h3>
+        <p class="panel-note">Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.</p>
+        <div class="plate-list" id="plate-list"></div>
+        <div class="plate-tools">
+          <button class="btn btn-ghost" data-plate-act="add" title="Добавить океаническую плиту">+ Плита</button>
+          <button class="btn btn-ghost" data-plate-act="delete" id="plate-delete" title="Удалить выбранную плиту">Удалить</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="plate-continental" />
+          <span>Континентальная плита</span>
+        </label>
+        <label class="field">
+          <span>Скорость <b id="plate-speed-val">—</b></span>
+          <input type="range" id="plate-speed" min="0.05" max="2.5" step="0.05" value="1" />
+        </label>
+        <label class="field">
+          <span>Направление <b id="plate-angle-val">—</b></span>
+          <input type="range" id="plate-angle" min="-180" max="180" step="1" value="0" />
+        </label>
+        <div class="plate-preview">
+          <canvas id="plate-preview-canvas" width="236" height="96" aria-label="Предпросмотр суши по черновику плит"></canvas>
+          <button class="btn btn-ghost" id="plate-preview">Предпросмотр суши</button>
+        </div>
+        <div class="plate-actions">
+          <button class="btn btn-ghost" id="plate-cancel">Отмена</button>
+          <button class="btn btn-accent" id="plate-apply">Пересобрать мир</button>
+        </div>
+        <p class="panel-note" id="plate-note">Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.</p>
+      </section>
+
+      <section class="panel-block" id="brush-block">
         <h3>Кисть</h3>
         <label class="field">
           <span>Размер <b id="size-val">120</b></span>
@@ -82,6 +170,110 @@
           <span>Мягкость <b id="soft-val">60%</b></span>
           <input type="range" id="brush-soft" min="0" max="100" step="1" value="60" />
         </label>
+      </section>
+
+      <section class="panel-block" id="water-block">
+        <h3>
+          <span>Вода</span>
+          <span class="hint" id="water-count">—</span>
+        </h3>
+        <label class="field">
+          <span>Ширина реки <b id="water-width-val">4 px</b></span>
+          <input type="range" id="water-width" min="1" max="48" step="1" value="4" />
+        </label>
+        <div class="water-selected" id="water-selected">Ничего не выбрано</div>
+        <label class="field" id="water-name-row" hidden>
+          <span>Название</span>
+          <input class="text-input" id="water-name" type="text" placeholder="Безымянная" autocomplete="off" spellcheck="false" />
+        </label>
+        <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled>Удалить выбранное</button>
+        <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу">↻ Пересчитать реки</button>
+        <p class="panel-note" id="water-note">Ручная река и озеро не стираются при пересчёте. Клик по воде инструментом «Правка» — выбрать, тянуть — сдвинуть, Del — удалить.</p>
+      </section>
+
+      <section class="panel-block" id="label-block">
+        <h3>
+          <span>Надписи</span>
+          <span class="hint" id="label-count">—</span>
+        </h3>
+        <textarea class="text-input label-text" id="label-text" rows="2" placeholder="Текст надписи: названия стран, морей, городов" spellcheck="false" disabled></textarea>
+        <label class="field">
+          <span>Шрифт</span>
+          <select class="select-input" id="label-font" disabled></select>
+        </label>
+        <div class="font-tools">
+          <button class="btn btn-ghost" id="font-add" title="Добавить свой шрифт: TTF, OTF, WOFF или WOFF2">＋ Добавить шрифт</button>
+          <button class="btn btn-ghost btn-icon-only" id="font-folder" title="Открыть папку со своими шрифтами">↗</button>
+        </div>
+        <div class="user-fonts" id="user-fonts-list" hidden></div>
+        <label class="field">
+          <span>Размер <b id="label-size-val">—</b></span>
+          <input type="range" id="label-size" min="8" max="400" step="1" value="48" disabled />
+        </label>
+        <label class="field">
+          <span>Поворот <b id="label-rot-val">—</b></span>
+          <input type="range" id="label-rot" min="-180" max="180" step="1" value="0" disabled />
+        </label>
+        <label class="field">
+          <span>Изгиб середины <b id="label-bend-val">—</b></span>
+          <input type="range" id="label-bend" min="-500" max="500" step="1" value="0" disabled />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="label-bones-on" />
+          <span>Кости: тянуть середину и края прямо на карте</span>
+        </label>
+        <button class="btn btn-ghost btn-wide" id="label-straighten" disabled>Выпрямить надпись</button>
+        <div class="label-colors">
+          <label class="label-color">
+            <span>Цвет</span>
+            <input type="color" id="label-color" value="#3a2a18" disabled />
+          </label>
+          <label class="label-color">
+            <span>Ободок</span>
+            <input type="color" id="label-halo-color" value="#f4ecd8" disabled />
+          </label>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="label-halo" disabled />
+          <span>Светлый ободок вокруг букв</span>
+        </label>
+        <div class="label-styles">
+          <label class="check check-inline">
+            <input type="checkbox" id="label-bold" disabled />
+            <span>Жирный</span>
+          </label>
+          <label class="check check-inline">
+            <input type="checkbox" id="label-italic" disabled />
+            <span>Курсив</span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Слой</span>
+          <select class="select-input" id="label-layer" disabled></select>
+        </label>
+        <button class="btn btn-ghost btn-wide" id="label-delete" disabled>Удалить надпись</button>
+        <p class="panel-note" id="label-note">Надпись не выбрана. Поставьте её инструментом «Надпись» (T).</p>
+      </section>
+
+      <section class="panel-block" id="layers-block">
+        <h3>
+          <span>Слои</span>
+          <span class="hint" id="layer-active-name">—</span>
+        </h3>
+        <div class="layer-list" id="layer-list"></div>
+        <div class="layer-tools">
+          <button class="btn btn-ghost" data-layer-act="add" title="Новый слой выше активного">+ Слой</button>
+          <button class="btn btn-ghost" data-layer-act="up" title="Поднять слой выше">↑</button>
+          <button class="btn btn-ghost" data-layer-act="down" title="Опустить слой ниже">↓</button>
+          <button class="btn btn-ghost" data-layer-act="rename" title="Переименовать слой">Имя</button>
+          <button class="btn btn-ghost" data-layer-act="delete" title="Удалить слой">×</button>
+        </div>
+        <label class="field">
+          <span>Прозрачность слоя <b id="layer-opacity-val">100%</b></span>
+          <input type="range" id="layer-opacity" min="0" max="100" step="1" value="100" />
+        </label>
+        <button class="btn btn-ghost btn-wide" data-layer-act="move-selection">Выделенное → активный слой</button>
+        <p class="panel-note">Слои задают стопку, видимость и замок для символов и надписей. Карта, вода и реки лежат под всеми слоями.</p>
       </section>
 
       <section class="panel-block" id="assets-block">
@@ -114,18 +306,21 @@
         </div>
       </section>
 
-      <section class="panel-block panel-meta">
+      <section class="panel-block panel-meta" id="map-block">
         <h3>Карта</h3>
         <dl>
           <div><dt>Размер</dt><dd id="meta-size">—</dd></div>
           <div><dt>Мир</dt><dd id="meta-world">вручную</dd></div>
           <div><dt>Seed</dt><dd id="meta-seed">—</dd></div>
           <div><dt>Символов</dt><dd id="meta-stamps">0</dd></div>
+        <div><dt>Надписей</dt><dd id="meta-labels">0</dd></div>
+          <div><dt>Реки</dt><dd id="meta-hydro">—</dd></div>
           <div><dt>История</dt><dd id="meta-history">0</dd></div>
         </dl>
         <p class="panel-note">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
       </section>
-    </aside>
+      </aside>
+    </div>
   </main>
 
   <footer class="statusbar">
@@ -174,7 +369,7 @@
         <div class="browser-title cust-title">
           <span class="browser-title-row">
             <span class="disclosure-title">Оформление</span>
-            <span class="hint">ателье Atlas Forge</span>
+            <span class="hint">ателье Stilus</span>
           </span>
           <span class="browser-sub">Карта и интерфейс настраиваются отдельно: стиль карты хранится в файле карты, оформление программы — в приложении.</span>
         </div>
@@ -232,9 +427,9 @@
   <div class="start" id="start-screen" hidden>
     <div class="start-card">
       <header class="start-head">
-        <span class="brand-mark big"></span>
+        <img class="brand-mark big" src="assets/stilus-logo.webp" alt="" width="52" height="52" />
         <div class="start-title">
-          <h1>ATLAS FORGE</h1>
+          <h1>STILUS</h1>
           <p class="start-sub">Лист, мир и слои. Мир создаётся здесь и только здесь — в редакторе его потом не пересоздать.</p>
         </div>
       </header>
@@ -300,10 +495,13 @@
                 <label class="field"><span>Суша <b data-gen-val="land">25%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="25" /></label>
                 <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
                 <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
-                <label class="field"><span>Литосферные плиты <b data-gen-val="plates">10</b></span><input type="range" data-gen="plates" min="3" max="24" step="1" value="10" /></label>
+                <label class="field"><span>Литосферные плиты <b data-gen-val="plates">12</b></span><input type="range" data-gen="plates" min="3" max="32" step="1" value="12" /></label>
                 <label class="field" data-gen-row="islands"><span>Острова <b data-gen-val="islands">55%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="islands"><span>Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
+                <label class="field" data-gen-row="islands"><span>Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
                 <label class="field" data-gen-row="coast"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
                 <label class="field" data-gen-row="rivers"><span>Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
+                <p class="panel-note">Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.</p>
                 <p class="panel-note">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
               </div>
             </details>
@@ -320,9 +518,39 @@
     </div>
   </div>
 
+  <div class="exit-dialog" id="exit-dialog" hidden>
+    <div class="exit-card" role="alertdialog" aria-modal="true" aria-labelledby="exit-title" aria-describedby="exit-sub">
+      <header class="exit-head">
+        <span class="exit-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 3.8h10.2L20 8.6v11.6H5z"/><path d="M8.4 3.8v5h6.2v-5M8.4 20.2v-6h7.2v6"/></svg>
+        </span>
+        <div class="exit-copy">
+          <span class="exit-kicker">Несохранённые изменения</span>
+          <h2 class="exit-title" id="exit-title">Сохранить карту перед выходом?</h2>
+          <p class="exit-sub" id="exit-sub">В карте есть правки, которых ещё нет в файле. Если закрыть сейчас, они пропадут.</p>
+        </div>
+      </header>
+      <div class="exit-body">
+        <div class="exit-doc">
+          <span class="exit-doc-name" id="exit-doc-name">Новая карта</span>
+          <span class="exit-doc-state">есть правки</span>
+        </div>
+      </div>
+      <footer class="exit-actions">
+        <button class="btn btn-ghost" data-exit-choice="cancel">Отмена</button>
+        <span class="grow"></span>
+        <button class="btn btn-ghost exit-discard" data-exit-choice="discard">Не сохранять</button>
+        <button class="btn btn-accent" data-exit-choice="save">Сохранить</button>
+      </footer>
+    </div>
+  </div>
+
   <script src="js/appearance.js"></script>
   <script src="js/mapdoc.js"></script>
   <script src="js/worldgen.js"></script>
+  <script src="js/hydro.js"></script>
+  <script src="js/worlddoc.js"></script>
+  <script src="js/fonts.js"></script>
   <script src="js/view.js"></script>
   <script src="js/app.js"></script>
 </body>

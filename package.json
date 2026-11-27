@@ -1,6 +1,6 @@
 {
-  "name": "atlas-forge",
-  "productName": "Atlas Forge",
+  "name": "stilus",
+  "productName": "Stilus",
   "version": "0.1.0",
   "description": "Редактор фэнтези-карт в духе Wonderdraft",
   "main": "main.js",
@@ -8,6 +8,12 @@
     "start": "node scripts/launch.js",
     "samples": "node scripts/make-sample-assets.js",
     "render-test": "node scripts/render-test.js",
+    "island-test": "node scripts/island-test.js",
+    "plate-test": "node scripts/plate-test.js",
+    "hydro-test": "node scripts/hydro-test.js",
+    "seam-test": "node scripts/tests/seam-chunks.js",
+    "worlddoc-test": "node scripts/tests/worlddoc.js",
+    "code-map": "node scripts/code-map.js",
     "icon": "python scripts/make-icon.py",
     "dist:dir": "electron-builder --win --dir -c.electronDist=node_modules/electron/dist",
     "dist:zip": "node scripts/make-zip.js",
@@ -21,9 +27,9 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "org.atlasforge.app",
-    "productName": "Atlas Forge",
-    "copyright": "Atlas Forge",
+    "appId": "org.stilus.app",
+    "productName": "Stilus",
+    "copyright": "Stilus",
     "asar": true,
     "directories": {
       "output": "dist",
@@ -64,11 +70,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Atlas Forge",
-      "artifactName": "Atlas-Forge-Setup-${version}.${ext}"
+      "shortcutName": "Stilus",
+      "artifactName": "Stilus-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "Atlas-Forge-${version}-portable.${ext}"
+      "artifactName": "Stilus-${version}-portable.${ext}"
     }
   }
 }

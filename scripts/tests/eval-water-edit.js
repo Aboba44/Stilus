@@ -1,0 +1,186 @@
+/**
+ * Ручная вода: провести реку, обвести озеро, выбрать, подвинуть, поменять
+ * ширину и имя, удалить и отменить, пересчитать с сохранением ручного.
+ * Возвращает JSON с проверками; падает по списку fails, если что-то не так.
+ */
+(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const frame = () => Promise.race([
+    new Promise((r) => requestAnimationFrame(r)),
+    new Promise((r) => setTimeout(r, 60))
+  ]);
+  const busyEl = document.getElementById('busy');
+  const idle = async (limit = 120000) => {
+    const t0 = Date.now();
+    while (busyEl.classList.contains('show') && Date.now() - t0 < limit) await wait(100);
+  };
+  const st = window.__stilus;
+  const out = { fails: [] };
+  const fail = (msg) => out.fails.push(msg);
+
+  document.querySelector('#start-sizes .size-option[data-step="xs"]').click();
+  document.getElementById('start-create').click();
+  await wait(250);
+  await idle();
+  await wait(300);
+
+  const doc = st.doc;
+  const canvas = document.getElementById('view');
+  const rect = canvas.getBoundingClientRect();
+  const send = (type, wx, wy) => {
+    const p = st.view.worldToScreen(wx, wy);
+    canvas.dispatchEvent(new PointerEvent(type, {
+      clientX: rect.left + p.x,
+      clientY: rect.top + p.y,
+      bubbles: true,
+      pointerId: 21,
+      isPrimary: true,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1
+    }));
+  };
+  const drag = async (worldPts, pause = true) => {
+    send('pointerdown', worldPts[0][0], worldPts[0][1]);
+    for (let i = 1; i < worldPts.length; i++) {
+      send('pointermove', worldPts[i][0], worldPts[i][1]);
+      if (pause) await frame();
+    }
+    send('pointerup', worldPts[worldPts.length - 1][0], worldPts[worldPts.length - 1][1]);
+    await wait(220);
+  };
+  const tool = (name) => {
+    document.querySelector(`[data-tool="${name}"]`).click();
+    return document.getElementById('status-hint').textContent;
+  };
+  const key = (k, extra = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {
+    key: k, bubbles: true, ...extra
+  }));
+
+  const cx = doc.w / 2;
+  const cy = doc.h / 2;
+  const riverPts = [];
+  for (let i = 0; i <= 12; i++) riverPts.push([cx - 180 + i * 30, cy + Math.sin(i / 2) * 24]);
+
+  // 1. Река
+  out.hintRiver = tool('river');
+  const riversBefore = (doc.hydro ? doc.hydro.rivers.length : 0);
+  await drag(riverPts);
+  out.riversAfter = doc.hydro ? doc.hydro.rivers.length : 0;
+  const handRiver = doc.hydro && doc.hydro.rivers[doc.hydro.rivers.length - 1];
+  out.river = handRiver
+    ? {
+        source: handRiver.source,
+        points: handRiver.pts.length,
+        width: handRiver.w[1],
+        kind: handRiver.kind,
+        mouth: handRiver.mouth && handRiver.mouth.type
+      }
+    : null;
+  if (out.riversAfter !== riversBefore + 1) fail('река не добавилась');
+  if (!handRiver || handRiver.source !== 'hand') fail('у реки нет source=hand');
+
+  // 2. Озеро: замкнутый обвод
+  out.hintLake = tool('lake');
+  const lakesBefore = doc.hydro ? doc.hydro.lakes.length : 0;
+  const lakePts = [];
+  const lx = cx + 170;
+  const ly = cy - 90;
+  for (let i = 0; i <= 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    lakePts.push([lx + Math.cos(a) * 48, ly + Math.sin(a) * 34]);
+  }
+  await drag(lakePts);
+  out.lakesAfter = doc.hydro ? doc.hydro.lakes.length : 0;
+  const handLake = doc.hydro && doc.hydro.lakes[doc.hydro.lakes.length - 1];
+  out.lake = handLake
+    ? { source: handLake.source, area: handLake.area, points: handLake.pts.length }
+    : null;
+  if (out.lakesAfter !== lakesBefore + 1) fail('озеро не добавилось');
+  if (!handLake || handLake.source !== 'hand') fail('у озера нет source=hand');
+  if (!handLake || handLake.area < 100) fail('площадь озера подозрительно мала: ' + (handLake && handLake.area));
+
+  // 3. Ширина и имя
+  tool('select');
+  send('pointerdown', riverPts[6][0], riverPts[6][1]);
+  send('pointerup', riverPts[6][0], riverPts[6][1]);
+  await wait(120);
+  out.selected = st.waterSel ? { ...st.waterSel } : null;
+  if (!out.selected || out.selected.kind !== 'river') fail('река не выбралась инструментом «Правка»');
+
+  const widthEl = document.getElementById('water-width');
+  widthEl.value = '9';
+  widthEl.dispatchEvent(new Event('input', { bubbles: true }));
+  widthEl.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(150);
+  out.widthAfter = handRiver ? handRiver.w[1] : null;
+  if (out.widthAfter !== 9) fail('ширина не применилась: ' + out.widthAfter);
+
+  const nameEl = document.getElementById('water-name');
+  nameEl.value = 'Тестовая';
+  nameEl.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(100);
+  out.nameAfter = handRiver ? handRiver.name : null;
+  if (out.nameAfter !== 'Тестовая') fail('имя не сохранилось: ' + out.nameAfter);
+  out.panelSelected = document.getElementById('water-selected').textContent;
+
+  // 4. Перетаскивание: за узел
+  const ptsBefore = handRiver ? handRiver.pts.map((p) => p.slice()) : [];
+  await drag([[riverPts[6][0], riverPts[6][1]], [riverPts[6][0] + 20, riverPts[6][1] + 12]]);
+  out.vertexMoved = !!(handRiver && handRiver.pts.some((p, i) =>
+    Math.abs(p[0] - ptsBefore[i][0]) + Math.abs(p[1] - ptsBefore[i][1]) > 5));
+  if (!out.vertexMoved) fail('правка узла не сдвинула реку');
+
+  // 5. Отмена возвращает геометрию
+  document.querySelector('[data-action="undo"]').click();
+  await wait(200);
+  const riverAfterUndo = doc.hydro && doc.hydro.rivers.find((r) => r.id === handRiver.id);
+  out.undoRestored = !!(riverAfterUndo && Math.abs(riverAfterUndo.pts[0][0] - ptsBefore[0][0]) < 0.01);
+  if (!out.undoRestored) fail('отмена не вернула узел');
+
+  // 6. Удаление и отмена удаления
+  tool('select');
+  send('pointerdown', riverPts[6][0], riverPts[6][1]);
+  send('pointerup', riverPts[6][0], riverPts[6][1]);
+  await wait(100);
+  if (!st.waterSel) fail('перед удалением река не выбралась');
+  key('Delete');
+  await wait(200);
+  out.deleted = !(doc.hydro.rivers.some((r) => r.id === handRiver.id));
+  if (!out.deleted) fail('Del не удалил реку');
+  document.querySelector('[data-action="undo"]').click();
+  await wait(200);
+  out.undeleted = doc.hydro.rivers.some((r) => r.id === handRiver.id && r.name === 'Тестовая');
+  if (!out.undeleted) fail('отмена не вернула удалённую реку');
+
+  // 7. Пересчёт не трогает ручное
+  const handRiversBefore = doc.hydro.rivers.filter((r) => r.source === 'hand').length;
+  const handLakesBefore = doc.hydro.lakes.filter((l) => l.source === 'hand').length;
+  document.querySelector('[data-action="rebuild-hydro"]').click();
+  await wait(200);
+  await idle();
+  await wait(400);
+  out.afterRebuild = {
+    handRivers: doc.hydro.rivers.filter((r) => r.source === 'hand').length,
+    handLakes: doc.hydro.lakes.filter((l) => l.source === 'hand').length,
+    generated: doc.hydro.rivers.filter((r) => r.source === 'gen').length,
+    stale: !!doc.hydroStale
+  };
+  if (out.afterRebuild.handRivers !== handRiversBefore) fail('пересчёт потерял ручные реки');
+  if (out.afterRebuild.handLakes !== handLakesBefore) fail('пересчёт потерял ручные озёра');
+  if (out.afterRebuild.stale) fail('после пересчёта осталась пометка «устарело»');
+
+  // 8. Правка берега помечает воду устаревшей
+  tool('land');
+  await drag([[cx - 60, cy + 200], [cx + 60, cy + 200]]);
+  await wait(300);
+  out.staleAfterPaint = !!doc.hydroStale;
+  out.metaHydro = document.getElementById('meta-hydro').textContent;
+  out.note = document.getElementById('water-note').textContent;
+  if (!out.staleAfterPaint) fail('правка берега не пометила воду устаревшей');
+  if (!/устарело/.test(out.metaHydro)) fail('в сводке нет пометки «устарело»');
+
+  out.history = st.undo.length;
+  out.ok = out.fails.length === 0;
+  return out;
+})()

@@ -1,0 +1,132 @@
+/*
+ * Шрифты Stilus.
+ *
+ * Все файлы в этой папке распространяются по SIL Open Font License 1.1 —
+ * их можно свободно использовать, встраивать и передавать вместе с программой.
+ * Тексты лицензий лежат в licenses/, список и источники — в LICENSES.md.
+ *
+ * Семейства названы с префиксом Stilus, чтобы не спорить с системными
+ * шрифтами и не зависеть от того, что установлено в Windows.
+ */
+
+/* ------------------------------------------------------ PT Serif (антиква) */
+@font-face {
+  font-family: 'Stilus PT Serif';
+  src: url('pt-serif-regular.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus PT Serif';
+  src: url('pt-serif-bold.ttf') format('truetype');
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus PT Serif';
+  src: url('pt-serif-italic.ttf') format('truetype');
+  font-weight: 400; font-style: italic; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus PT Serif';
+  src: url('pt-serif-bold-italic.ttf') format('truetype');
+  font-weight: 700; font-style: italic; font-display: swap;
+}
+
+/* ----------------------------------------------------- PT Sans (гротеск) */
+@font-face {
+  font-family: 'Stilus PT Sans';
+  src: url('pt-sans-regular.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus PT Sans';
+  src: url('pt-sans-bold.ttf') format('truetype');
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+
+/* ------------------------------------------- Old Standard TT (классика) */
+@font-face {
+  font-family: 'Stilus Old Standard';
+  src: url('old-standard-regular.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus Old Standard';
+  src: url('old-standard-bold.ttf') format('truetype');
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus Old Standard';
+  src: url('old-standard-italic.ttf') format('truetype');
+  font-weight: 400; font-style: italic; font-display: swap;
+}
+
+/* ------------------------------------------ Playfair Display (титульная) */
+@font-face {
+  font-family: 'Stilus Playfair';
+  src: url('playfair-display.ttf') format('truetype');
+  font-weight: 400 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus Playfair';
+  src: url('playfair-display-italic.ttf') format('truetype');
+  font-weight: 400 900; font-style: italic; font-display: swap;
+}
+
+/* ----------------------------------------------- Cormorant (изящная) */
+@font-face {
+  font-family: 'Stilus Cormorant';
+  src: url('cormorant.ttf') format('truetype');
+  font-weight: 300 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus Cormorant';
+  src: url('cormorant-italic.ttf') format('truetype');
+  font-weight: 300 700; font-style: italic; font-display: swap;
+}
+
+/* ------------------------------------------------ Alegreya (книжная) */
+@font-face {
+  font-family: 'Stilus Alegreya';
+  src: url('alegreya.ttf') format('truetype');
+  font-weight: 400 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Stilus Alegreya';
+  src: url('alegreya-italic.ttf') format('truetype');
+  font-weight: 400 900; font-style: italic; font-display: swap;
+}
+
+/* --------------------------------------------- Yeseva One (плакатная) */
+@font-face {
+  font-family: 'Stilus Yeseva';
+  src: url('yeseva-one.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+
+/* --------------------------------------------------- Forum (античная) */
+@font-face {
+  font-family: 'Stilus Forum';
+  src: url('forum.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+
+/* ---------------------------------------------- Caveat (рукописная) */
+@font-face {
+  font-family: 'Stilus Caveat';
+  src: url('caveat.ttf') format('truetype');
+  font-weight: 400 700; font-style: normal; font-display: swap;
+}
+
+/* ------------------------------------------------ Marck Script (перо) */
+@font-face {
+  font-family: 'Stilus Marck';
+  src: url('marck-script.ttf') format('truetype');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+
+/* ---------------------------------------------- Podkova (брусковая) */
+@font-face {
+  font-family: 'Stilus Podkova';
+  src: url('podkova.ttf') format('truetype');
+  font-weight: 400 800; font-style: normal; font-display: swap;
+}

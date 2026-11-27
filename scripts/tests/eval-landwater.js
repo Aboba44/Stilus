@@ -4,7 +4,7 @@
     new Promise((r) => requestAnimationFrame(r)),
     new Promise((r) => setTimeout(r, 60))
   ]);
-  const st = window.__atlas;
+  const st = window.__stilus;
   const out = {};
 
   document.querySelectorAll('#start-sizes .size-option')[0].click();
@@ -24,7 +24,7 @@
     buttons: button === 0 ? 1 : button === 2 ? 2 : 0
   }));
   const tool = (name) => {
-    document.querySelector(`.tool[data-tool="${name}"]`).click();
+    document.querySelector(`[data-tool="${name}"]`).click();
     return document.getElementById('status-hint').textContent;
   };
   const landCount = () => {
@@ -66,8 +66,8 @@
   await stroke(0, cx - 120, cy + 60, cx + 120, cy + 60);
   out.lmbInWaterModeRemovesLand = landCount() < beforeWaterLmb;
 
-  // 3. Панель инструментов: Суша, Вода, Символ, Правка, Сдвиг
-  out.tools = Array.from(document.querySelectorAll('.tool[data-tool]')).map((b) => b.dataset.tool);
+  // 3. Инструменты: Суша, Вода, Река, Озеро, Символ, Правка, Надпись, Сдвиг
+  out.tools = Array.from(document.querySelectorAll('[data-tool]')).map((b) => b.dataset.tool);
 
   return out;
 })()

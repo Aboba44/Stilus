@@ -4,7 +4,7 @@
  * Headless-проверка генератора: строит мир, рендерит карту в PNG
  * и печатает статистику + метрики силуэта.
  *
- * node scripts/gen-test.js [out.png] [w] [h] [seed] [landShare] [continents] [plates] [islands] [coast] [rivers]
+ * node scripts/gen-test.js [out.png] [w] [h] [seed] [landShare] [continents] [plates] [islands] [coast] [rivers] [fragment] [elongation]
  */
 const fs = require('fs');
 const path = require('path');
@@ -60,16 +60,18 @@ const h = Number(process.argv[4] || 800);
 const seed = Number(process.argv[5] || 20261124);
 const landShare = Number(process.argv[6] || preset.land / 100);
 const continents = Number(process.argv[7] || preset.continents);
-const plates = Number(process.argv[8] || 10);
+const plates = Number(process.argv[8] || 12);
 const islands = Number(process.argv[9] || 0.55);
 const coast = Number(process.argv[10] || 0.65);
 const rivers = Number(process.argv[11] || 0.4);
+const islandFragment = Number(process.argv[12] || 0.6);
+const islandElongation = Number(process.argv[13] || 0.55);
 const clusters = Number(process.env.CLUSTERS || preset.clusters);
 
 (async () => {
   const t0 = Date.now();
   const world = await WorldGen.generate(
-    { w, h, seed, landShare, worldType, clusters, continents, plates, islands, coast, rivers },
+    { w, h, seed, landShare, worldType, clusters, continents, plates, islands, islandFragment, islandElongation, coast, rivers },
     () => {}
   );
   const tGen = Date.now() - t0;
@@ -95,10 +97,17 @@ const clusters = Number(process.env.CLUSTERS || preset.clusters);
     landShare: +world.stats.land.toFixed(3),
     plates: world.stats.plates,
     continentalPlates: world.stats.continental,
+    islandSites: world.stats.islandSites,
+    islandCapsules: world.stats.islandCapsules,
+    islandScale: world.stats.islandScale,
+    islandBudget: world.stats.islandBudget,
+    islandAreaShare: world.stats.islandAreaShare,
     capsules: world.stats.capsules,
     nuclei: world.stats.nuclei,
     scale: world.stats.scale,
     riverPixels: world.stats.rivers,
-    silhouette: analyzeLand(world.mask, w, h)
+    silhouette: analyzeLand(world.mask, w, h, {
+      mainCount: world.stats.mainCount != null ? world.stats.mainCount : preset.clusters
+    })
   }, null, 2));
 })();

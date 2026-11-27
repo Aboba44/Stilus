@@ -16,9 +16,9 @@
   await wait(200);
   await idle(300000);
 
-  const st = window.__atlas;
+  const st = window.__stilus;
   const doc = st.doc;
-  // ищем точку на суше
+  // пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅ
   let px = doc.w / 2, py = doc.h / 2;
   outer: for (let y = Math.floor(doc.h * 0.2); y < doc.h * 0.8; y += 20) {
     for (let x = Math.floor(doc.w * 0.2); x < doc.w * 0.8; x += 20) {
@@ -30,7 +30,7 @@
   const t0 = performance.now();
   st.view.draw(doc, { grid: false, stamps: [], ghost: null, brush: null });
   const firstDraw = performance.now() - t0;
-  // дорисовываем очередь
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
   for (let i = 0; i < 40; i++) { if (!st.view.pump(doc, 20)) break; await frame(); st.view.draw(doc, { grid: false, stamps: [], ghost: null, brush: null }); }
   return { zoom: st.view.zoom, firstDrawMs: Math.round(firstDraw), tiles: st.view.tiles.size, scale: st.view.renderedTiles };
 })()

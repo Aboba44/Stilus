@@ -21,7 +21,7 @@
   out.createMs = Math.round(performance.now() - t0);
   out.busy = document.getElementById('busy').classList.contains('show');
 
-  const doc = window.__atlas.doc;
+  const doc = window.__stilus.doc;
   out.doc = {
     w: doc.w,
     h: doc.h,

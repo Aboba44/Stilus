@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * Отладочный хук (включается переменной окружения ATLAS_SHOT).
+ * Отладочный хук (включается переменной окружения STILUS_SHOT).
  * Открывает окно, при необходимости выполняет сценарий из файла,
  * сохраняет скриншот и закрывает приложение.
  */
 module.exports = function attach({ win, app, fs }) {
-  const shotPath = process.env.ATLAS_SHOT;
+  const shotPath = process.env.STILUS_SHOT;
   if (!shotPath) return;
 
   win.webContents.on('did-finish-load', async () => {
@@ -14,9 +14,9 @@ module.exports = function attach({ win, app, fs }) {
     win.webContents.on('console-message', (_e, level, message, line, source) => {
       console.log('CONSOLE[' + level + '] ' + message + ' (' + source + ':' + line + ')');
     });
-    await wait(Number(process.env.ATLAS_SHOT_DELAY || 6000));
+    await wait(Number(process.env.STILUS_SHOT_DELAY || 6000));
 
-    const evalFile = process.env.ATLAS_EVAL_FILE;
+    const evalFile = process.env.STILUS_EVAL_FILE;
     if (evalFile) {
       try {
         const code = fs.readFileSync(evalFile, 'utf8');
@@ -25,7 +25,7 @@ module.exports = function attach({ win, app, fs }) {
       } catch (err) {
         console.log('EVAL_ERROR ' + err.message);
       }
-      await wait(Number(process.env.ATLAS_EVAL_DELAY || 1500));
+      await wait(Number(process.env.STILUS_EVAL_DELAY || 1500));
     }
 
     try {

@@ -1,16 +1,16 @@
-// Установщик Atlas Forge без внешних сборщиков.
+// Установщик Stilus без внешних сборщиков.
 //
 // Зачем свой: NSIS на машине владельца не собирается (см. AGENTS.md §14),
 // а человеку нужен двойной клик, ярлык и пункт в «Установка и удаление программ».
 //
 // Что делает:
-//   * копирует папку app\ (лежит рядом с этим exe) в %LOCALAPPDATA%\Programs\Atlas Forge
+//   * копирует папку app\ (лежит рядом с этим exe) в %LOCALAPPDATA%\Programs\Stilus
 //     — путь без кириллицы, иначе Electron падает;
 //   * создаёт ярлыки на рабочем столе и в меню «Пуск»;
 //   * пишет запись в HKCU\...\Uninstall, чтобы программа была в списке установленных;
 //   * ставит рядом Uninstall.exe и умеет удалять всё за собой;
 //   * при повторном запуске обновляет поверх: данные пользователя
-//     (%APPDATA%\Atlas Forge: ассеты, настройки) не трогает.
+//     (%APPDATA%\Stilus: ассеты, настройки) не трогает.
 //
 // Ключи: /S — без окон, /uninstall (или /U) — удалить.
 using System;
@@ -25,14 +25,14 @@ using Microsoft.Win32;
 
 internal static class Program
 {
-    private const string AppName = "Atlas Forge";
-    private const string ExeName = "Atlas Forge.exe";
-    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtlasForge";
-    private const string ProgId = "AtlasForge.Map";
+    private const string AppName = "Stilus";
+    private const string ExeName = "Stilus.exe";
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stilus";
+    private const string ProgId = "Stilus.Map";
 
     /** Журнал установки: без него молчаливый провал нечем объяснить. */
     private static readonly string LogPath =
-        Path.Combine(Path.GetTempPath(), "atlas-forge-setup.log");
+        Path.Combine(Path.GetTempPath(), "stilus-setup.log");
 
     private static void Log(string message)
     {
@@ -112,8 +112,8 @@ internal static class Program
         if (!silent)
         {
             string question = updating
-                ? "Atlas Forge уже установлен.\n\nОбновить до версии " + Version + "? Карты и настройки останутся на месте."
-                : "Установить Atlas Forge " + Version + "?\n\nПапка: " + TargetDir;
+                ? "Stilus уже установлен.\n\nОбновить до версии " + Version + "? Карты и настройки останутся на месте."
+                : "Установить Stilus " + Version + "?\n\nПапка: " + TargetDir;
             if (MessageBox.Show(question, AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
                 return 0;
         }
@@ -121,7 +121,7 @@ internal static class Program
         if (IsRunning())
         {
             if (!silent)
-                MessageBox.Show("Atlas Forge сейчас запущен. Закройте программу и повторите установку.",
+                MessageBox.Show("Stilus сейчас запущен. Закройте программу и повторите установку.",
                     AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 3;
         }
@@ -150,7 +150,7 @@ internal static class Program
 
         if (silent) return 0;
 
-        if (MessageBox.Show("Atlas Forge " + Version + " установлен.\n\nЗапустить сейчас?",
+        if (MessageBox.Show("Stilus " + Version + " установлен.\n\nЗапустить сейчас?",
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
         {
             Process.Start(new ProcessStartInfo(appExe) { WorkingDirectory = TargetDir });
@@ -163,7 +163,7 @@ internal static class Program
     private static int Uninstall(bool silent)
     {
         if (!silent &&
-            MessageBox.Show("Удалить Atlas Forge?\n\nКарты и настройки в " +
+            MessageBox.Show("Удалить Stilus?\n\nКарты и настройки в " +
                             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName) +
                             " останутся на месте.", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
             return 0;
@@ -171,7 +171,7 @@ internal static class Program
         if (IsRunning())
         {
             if (!silent)
-                MessageBox.Show("Atlas Forge сейчас запущен. Закройте программу и повторите.",
+                MessageBox.Show("Stilus сейчас запущен. Закройте программу и повторите.",
                     AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 3;
         }
@@ -192,7 +192,7 @@ internal static class Program
         });
 
         if (!silent)
-            MessageBox.Show("Atlas Forge удалён.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Stilus удалён.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
@@ -292,7 +292,7 @@ internal static class Program
             key.SetValue("DisplayVersion", Version);
             key.SetValue("DisplayIcon", appExe + ",0");
             key.SetValue("InstallLocation", TargetDir);
-            key.SetValue("Publisher", "Atlas Forge");
+            key.SetValue("Publisher", "Stilus");
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             key.SetValue("EstimatedSize", (int)(size / 1024), RegistryValueKind.DWord);
@@ -302,7 +302,7 @@ internal static class Program
 
     // ------------------------------------------------- ассоциация файлов .wmap
 
-    /// <summary>Двойной клик по карте открывает её в Atlas Forge.</summary>
+    /// <summary>Двойной клик по карте открывает её в Stilus.</summary>
     private static void WriteAssociation(string appExe)
     {
         using (RegistryKey ext = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.wmap"))
@@ -310,13 +310,13 @@ internal static class Program
             if (ext != null)
             {
                 ext.SetValue("", ProgId);
-                ext.SetValue("Content Type", "application/x-atlas-forge-map");
+                ext.SetValue("Content Type", "application/x-stilus-map");
             }
         }
         using (RegistryKey prog = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ProgId))
         {
             if (prog == null) return;
-            prog.SetValue("", "Карта Atlas Forge");
+            prog.SetValue("", "Карта Stilus");
             using (RegistryKey icon = prog.CreateSubKey("DefaultIcon"))
                 if (icon != null) icon.SetValue("", appExe + ",0");
             using (RegistryKey cmd = prog.CreateSubKey(@"shell\open\command"))

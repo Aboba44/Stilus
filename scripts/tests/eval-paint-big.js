@@ -19,7 +19,7 @@
   await idle(300000);
   await wait(500);
 
-  const st = window.__atlas;
+  const st = window.__stilus;
   const doc = st.doc;
   // точка в океане рядом с землёй
   let px = doc.w * 0.5;

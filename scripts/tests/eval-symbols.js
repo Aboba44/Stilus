@@ -5,7 +5,7 @@
     new Promise((r) => requestAnimationFrame(r)),
     new Promise((r) => setTimeout(r, 60))
   ]);
-  const st = window.__atlas;
+  const st = window.__stilus;
   const out = {};
   const picked = () => st.stamps.filter((s) => st.sel.includes(s.id));
   const first = () => picked()[0];

@@ -6,6 +6,137 @@
 (() => {
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+  // Шрифт берётся из общего реестра (js/fonts.js): встроенные OFL-семейства
+  // и шрифты, добавленные пользователем. Фолбэк — запасной системный шрифт.
+  const labelFont = (label) => {
+    const stack = window.AF && window.AF.Fonts
+      ? window.AF.Fonts.family(label.font)
+      : 'Georgia, "Times New Roman", serif';
+    const size = clamp(Number(label.size) || 48, 6, 900);
+    const weight = label.bold ? '700 ' : '';
+    const style = label.italic ? 'italic ' : '';
+    return `${style}${weight}${size}px ${stack}`;
+  };
+
+  const labelLines = (label) => String(label.text == null ? '' : label.text).split(/\r?\n/);
+
+  // Размер текста меряется один раз на сочетание «текст + шрифт + размер»:
+  // иначе на сотнях надписей measureText считается каждый кадр.
+  const labelMetrics = new Map();
+
+  /** Размер блока текста в мировых пикселях: нужен и для отрисовки, и для клика. */
+  function measureLabel(ctx, label) {
+    const key = `${label.font || ''}|${label.size || 0}|${label.bold ? 1 : 0}|${label.italic ? 1 : 0}|${label.text || ''}`;
+    const cached = labelMetrics.get(key);
+    if (cached) return cached;
+    const size = clamp(Number(label.size) || 48, 6, 900);
+    ctx.save();
+    ctx.font = labelFont(label);
+    let w = 0;
+    for (const line of labelLines(label)) {
+      const m = ctx.measureText(line || ' ');
+      if (m.width > w) w = m.width;
+    }
+    ctx.restore();
+    const lines = Math.max(1, labelLines(label).length);
+    const dim = { w: Math.max(1, w), h: lines * size * 1.18, size };
+    if (labelMetrics.size > 1500) labelMetrics.clear();
+    labelMetrics.set(key, dim);
+    return dim;
+  }
+
+  /** Надпись в мировых координатах: заливка и, если включено, светлый ободок. */
+  function drawLabel(ctx, label, mul = 1) {
+    const text = String(label.text == null ? '' : label.text);
+    if (!text) return;
+    const dim = measureLabel(ctx, label);
+    const alpha = (label.alpha == null ? 1 : label.alpha) * mul;
+    if (alpha <= 0.001) return;
+    ctx.save();
+    ctx.translate(label.x || 0, label.y || 0);
+    if (label.rot) ctx.rotate(label.rot);
+    ctx.font = labelFont(label);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha = alpha;
+    const lines = labelLines(label);
+    const step = dim.size * 1.18;
+    const bones = label.bones || {};
+    const boneL = Number(bones.left) || 0;
+    const boneM = Number(bones.mid) || 0;
+    const boneR = Number(bones.right) || 0;
+    const bent = boneL !== 0 || boneM !== 0 || boneR !== 0;
+
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    const haloWidth = Math.max(2, dim.size * 0.14);
+    const haloColor = label.haloColor || 'rgba(255,255,255,0.85)';
+    const drawHalo = !!label.halo;
+    ctx.fillStyle = label.color || '#2b1d10';
+
+    if (!bent) {
+      if (drawHalo) {
+        ctx.lineWidth = haloWidth;
+        ctx.strokeStyle = haloColor;
+        for (let i = 0; i < lines.length; i++) {
+          ctx.strokeText(lines[i], 0, (i - (lines.length - 1) / 2) * step);
+        }
+      }
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], 0, (i - (lines.length - 1) / 2) * step);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // «Кости»: три точки на одной квадратичной кривой. Текст кладётся
+    // по одной букве вдоль неё, поэтому середина может провиснуть, а края —
+    // подняться. X растёт линейно, поэтому буква находится по доле ширины.
+    ctx.lineWidth = haloWidth;
+    ctx.strokeStyle = haloColor;
+    for (let li = 0; li < lines.length; li++) {
+      const chars = Array.from(lines[li]);
+      if (!chars.length) continue;
+      const widths = chars.map((ch) => ctx.measureText(ch).width);
+      let total = 0;
+      for (const w of widths) total += w;
+      if (total <= 0.001) continue;
+      const lineY = (li - (lines.length - 1) / 2) * step;
+      const p0y = lineY + boneL;
+      const p2y = lineY + boneR;
+      const midY = lineY + boneM;
+      // контрольная точка такова, чтобы B(0.5) = середина кости
+      const cy = 2 * midY - (p0y + p2y) / 2;
+      let cum = 0;
+      for (let i = 0; i < chars.length; i++) {
+        const w = widths[i];
+        const t = (cum + w / 2) / total;
+        const x = -total / 2 + t * total;
+        const it = 1 - t;
+        const y = it * it * p0y + 2 * it * t * cy + t * t * p2y;
+        const dy = 2 * it * (cy - p0y) + 2 * t * (p2y - cy);
+        const angle = Math.atan2(dy, total);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        if (drawHalo) ctx.strokeText(chars[i], 0, 0);
+        ctx.fillText(chars[i], 0, 0);
+        ctx.restore();
+        cum += w;
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Диапазон, на который кости выходят за обычный прямоугольник текста. */
+  function boneRange(label) {
+    const b = label.bones || {};
+    const left = Number(b.left) || 0;
+    const mid = Number(b.mid) || 0;
+    const right = Number(b.right) || 0;
+    return { left, mid, right, lo: Math.min(0, left, mid, right), hi: Math.max(0, left, mid, right) };
+  }
+
   class MapView {
     constructor(canvas, stage) {
       this.canvas = canvas;
@@ -366,8 +497,26 @@
       if (state.grid) this.#drawGrid(ctx, doc);
       if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
 
-      // спрайты
-      this.#drawSprites(ctx, doc, state.stamps, zoom);
+      // Слои карты: снизу вверх. Внутри слоя символы, над ними — надписи.
+      // Слой хранит видимость, замок и прозрачность, порядок задаёт стопку.
+      const layers = state.layers && state.layers.length
+        ? state.layers
+        : [{ id: 'layer-main', name: 'Основной', visible: true, locked: false, opacity: 1 }];
+      const baseLayer = layers[0].id;
+      const labels = state.labels || [];
+      this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
+
+      for (const layer of layers) {
+        if (layer.visible === false) continue;
+        const op = layer.opacity == null ? 1 : layer.opacity;
+        if (op <= 0.001) continue;
+        const stamps = state.stamps.filter((s) => (s.layer || baseLayer) === layer.id);
+        if (stamps.length) this.#drawSprites(ctx, doc, stamps, zoom, layer);
+        for (const l of labels) {
+          if ((l.layer || baseLayer) !== layer.id) continue;
+          drawLabel(ctx, l, op);
+        }
+      }
 
       // рамки выбранных символов
       if (state.selected && state.selected.length) {
@@ -377,9 +526,14 @@
         }
       }
 
+      // рамка выбранной надписи
+      if (state.selectedLabel) this.#drawLabelSelection(ctx, state.selectedLabel, zoom, state.showBones);
+
+      // ручная вода: черновик жеста и выбранная река/озеро
+      if (state.water) this.#drawWaterEdit(ctx, state.water, zoom);
+
       // рамка выделения
-      if (state.marquee) {
-        const m = state.marquee;
+      if (state.marquee) {        const m = state.marquee;
         const x = Math.min(m.x0, m.x1);
         const y = Math.min(m.y0, m.y1);
         const w = Math.abs(m.x1 - m.x0);
@@ -466,13 +620,13 @@
      * как и сама карта: шесть сотен символов превращаются в один-два блита.
      * Вблизи (зум >= 1) рисуем поштучно, но отсекаем всё за пределами экрана.
      */
-    #drawSprites(ctx, doc, stamps, zoom) {
-      this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
+    #drawSprites(ctx, doc, stamps, zoom, layer) {
       if (!stamps || !stamps.length) return;
+      const layerOp = layer && layer.opacity != null ? layer.opacity : 1;
 
       if (zoom < 1 && stamps.length >= 30) {
         this.stats.mode = 'tiles';
-        this.#drawSpriteTiles(ctx, doc, stamps, zoom);
+        this.#drawSpriteTiles(ctx, doc, stamps, zoom, layer);
         return;
       }
 
@@ -494,7 +648,7 @@
           this.stats.culled++;
           continue;
         }
-        const a = s.alpha == null ? 1 : s.alpha;
+        const a = (s.alpha == null ? 1 : s.alpha) * layerOp;
         if (a !== alpha) {
           alpha = a;
           ctx.globalAlpha = a;
@@ -513,7 +667,7 @@
       if (alpha !== 1) ctx.globalAlpha = 1;
     }
 
-    #drawSpriteTiles(ctx, doc, stamps, zoom) {
+    #drawSpriteTiles(ctx, doc, stamps, zoom, layer) {
       const TILE = this.TILE;
       let mip = Math.floor(Math.log2(1 / zoom));
       mip = Math.max(0, Math.min(6, mip));
@@ -534,7 +688,7 @@
           const wy = ty * tileWorld;
           const ww = Math.min(tileWorld, doc.w - wx);
           const wh = Math.min(tileWorld, doc.h - wy);
-          const tile = this.#spriteTile(stamps, tx, ty, mip);
+          const tile = this.#spriteTile(stamps, tx, ty, mip, layer);
           this.stats.tiles++;
           ctx.drawImage(
             tile,
@@ -545,8 +699,9 @@
       }
     }
 
-    #spriteTile(stamps, tx, ty, mip) {
-      const key = `${mip}:${tx}:${ty}`;
+    #spriteTile(stamps, tx, ty, mip, layer) {
+      const layerOp = layer && layer.opacity != null ? layer.opacity : 1;
+      const key = `${layer ? layer.id : 'main'}:${layerOp}:${mip}:${tx}:${ty}`;
       let canvas = this.spriteTiles.get(key);
       if (canvas) {
         this.spriteTiles.delete(key);
@@ -575,7 +730,7 @@
         tctx.save();
         tctx.translate((s.x - wx) / stride, (s.y - wy) / stride);
         if (s.rot) tctx.rotate(s.rot);
-        tctx.globalAlpha = s.alpha == null ? 1 : s.alpha;
+        tctx.globalAlpha = (s.alpha == null ? 1 : s.alpha) * layerOp;
         tctx.drawImage(s.img, -w / (2 * stride), -h / (2 * stride), w / stride, h / stride);
         tctx.restore();
         this.stats.drawn++;
@@ -622,6 +777,171 @@
       ctx.restore();
     }
 
+    /** Рамка выбранной надписи: повёрнутый прямоугольник по размеру текста. */
+    #drawLabelSelection(ctx, label, zoom, showBones) {
+      const dim = measureLabel(ctx, label);
+      const b = boneRange(label);
+      const pad = 5 / zoom;
+      const left = -dim.w / 2 - pad;
+      const right = dim.w / 2 + pad;
+      const top = -dim.h / 2 + b.lo - pad;
+      const bottom = dim.h / 2 + b.hi + pad;
+      const w = right - left;
+      const h = bottom - top;
+      ctx.save();
+      ctx.translate(label.x || 0, label.y || 0);
+      ctx.rotate(label.rot || 0);
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.setLineDash([7 / zoom, 5 / zoom]);
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.95)';
+      ctx.strokeRect(left, top, w, h);
+      ctx.setLineDash([]);
+
+      // уголки — масштаб, кружок сверху — поворот
+      const corner = 3.2 / zoom;
+      ctx.fillStyle = 'rgba(240, 200, 120, 1)';
+      for (const [cx, cy] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
+        ctx.fillRect(cx - corner / 2, cy - corner / 2, corner, corner);
+      }
+      ctx.lineWidth = 1.2 / zoom;
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.95)';
+      ctx.beginPath();
+      ctx.moveTo(0, top);
+      ctx.lineTo(0, top - 12 / zoom);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, top - 12 / zoom, 3.2 / zoom, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(240, 200, 120, 1)';
+      ctx.fill();
+
+      // «Кости»: три точки, по которым гнётся текст
+      if (showBones) {
+        const half = dim.w / 2;
+        const cy = 2 * b.mid - (b.left + b.right) / 2;
+        ctx.lineWidth = 1.2 / zoom;
+        ctx.setLineDash([4 / zoom, 4 / zoom]);
+        ctx.strokeStyle = 'rgba(120, 200, 220, 0.9)';
+        ctx.beginPath();
+        ctx.moveTo(-half, b.left);
+        ctx.quadraticCurveTo(0, cy, half, b.right);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (const [bx, by] of [[-half, b.left], [0, b.mid], [half, b.right]]) {
+          ctx.beginPath();
+          ctx.moveTo(bx, by - 4.2 / zoom);
+          ctx.lineTo(bx + 4.2 / zoom, by);
+          ctx.lineTo(bx, by + 4.2 / zoom);
+          ctx.lineTo(bx - 4.2 / zoom, by);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(120, 200, 220, 0.95)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(20, 40, 50, 0.8)';
+          ctx.lineWidth = 0.8 / zoom;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Ширина реки — в мировых пикселях, поэтому в мировых координатах
+     * она и рисуется как есть; тонкие вещи (узелки, осевая) — в экранных.
+     */
+    #drawWaterEdit(ctx, water, zoom) {
+      const accent = 'rgba(217, 164, 65, 0.92)';
+      const trace = (pts, close) => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        if (close) ctx.closePath();
+      };
+
+      if (water.draft) {
+        const draft = water.draft;
+        const pts = draft.pts;
+        if (pts.length >= 2) {
+          ctx.save();
+          if (draft.kind === 'lake') {
+            ctx.globalAlpha = 0.16;
+            ctx.fillStyle = accent;
+            trace(pts, true);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.lineWidth = Math.max(1.4 / zoom, 0.8);
+            ctx.strokeStyle = accent;
+            ctx.stroke();
+          } else {
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.globalAlpha = 0.55;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = Math.max(draft.w || 1, 2.5 / zoom);
+            trace(pts, false);
+            ctx.stroke();
+            ctx.globalAlpha = 0.95;
+            ctx.lineWidth = Math.max(1, 0.9 / zoom);
+            ctx.setLineDash([5 / zoom, 4 / zoom]);
+            ctx.strokeStyle = 'rgba(255, 244, 220, 0.95)';
+            trace(pts, false);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
+        }
+        return;
+      }
+
+      if (!water.selected) return;
+      const sel = water.selected;
+      const pts = sel.pts || [];
+      if (pts.length < 2) return;
+      ctx.save();
+      if (sel.kind === 'lake') {
+        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = accent;
+        trace(pts, true);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = Math.max(1.4 / zoom, 1);
+        ctx.strokeStyle = accent;
+        ctx.setLineDash([7 / zoom, 5 / zoom]);
+        trace(pts, true);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = Math.max((sel.w && sel.w[1]) || 1, 4 / zoom);
+        trace(pts, false);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = Math.max(1, 1.1 / zoom);
+        ctx.setLineDash([7 / zoom, 5 / zoom]);
+        ctx.strokeStyle = accent;
+        trace(pts, false);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // узлы — только у ручных фич и только если их не сотни
+      const manual = pts.length <= 600;
+      if (manual) {
+        ctx.fillStyle = 'rgba(255, 240, 210, 0.95)';
+        ctx.strokeStyle = 'rgba(30, 24, 14, 0.85)';
+        ctx.lineWidth = Math.max(1, 0.8 / zoom);
+        const r = Math.max(1.6, 3 / zoom);
+        for (let i = 0; i < pts.length; i += sel.kind === 'lake' ? 3 : 1) {
+          ctx.beginPath();
+          ctx.arc(pts[i][0], pts[i][1], r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     #drawGrid(ctx, doc) {
       const step = this.gridStep();
       const vis = this.visibleWorldRect(doc);
@@ -663,49 +983,25 @@
      * Оверлей литосферных плит: границы Вороного, ядра с направлением
      * движения и горячие точки. Рисуется только для просмотра и ничего
      * не меняет в данных.
+     *
+     * Ячейки считает `AF.PlateGeom` из worldgen.js — тот же код, по которому
+     * генератор решает, где ставить рифт, шов коллизии и дуги. Иначе оверлей
+     * показывал бы одну границу, а формы стояли бы на другой.
      */
     #drawPlates(ctx, doc, zoom) {
-      const plates = doc.world && doc.world.plates;
+      // В редакторе плит рисуем черновик, а не сохранённые плиты: правка
+      // должна быть видна до пересборки мира.
+      const plates = (doc.plateDraft && doc.plateDraft.length)
+        ? doc.plateDraft
+        : (doc.world && doc.world.plates);
       if (!plates || !plates.length) return;
+      const geom = window.AF.PlateGeom;
+      if (!geom) return;
       const hotspots = doc.world.hotspots || [];
+      const selected = doc.plateSel;
 
-      // Ячейка Вороного, обрезанная по листу: полуплоскости «ближе к p,
-      // чем к q». Полигонов всего несколько, поэтому это дешевле выборки
-      // по пикселям и не зависит от зума.
-      const clip = (poly, A, B, C) => {
-        const out = [];
-        for (let i = 0; i < poly.length; i++) {
-          const cur = poly[i];
-          const prev = poly[(i + poly.length - 1) % poly.length];
-          const fc = A * cur[0] + B * cur[1] - C;
-          const fp = A * prev[0] + B * prev[1] - C;
-          if (fc <= 0) {
-            if (fp > 0) {
-              const t = fp / (fp - fc);
-              out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
-            }
-            out.push(cur);
-          } else if (fp <= 0) {
-            const t = fp / (fp - fc);
-            out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
-          }
-        }
-        return out;
-      };
-
-      const cells = [];
-      for (const p of plates) {
-        let poly = [[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h]];
-        for (const q of plates) {
-          if (q === p) continue;
-          const A = 2 * (q.x - p.x);
-          const B = 2 * (q.y - p.y);
-          const C = q.x * q.x + q.y * q.y - p.x * p.x - p.y * p.y;
-          poly = clip(poly, A, B, C);
-          if (!poly.length) break;
-        }
-        cells.push({ p, poly });
-      }
+      const polys = geom.cells(plates, doc.w, doc.h);
+      const cells = plates.map((p, i) => ({ p, poly: polys[i] }));
 
       ctx.save();
       ctx.lineWidth = 1.25 / zoom;
@@ -718,18 +1014,46 @@
         ctx.closePath();
         ctx.fillStyle = p.c ? 'rgba(224, 138, 60, 0.14)' : 'rgba(63, 143, 216, 0.12)';
         ctx.fill();
-        ctx.stroke();
+      }
+
+      // Границы рисуем тем же изрезанным путём, по которому генератор
+      // ставит дуги и рифты: иначе оверлей показывал бы одну линию, а формы
+      // стояли бы на другой. Каждая пара ячеек — один раз.
+      const seed = doc.world.seed || doc.seed || 1;
+      const maxAmp = Math.min(doc.w, doc.h) * 0.03;
+      for (let i = 0; i < plates.length; i++) {
+        for (let j = i + 1; j < plates.length; j++) {
+          const edge = geom.sharedEdge(polys[i], polys[j]);
+          if (!edge) continue;
+          const curve = geom.boundary(edge, seed, maxAmp);
+          if (!curve) continue;
+          ctx.beginPath();
+          ctx.moveTo(curve.points[0][0], curve.points[0][1]);
+          for (let k = 1; k < curve.points.length; k++) {
+            ctx.lineTo(curve.points[k][0], curve.points[k][1]);
+          }
+          ctx.stroke();
+        }
       }
 
       // ядра плит: цвет — тип, стрелка — движение
-      for (const p of plates) {
+      for (let pi = 0; pi < plates.length; pi++) {
+        const p = plates[pi];
+        const isSel = pi === selected;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5 / zoom, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (isSel ? 6 : 4.5) / zoom, 0, Math.PI * 2);
         ctx.fillStyle = p.c ? '#e08a3c' : '#3f8fd8';
         ctx.fill();
         ctx.lineWidth = 1.5 / zoom;
         ctx.strokeStyle = 'rgba(8, 10, 14, 0.9)';
         ctx.stroke();
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 10 / zoom, 0, Math.PI * 2);
+          ctx.lineWidth = 2 / zoom;
+          ctx.strokeStyle = '#f0c060';
+          ctx.stroke();
+        }
 
         const speed = Math.hypot(p.vx, p.vy);
         if (speed > 0.03) {
@@ -752,6 +1076,16 @@
           ctx.closePath();
           ctx.fillStyle = 'rgba(8, 10, 14, 0.9)';
           ctx.fill();
+          // у выбранной плиты конец стрелки — ручка скорости, её видно
+          if (isSel) {
+            ctx.beginPath();
+            ctx.arc(ax, ay, 4 / zoom, 0, Math.PI * 2);
+            ctx.fillStyle = '#f0c060';
+            ctx.fill();
+            ctx.lineWidth = 1.4 / zoom;
+            ctx.strokeStyle = 'rgba(8, 10, 14, 0.9)';
+            ctx.stroke();
+          }
         }
       }
 
@@ -773,4 +1107,8 @@
 
   window.AF = window.AF || {};
   window.AF.MapView = MapView;
+  window.AF.labelFont = labelFont;
+  window.AF.measureLabel = measureLabel;
+  window.AF.drawLabel = drawLabel;
+  window.AF.clearLabelMetrics = () => labelMetrics.clear();
 })();

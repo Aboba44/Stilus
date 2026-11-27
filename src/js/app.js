@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Atlas Forge — связка интерфейса, инструментов, истории и файлов.
+ * Stilus — связка интерфейса, инструментов, истории и файлов.
  */
 (() => {
-  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance } = window.AF;
+  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro } = window.AF;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const plural = (n, one, few, many) => {
     const m10 = n % 10;
@@ -124,6 +124,12 @@
     uiTheme: Appearance.normalizeUiTheme(),
     customizeOpen: false,
     customizeTab: 'map',
+    // окно «сохранить перед выходом»: main присылает запрос вместо нативного
+    // message box, решение принимает эта разметка
+    exitPromptOpen: false,
+    // выдвижной ящик инструментов у правой панели и вылет «Река/Озеро»
+    toolsOpen: false,
+    waterFlyoutOpen: false,
     textureCache: new Map(),
     textureLibrary: [],
     textureLibraryReady: false,
@@ -135,6 +141,28 @@
     themeSaveTimer: 0,
     grid: true,
     stamps: [],
+    // Надписи и слои — отдельные данные карты. Слои задают стопку, видимость
+    // и замок для символов и надписей; карта (суша/вода/реки) лежит под ними.
+    labels: [],
+    labelSel: null,
+    labelDefaults: {
+      size: 48,
+      font: 'serif',
+      color: null,
+      halo: true,
+      haloColor: null,
+      bold: false,
+      italic: false
+    },
+    labelEditBefore: null,
+    dragLabel: null,
+    labelHandleDrag: null,
+    labelBonesOn: false,
+    nextLabelId: 1,
+    mapLayers: [],
+    mapLayerSel: null,
+    nextLayerId: 1,
+    layerEditBefore: null,
     assets: [],
     assetsDir: '',
     assetGroup: 'all',
@@ -149,7 +177,11 @@
     stampDrag: null,
     favorites: [],
     browserOpen: false,
-    gen: { type: 'clusters', land: 25, clusters: 3, continents: 5, plates: 10, islands: 55, coast: 65, rivers: 40 },
+    gen: {
+      type: 'clusters', land: 22, clusters: 3, continents: 5, plates: 12,
+      islands: 55, islandFragment: 60, islandElongation: 55,
+      coast: 65, rivers: 40
+    },
     generating: false,
     undo: [],
     redo: [],
@@ -164,6 +196,21 @@
     lastWorld: null,
     spaceDown: false,
     showPlates: false,
+    // Редактор плит: черновик, выбранная плита и текущее перетаскивание.
+    // Пока черновик не применён, doc.world.plates остаётся прежним.
+    plateEdit: false,
+    plateDraft: null,
+    plateSel: -1,
+    plateDrag: null,
+    platePreviewDirty: true,
+    platePreviewBusy: false,
+    platePreviewShown: false,
+    // Ручная вода: ширина новой реки, выбранная фича и незаконченный жест.
+    waterWidth: 4,
+    waterSel: null,
+    waterDraw: null,
+    waterDrag: null,
+    waterWidthEdit: null,
     pendingRect: null,
     rafId: 0,
     // Лист новой карты. Единственный источник правды — пара w×h;
@@ -211,8 +258,20 @@
     el.metaWorld.textContent = world ? (type ? type.label : 'сгенерирован') : 'вручную';
     el.metaSeed.textContent = world && world.seed != null ? String(world.seed) : '—';
     el.metaStamps.textContent = String(state.stamps.length);
+    if (el.metaLabels) el.metaLabels.textContent = String(state.labels.length);
+    if (el.labelCount) el.labelCount.textContent = state.labels.length ? String(state.labels.length) : '—';
+    if (el.metaHydro) {
+      const h = doc.hydro;
+      const stale = h && doc.hydroStale ? ' · устарело' : '';
+      el.metaHydro.textContent = h
+        ? `${h.stats && h.stats.rivers ? h.stats.rivers : h.rivers.length} рек · ${h.lakes.length} озёр${stale}`
+        : 'нет';
+    }
     const hist = state.undo.length;
     el.metaHistory.textContent = hist ? `${hist} шаг(ов)` : 'пусто';
+    if (el.layerList) renderLayerPanel();
+    syncLabelPanel();
+    syncWaterPanel();
   }
 
   function unionRect(a, b) {
@@ -258,7 +317,9 @@
 
   function drawScene() {
     if (!state.doc || !state.view) return;
-    if (!state.drawing) state.view.clearScratch();
+    // живой черновой слой есть у кисти, у перетаскивания воды и у ползунка ширины
+    const liveScratch = state.drawing || !!state.waterDrag || !!state.waterWidthEdit;
+    if (!liveScratch) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     // кисть видна только у инструментов, которые действительно рисуют маску
     const showBrush = state.pointer.inside && !state.panning && !state.spaceDown &&
@@ -276,9 +337,14 @@
       grid: state.grid,
       showPlates: state.showPlates,
       stamps: state.stamps,
+      labels: state.labels,
+      layers: state.mapLayers,
+      selectedLabel: state.tool === 'select' || state.tool === 'text' ? selectedLabel() : null,
+      showBones: state.tool === 'select' && state.labelBonesOn,
       ghost,
       selected: state.tool === 'select' ? state.sel : [],
       marquee: state.marquee,
+      water: waterEditState(),
       brush: showBrush ? {
         x: world.x,
         y: world.y,
@@ -291,7 +357,7 @@
 
     // карта доотрисовывается порциями: интерфейс не замирает на большом зуме.
     // во время мазка очередь не трогаем — приоритет у отклика кисти
-    if (!state.drawing && state.view.pump(state.doc, 8)) {
+    if (!liveScratch && state.view.pump(state.doc, 8)) {
       if (!state.pumpScheduled) {
         state.pumpScheduled = true;
         requestAnimationFrame(() => {
@@ -339,6 +405,16 @@
     state.stamps = [];
     state.sel = [];
     state.marquee = null;
+    state.waterSel = null;
+    state.waterDraw = null;
+    state.waterDrag = null;
+    state.waterWidthEdit = null;
+    state.labelSel = null;
+    state.labelEditBefore = null;
+    state.dragLabel = null;
+    state.labels = [];
+    state.nextLabelId = 1;
+    resetMapLayers();
     state.undo = [];
     state.redo = [];
     state.palette = doc.palette;
@@ -380,6 +456,7 @@
     state.view.invalidateRect(rect);
     requestFlush(rect);
     setDirty(true);
+    markHydroStale();
     updateMeta();
   }
 
@@ -410,6 +487,22 @@
       restoreRect(doc.mask, entry.rect, data, doc.w);
       doc.updateSdf(entry.rect.x0, entry.rect.y0, entry.rect.x1, entry.rect.y1);
       requestFlush(entry.rect);
+      markHydroStale();
+      return;
+    }
+
+    if (entry.type === 'hydro') {
+      // Гидросеть маленькая: снимок целиком дешевле, чем журнал операций.
+      doc.setHydro(cloneHydro(reverse ? entry.before : entry.after));
+      state.waterSel = null;
+      state.waterWidthEdit = null;
+      if (state.view) {
+        state.view.resetTiles();
+        state.view.clearScratch();
+      }
+      syncWaterPanel();
+      updateMeta();
+      drawScene();
       return;
     }
 
@@ -418,6 +511,56 @@
       state.stamps = list.map((s) => ({ ...s }));
       if (state.view) state.view.invalidateSprites();
       pruneSelection();
+      updateHint();
+      drawScene();
+      updateMeta();
+      return;
+    }
+
+    if (entry.type === 'labels') {
+      state.labels = (reverse ? entry.before : entry.after).map((l) => ({ ...l }));
+      if (!state.labels.some((l) => l.id === state.labelSel)) state.labelSel = null;
+      syncLabelPanel();
+      updateHint();
+      drawScene();
+      updateMeta();
+      return;
+    }
+
+    if (entry.type === 'layers') {
+      state.mapLayers = (reverse ? entry.before : entry.after).map((l) => ({ ...l }));
+      if (!layerById(state.mapLayerSel)) state.mapLayerSel = state.mapLayers[0].id;
+      if (state.view) state.view.invalidateSprites();
+      syncLabelPanel();
+      drawScene();
+      updateMeta();
+      return;
+    }
+
+    if (entry.type === 'objects') {
+      const snap = reverse ? entry.before : entry.after;
+      state.stamps = snap.stamps.map((s) => ({ ...s }));
+      state.labels = snap.labels.map((l) => ({ ...l }));
+      if (state.view) state.view.invalidateSprites();
+      pruneSelection();
+      if (!state.labels.some((l) => l.id === state.labelSel)) state.labelSel = null;
+      syncLabelPanel();
+      updateHint();
+      drawScene();
+      updateMeta();
+      return;
+    }
+
+    if (entry.type === 'layer-bundle') {
+      const snap = reverse ? entry.before : entry.after;
+      state.mapLayers = snap.layers.map((l) => ({ ...l }));
+      state.stamps = snap.stamps.map((s) => ({ ...s }));
+      state.labels = snap.labels.map((l) => ({ ...l }));
+      if (!layerById(state.mapLayerSel)) state.mapLayerSel = state.mapLayers[0].id;
+      if (!state.labels.some((l) => l.id === state.labelSel)) state.labelSel = null;
+      pruneSelection();
+      if (state.view) state.view.invalidateSprites();
+      syncLabelPanel();
       updateHint();
       drawScene();
       updateMeta();
@@ -443,11 +586,15 @@
 
     busy('Генерируем мир… 0%');
     try {
+      // Растровые реки генератора больше не нужны: вода считается отдельно и
+      // становится данными (см. hydro.js). Заодно мир создаётся быстрее.
       const world = await WorldGen.generate(
-        { w: doc.w, h: doc.h, seed, ...params },
+        { w: doc.w, h: doc.h, seed, ...params, rivers: 0 },
         (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
       );
       doc.applyWorld(world);
+      if (world.params) world.params.rivers = params.rivers;
+      buildWorldHydro(doc, world.mask, seed, params.rivers);
       doc.rebuildSdfAll();
       state.view.resetTiles();
       updateMeta();
@@ -461,6 +608,628 @@
     }
   }
 
+  /**
+   * Считает гидросеть мира и кладёт её в документ. Ошибка не должна валить
+   * карту: без воды карта остаётся рабочей.
+   */
+  function buildWorldHydro(doc, mask, seed, density) {
+    if (!Hydro || !(density > 0.02)) {
+      doc.setHydro(null);
+      doc.hydroStale = false;
+      return null;
+    }
+    try {
+      setBusyText('Реки и озёра… 92%');
+      const hydro = Hydro.build({ mask, w: doc.w, h: doc.h, seed, rivers: density });
+      doc.setHydro(hydro);
+      doc.hydroStale = false;
+      return hydro;
+    } catch (err) {
+      console.error(err);
+      doc.setHydro(null);
+      doc.hydroStale = false;
+      return null;
+    }
+  }
+
+  /** Пересчитать воду по текущему берегу (после правок маски). */
+  async function rebuildHydro() {
+    const doc = state.doc;
+    if (!doc || state.generating || !Hydro) return;
+    const params = (doc.world && doc.world.params) || genParams();
+    const density = params.rivers != null ? params.rivers : state.gen.rivers / 100;
+    if (!(density > 0.02)) {
+      alert('У этой карты слой «Реки и озёра» выключен — пересчитывать нечего.');
+      return;
+    }
+    busy('Считаем реки…');
+    try {
+      // даём интерфейсу показать «Считаем…», иначе окно замирает молча
+      await new Promise((r) => setTimeout(r, 30));
+      const built = Hydro.build({ mask: doc.mask, w: doc.w, h: doc.h, seed: doc.seed, rivers: density });
+      // Ручное — неприкосновенно: генератор меняет только source:'gen'.
+      const hydro = preserveHandHydro(built, doc.hydro);
+      doc.setHydro(hydro);
+      doc.hydroStale = false;
+      state.waterSel = null;
+      state.waterWidthEdit = null;
+      state.view.resetTiles();
+      syncWaterPanel();
+      drawScene();
+      updateMeta();
+      setDirty(true);
+    } catch (err) {
+      console.error(err);
+      alert('Не удалось пересчитать реки: ' + err.message);
+    } finally {
+      idle();
+    }
+  }
+
+  // ------------------------------------------------------ ручная вода
+  // Река и озеро — векторные фичи в мировых координатах (см. hydro.js).
+  // Человек владеет тем, что нарисовал (`source:'hand'`), поэтому пересчёт
+  // гидросети никогда не стирает ручную правку: он заменяет только `gen`.
+  // История — снимок всей гидросети: она маленькая, а журнал операций
+  // пришлось бы учить слияниям, стокам и ссылкам по id.
+
+  function cloneHydro(h) {
+    if (!h || !Hydro) return h || null;
+    return Hydro.fromJSON(JSON.parse(JSON.stringify(Hydro.toJSON(h))));
+  }
+
+  function ensureHydro(doc) {
+    if (doc.hydro) return doc.hydro;
+    const cell = Hydro.pickCell(doc.w, doc.h);
+    const hydro = {
+      version: 1,
+      cell,
+      gw: Math.ceil(doc.w / cell),
+      gh: Math.ceil(doc.h / cell),
+      rivers: [],
+      lakes: [],
+      falls: [],
+      marshes: [],
+      stats: null
+    };
+    doc.setHydro(hydro);
+    updateHydroStats(hydro);
+    return hydro;
+  }
+
+  function nextHydroId(list) {
+    let max = -1;
+    for (const item of list) if (item && item.id > max) max = item.id;
+    return max + 1;
+  }
+
+  /** Пересчитывает только сводку; геометрия уже изменена вызывающим. */
+  function updateHydroStats(hydro) {
+    if (!hydro) return;
+    let length = 0;
+    let widthMax = 0;
+    for (const river of hydro.rivers) {
+      const pts = river.pts || [];
+      for (let i = 1; i < pts.length; i++) {
+        length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      }
+      if (river.w) widthMax = Math.max(widthMax, river.w[1] || 0);
+    }
+    const paper = (state.doc ? state.doc.w * state.doc.h : 1) / 1e6 || 1;
+    hydro.stats = {
+      rivers: hydro.rivers.length,
+      lakes: hydro.lakes.length,
+      salt: hydro.lakes.filter((l) => l && l.kind === 'salt').length,
+      length: Math.round(length),
+      lengthPerMp: Math.round(length / paper),
+      widthMax: +widthMax.toFixed(2),
+      buildMs: (hydro.stats && hydro.stats.buildMs) || 0
+    };
+  }
+
+  /**
+   * Свежая генерация + вся ручная вода из старой. Id ручных фич выдаются
+   * заново, чтобы не столкнуться с id генератора; ссылки на старые озёра
+   * сбрасываются в бессточное русло — иначе они указывали бы в пустоту.
+   */
+  function preserveHandHydro(fresh, old) {
+    if (!old || !fresh) return fresh;
+    const handRivers = (old.rivers || []).filter((r) => r && r.source === 'hand');
+    const handLakes = (old.lakes || []).filter((l) => l && l.source === 'hand');
+    if (!handRivers.length && !handLakes.length) return fresh;
+    let riverId = nextHydroId(fresh.rivers) - 1;
+    for (const river of handRivers) {
+      const copy = JSON.parse(JSON.stringify(river));
+      copy.id = ++riverId;
+      if (!copy.mouth || copy.mouth.type === 'lake') copy.mouth = { type: 'basin', id: null };
+      fresh.rivers.push(copy);
+    }
+    let lakeId = nextHydroId(fresh.lakes) - 1;
+    for (const lake of handLakes) {
+      const copy = JSON.parse(JSON.stringify(lake));
+      copy.id = ++lakeId;
+      fresh.lakes.push(copy);
+    }
+    updateHydroStats(fresh);
+    return fresh;
+  }
+
+  function markHydroStale() {
+    const doc = state.doc;
+    if (!doc || !doc.hydro || doc.hydroStale) return;
+    doc.hydroStale = true;
+    syncWaterPanel();
+    updateMeta();
+  }
+
+  function hydroFeature(kind, id) {
+    const hydro = state.doc && state.doc.hydro;
+    if (!hydro) return null;
+    const list = kind === 'lake' ? hydro.lakes : hydro.rivers;
+    const index = list.findIndex((item) => item && item.id === id);
+    if (index < 0) return null;
+    return { kind, item: list[index], index, list };
+  }
+
+  function selectedWater() {
+    const sel = state.waterSel;
+    if (!sel) return null;
+    return hydroFeature(sel.kind, sel.id);
+  }
+
+  function hydroBounds(feature) {
+    if (!feature) return null;
+    const pts = feature.item.pts || [];
+    if (!pts.length) return null;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const p of pts) {
+      if (p[0] < x0) x0 = p[0];
+      if (p[1] < y0) y0 = p[1];
+      if (p[0] > x1) x1 = p[0];
+      if (p[1] > y1) y1 = p[1];
+    }
+    const pad = feature.kind === 'river' ? Math.max(2, (feature.item.w && feature.item.w[1]) || 2) : 2;
+    return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
+  }
+
+  function pointInPoly(x, y, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0];
+      const yi = pts[i][1];
+      const xj = pts[j][0];
+      const yj = pts[j][1];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function distToSegmentSq(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    t = clamp(t, 0, 1);
+    const qx = ax + dx * t - px;
+    const qy = ay + dy * t - py;
+    return qx * qx + qy * qy;
+  }
+
+  /** Верхняя фича под точкой: озеро по полигону, река по расстоянию до русла. */
+  function waterHitAt(world) {
+    const hydro = state.doc && state.doc.hydro;
+    if (!hydro) return null;
+    for (let i = hydro.lakes.length - 1; i >= 0; i--) {
+      const lake = hydro.lakes[i];
+      if (lake && lake.pts && lake.pts.length >= 3 && pointInPoly(world.x, world.y, lake.pts)) {
+        return { kind: 'lake', id: lake.id };
+      }
+    }
+    const zoom = state.view ? state.view.zoom : 1;
+    let best = null;
+    let bestD = Infinity;
+    for (let i = hydro.rivers.length - 1; i >= 0; i--) {
+      const river = hydro.rivers[i];
+      if (!river || !river.pts || river.pts.length < 2) continue;
+      const limit = Math.max(((river.w && river.w[1]) || 1) / 2, 5 / zoom);
+      const limit2 = limit * limit;
+      for (let s = 1; s < river.pts.length; s++) {
+        const a = river.pts[s - 1];
+        const b = river.pts[s];
+        const d = distToSegmentSq(world.x, world.y, a[0], a[1], b[0], b[1]);
+        if (d <= limit2 && d < bestD) {
+          bestD = d;
+          best = { kind: 'river', id: river.id };
+        }
+      }
+    }
+    return best;
+  }
+
+  function selectWater(hit) {
+    state.waterSel = hit ? { kind: hit.kind, id: hit.id } : null;
+    state.waterWidthEdit = null;
+    // у воды и символов одно и то же Del, поэтому выделение не смешиваем
+    state.sel = [];
+    const feature = selectedWater();
+    if (feature && feature.kind === 'river' && feature.item.w) {
+      state.waterWidth = clamp(Math.round(feature.item.w[1]), 1, 48);
+      if (el.waterWidth) el.waterWidth.value = String(state.waterWidth);
+      if (el.waterWidthVal) el.waterWidthVal.textContent = `${Math.round(feature.item.w[1])} px`;
+    }
+    syncWaterPanel();
+    syncPanelModes();
+    updateHint();
+    drawScene();
+  }
+
+  function startWaterDraw(world) {
+    const doc = state.doc;
+    if (!doc) return;
+    state.waterDraw = {
+      kind: state.tool === 'lake' ? 'lake' : 'river',
+      pts: [[world.x, world.y]],
+      before: cloneHydro(doc.hydro)
+    };
+    drawScene();
+  }
+
+  function appendWaterPoint(world) {
+    const draft = state.waterDraw;
+    const doc = state.doc;
+    if (!draft || !doc) return;
+    const last = draft.pts[draft.pts.length - 1];
+    const zoom = state.view ? state.view.zoom : 1;
+    const step = Math.max(1.5, 3 / zoom);
+    if (Math.hypot(world.x - last[0], world.y - last[1]) < step) return;
+    draft.pts.push([clamp(world.x, 0, doc.w - 1), clamp(world.y, 0, doc.h - 1)]);
+  }
+
+  function polygonArea(pts) {
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      sum += a[0] * b[1] - b[0] * a[1];
+    }
+    return Math.abs(sum) * 0.5;
+  }
+
+  function smoothClosedPts(pts, iterations) {
+    let cur = pts;
+    for (let it = 0; it < iterations; it++) {
+      if (cur.length < 3) return cur;
+      const out = [];
+      for (let i = 0; i < cur.length; i++) {
+        const a = cur[i];
+        const b = cur[(i + 1) % cur.length];
+        out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      cur = out;
+    }
+    return cur;
+  }
+
+  /** Куда вода впадает в конечной точке: море или бессточная впадина. */
+  function waterMouthAt(doc, p) {
+    const x = clamp(Math.round(p[0]), 0, doc.w - 1);
+    const y = clamp(Math.round(p[1]), 0, doc.h - 1);
+    return doc.mask[y * doc.w + x] >= 128 ? { type: 'basin', id: null } : { type: 'sea', id: null };
+  }
+
+  function finishWaterDraw() {
+    const draft = state.waterDraw;
+    state.waterDraw = null;
+    const doc = state.doc;
+    if (!draft || !doc) {
+      drawScene();
+      return;
+    }
+    const pts = draft.pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+    if (draft.kind === 'river') {
+      let length = 0;
+      for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (pts.length < 2 || length < 3) {
+        drawScene();
+        return;
+      }
+      const hydro = ensureHydro(doc);
+      const width = clamp(state.waterWidth, 1, 48);
+      const river = {
+        id: nextHydroId(hydro.rivers),
+        pts,
+        w: [+Math.max(0.5, width * 0.6).toFixed(2), +width.toFixed(2)],
+        order: 2,
+        kind: width <= 1.5 ? 'stream' : 'river',
+        mouth: waterMouthAt(doc, pts[pts.length - 1]),
+        source: 'hand',
+        name: null
+      };
+      hydro.rivers.push(river);
+      updateHydroStats(hydro);
+      commitHydro(draft.before, hydroBounds({ kind: 'river', item: river }));
+      state.waterSel = { kind: 'river', id: river.id };
+    } else {
+      if (pts.length < 3) {
+        drawScene();
+        return;
+      }
+      const poly = smoothClosedPts(pts, 2);
+      const area = polygonArea(poly);
+      if (poly.length < 3 || area < 12) {
+        drawScene();
+        return;
+      }
+      const hydro = ensureHydro(doc);
+      const lake = {
+        id: nextHydroId(hydro.lakes),
+        pts: poly.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]),
+        level: null,
+        area: Math.round(area),
+        outflow: null,
+        kind: 'lake',
+        source: 'hand',
+        name: null
+      };
+      hydro.lakes.push(lake);
+      updateHydroStats(hydro);
+      commitHydro(draft.before, hydroBounds({ kind: 'lake', item: lake }));
+      state.waterSel = { kind: 'lake', id: lake.id };
+    }
+    syncWaterPanel();
+    updateHint();
+    drawScene();
+  }
+
+  function beginWaterDrag(world) {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    let mode = 'move';
+    let index = -1;
+    const pts = feature.item.pts || [];
+    const zoom = state.view ? state.view.zoom : 1;
+    const pick = 8 / zoom;
+    if (feature.kind === 'river' && pts.length <= 2000) {
+      let best = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const d = Math.hypot(pts[i][0] - world.x, pts[i][1] - world.y);
+        if (d <= pick && d < best) {
+          best = d;
+          index = i;
+        }
+      }
+      if (index >= 0) mode = 'vertex';
+    }
+    state.waterDrag = {
+      kind: feature.kind,
+      id: feature.item.id,
+      mode,
+      index,
+      startX: world.x,
+      startY: world.y,
+      pts0: pts.map((p) => [p[0], p[1]]),
+      before: cloneHydro(doc.hydro),
+      moved: false,
+      rect: hydroBounds(feature)
+    };
+  }
+
+  function moveWaterDrag(world) {
+    const drag = state.waterDrag;
+    if (!drag) return;
+    const feature = hydroFeature(drag.kind, drag.id);
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    let dx = world.x - drag.startX;
+    let dy = world.y - drag.startY;
+    if (drag.mode === 'vertex') {
+      const p0 = drag.pts0[drag.index];
+      const x = clamp(p0[0] + dx, 0, doc.w - 1);
+      const y = clamp(p0[1] + dy, 0, doc.h - 1);
+      feature.item.pts[drag.index] = [+x.toFixed(1), +y.toFixed(1)];
+    } else {
+      // сдвиг целиком: не даём фиче уехать за лист
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of drag.pts0) {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      dx = clamp(dx, -minX, doc.w - 1 - maxX);
+      dy = clamp(dy, -minY, doc.h - 1 - maxY);
+      for (let i = 0; i < drag.pts0.length; i++) {
+        const p = drag.pts0[i];
+        feature.item.pts[i] = [+(p[0] + dx).toFixed(1), +(p[1] + dy).toFixed(1)];
+      }
+    }
+    drag.moved = drag.moved || Math.abs(world.x - drag.startX) > 0.2 || Math.abs(world.y - drag.startY) > 0.2;
+    // тронутая рукой сгенерированная фича становится ручной: иначе следующий
+    // пересчёт молча вернул бы её на старое место
+    if (drag.moved) feature.item.source = 'hand';
+    const rect = unionRect(drag.rect, hydroBounds(feature));
+    drag.rect = rect;
+    // Черновой слой перерисовывает задетый прямоугольник по текущей гидросети:
+    // так река едет под курсором, а тайлы не пересчитываются на каждый кадр.
+    if (state.view) state.view.paintScratch(doc, rect);
+    drawScene();
+  }
+
+  function endWaterDrag() {
+    const drag = state.waterDrag;
+    state.waterDrag = null;
+    if (!drag) return;
+    if (state.view) state.view.clearScratch();
+    if (drag.moved) {
+      commitHydro(drag.before, drag.rect);
+      if (state.view) {
+        state.view.invalidateRect(drag.rect);
+        state.view.renderNow(state.doc, drag.rect);
+      }
+    }
+    syncWaterPanel();
+    updateHint();
+    drawScene();
+  }
+
+  function commitHydro(before, rect) {
+    const doc = state.doc;
+    if (!doc || !doc.hydro) return;
+    state.undo.push({ type: 'hydro', before, after: cloneHydro(doc.hydro) });
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+    setDirty(true);
+    updateMeta();
+    syncWaterPanel();
+    if (rect && state.view) {
+      state.view.invalidateRect(rect);
+      requestFlush(rect);
+    }
+  }
+
+  function deleteWater() {
+    const doc = state.doc;
+    const feature = selectedWater();
+    if (!doc || !doc.hydro || !feature) return;
+    const before = cloneHydro(doc.hydro);
+    const rect = hydroBounds(feature);
+    feature.list.splice(feature.index, 1);
+    const hydro = doc.hydro;
+    if (feature.kind === 'lake') {
+      // реки больше не впадают в удалённое озеро
+      for (const river of hydro.rivers) {
+        if (river.mouth && river.mouth.type === 'lake' && river.mouth.id === feature.item.id) {
+          river.mouth = { type: 'basin', id: null };
+        }
+      }
+    } else {
+      for (const lake of hydro.lakes) if (lake.outflow === feature.item.id) lake.outflow = null;
+    }
+    updateHydroStats(hydro);
+    state.waterSel = null;
+    state.waterWidthEdit = null;
+    commitHydro(before, rect);
+    if (state.view && rect) state.view.renderNow(doc, rect);
+    updateHint();
+    drawScene();
+  }
+
+  function renameWater(name) {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    const clean = String(name || '').trim() || null;
+    if (feature.item.name === clean) return;
+    const before = cloneHydro(doc.hydro);
+    feature.item.name = clean;
+    feature.item.source = 'hand';
+    commitHydro(before, null);
+  }
+
+  /** Ширина новой/выбранной реки. Пока тянут ползунок — без записи в историю. */
+  function setWaterWidth(width, commit) {
+    state.waterWidth = clamp(Math.round(width), 1, 48);
+    if (el.waterWidth) el.waterWidth.value = String(state.waterWidth);
+    if (el.waterWidthVal) el.waterWidthVal.textContent = `${state.waterWidth} px`;
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || feature.kind !== 'river' || !doc) {
+      drawScene();
+      return;
+    }
+    const river = feature.item;
+    if (!state.waterWidthEdit) {
+      state.waterWidthEdit = { before: cloneHydro(doc.hydro), rect: hydroBounds(feature) };
+    }
+    const w = state.waterWidth;
+    river.w = [+Math.max(0.5, w * 0.6).toFixed(2), +w.toFixed(2)];
+    river.kind = w <= 1.5 ? 'stream' : river.kind === 'canal' ? 'canal' : 'river';
+    river.source = 'hand';
+    const rect = unionRect(state.waterWidthEdit.rect, hydroBounds(feature));
+    state.waterWidthEdit.rect = rect;
+    if (commit) {
+      const edit = state.waterWidthEdit;
+      state.waterWidthEdit = null;
+      updateHydroStats(doc.hydro);
+      commitHydro(edit.before, rect);
+      if (state.view) state.view.renderNow(doc, rect);
+    } else {
+      if (state.view) state.view.paintScratch(doc, rect);
+    }
+    drawScene();
+  }
+
+  /** Что нарисовать поверх карты: черновик жеста и/или выбранная фича. */
+  function waterEditState() {
+    const out = {};
+    if (state.waterDraw && state.waterDraw.pts.length) {
+      out.draft = { kind: state.waterDraw.kind, pts: state.waterDraw.pts, w: state.waterWidth };
+    }
+    const feature = selectedWater();
+    if (feature) {
+      out.selected = {
+        kind: feature.kind,
+        pts: feature.item.pts,
+        w: feature.kind === 'river' ? feature.item.w : null
+      };
+    }
+    return out.draft || out.selected ? out : null;
+  }
+
+  function fmtNumber(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  function syncWaterPanel() {
+    if (!el.waterCount) return;
+    const doc = state.doc;
+    const hydro = doc && doc.hydro;
+    el.waterCount.textContent = hydro
+      ? `${hydro.rivers.length} рек · ${hydro.lakes.length} озёр`
+      : 'нет';
+    const feature = selectedWater();
+    if (!feature) {
+      el.waterSelected.textContent = 'Ничего не выбрано';
+      el.waterNameRow.hidden = true;
+      el.waterDelete.disabled = true;
+    } else {
+      const item = feature.item;
+      if (feature.kind === 'river') {
+        const width = item.w ? Math.round(item.w[1]) : 0;
+        el.waterSelected.innerHTML =
+          `<b>Река</b> · ${(item.pts || []).length} точек · ${width} px` +
+          (item.name ? ` · ${escapeHtml(item.name)}` : '');
+      } else {
+        el.waterSelected.innerHTML =
+          `<b>Озеро</b> · ${fmtNumber(item.area || polygonArea(item.pts || []))} px²` +
+          (item.name ? ` · ${escapeHtml(item.name)}` : '');
+      }
+      el.waterNameRow.hidden = false;
+      el.waterName.value = item.name || '';
+      el.waterDelete.disabled = false;
+    }
+    if (hydro && doc.hydroStale) {
+      el.waterNote.textContent =
+        'Берег изменился — реки помечены как устаревшие. «Пересчитать реки» обновит только сгенерированное, ручное останется.';
+    } else {
+      el.waterNote.textContent =
+        'Ручная река и озеро не стираются при пересчёте. Клик по воде инструментом «Правка» — выбрать, тянуть — сдвинуть, Del — удалить.';
+    }
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (ch) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
   /** Параметры мира из меню: снятая галочка слоя обнуляет свой ползунок. */
   function genParams() {
     return {
@@ -470,6 +1239,8 @@
       continents: state.gen.continents,
       plates: state.gen.plates,
       islands: state.layers.islands ? state.gen.islands / 100 : 0,
+      islandFragment: state.gen.islandFragment / 100,
+      islandElongation: state.gen.islandElongation / 100,
       coast: state.layers.coast ? state.gen.coast / 100 : 0,
       rivers: state.layers.rivers ? state.gen.rivers / 100 : 0
     };
@@ -547,6 +1318,63 @@
     const world = worldFromEvent(e);
     const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.08, 1) : 1;
 
+    // Редактор плит перехватывает левую кнопку: клик по ядру — выбор и
+    // перетаскивание, по концу стрелки — скорость. Пустой клик снимает выбор,
+    // но не начинает мазок.
+    if (state.plateEdit) {
+      const hit = plateHitAt(world);
+      if (hit) {
+        state.plateSel = hit.index;
+        if (state.doc) state.doc.plateSel = hit.index;
+        state.plateDrag = { index: hit.index, mode: hit.mode };
+        syncPlatePanel();
+        updateHint();
+        drawScene();
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+      } else {
+        state.plateSel = -1;
+        if (state.doc) state.doc.plateSel = -1;
+        state.plateDrag = null;
+        syncPlatePanel();
+        updateHint();
+        drawScene();
+      }
+      e.preventDefault();
+      return;
+    }
+
+    if (state.tool === 'river' || state.tool === 'lake') {
+      // протяжка задаёт русло/берег; фича появляется на отпускании, чтобы
+      // незаконченный жест не попал в историю и в файл
+      startWaterDraw(world);
+      try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+      e.preventDefault();
+      return;
+    }
+
+    if (state.tool === 'text') {
+      // клик по надписи — выбрать её, клик по пустому месту — поставить новую
+      const hit = labelAt(world);
+      if (hit) {
+        selectLabel(hit.id);
+        updateHint();
+        drawScene();
+        if (el.labelText) el.labelText.focus();
+      } else {
+        const created = addLabel(world);
+        if (!created) return;
+        updateHint();
+        drawScene();
+        // сразу в фокус: человек набирает текст, а не ищет поле
+        if (el.labelText) {
+          el.labelText.focus();
+          el.labelText.select();
+        }
+      }
+      e.preventDefault();
+      return;
+    }
+
     if (state.tool === 'stamp') {
       if (!state.selectedAsset || !state.selectedAsset.img) return;
       // клик ставит один символ, протяжка — рассыпает группу (одна запись в истории)
@@ -560,9 +1388,58 @@
     }
 
     if (state.tool === 'select') {
-      const index = stampIndexAt(world);
+      const hit = waterHitAt(world);
+      // Уже выбранная вода хватается первой: за неё тянут узлы/фичу целиком.
+      const held = hit && state.waterSel && hit.kind === state.waterSel.kind && hit.id === state.waterSel.id;
+      // Ручки выбранной надписи ловятся раньше самой надписи: за уголок тянут
+      // масштаб, за кружок — поворот, за кость — изгиб.
+      const activeLabel = held ? null : selectedLabel();
+      const handle = activeLabel ? labelHandleAt(world, activeLabel) : null;
+      if (handle) {
+        beginLabelHandle(handle, world);
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        updateHint();
+        drawScene();
+        e.preventDefault();
+        return;
+      }
+      // Надписи лежат поверх карты и воды: клик по ним должен выбирать надпись.
+      const labelHit = held ? null : labelAt(world);
+      if (labelHit) {
+        selectLabel(labelHit.id);
+        state.dragLabel = {
+          id: labelHit.id,
+          ox: labelHit.x,
+          oy: labelHit.y,
+          startX: world.x,
+          startY: world.y,
+          before: snapshotLabels(),
+          moved: false
+        };
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        updateHint();
+        drawScene();
+        e.preventDefault();
+        return;
+      }
+      const index = held ? -1 : stampIndexAt(world);
+      if (index < 0 && hit) {
+        selectWater(hit);
+        state.labelSel = null;
+        syncLabelPanel();
+        beginWaterDrag(world);
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        updateHint();
+        drawScene();
+        e.preventDefault();
+        return;
+      }
       if (index < 0) {
         // протяжка по пустому месту — рамка выделения
+        state.waterSel = null;
+        state.labelSel = null;
+        syncWaterPanel();
+        syncLabelPanel();
         state.marquee = {
           x0: world.x,
           y0: world.y,
@@ -579,6 +1456,10 @@
         return;
       }
 
+      state.waterSel = null;
+      state.labelSel = null;
+      syncWaterPanel();
+      syncLabelPanel();
       const s = state.stamps[index];
       if (e.shiftKey) {
         // shift добавляет/убирает символ из выделения
@@ -616,6 +1497,16 @@
       return;
     }
 
+    if (state.plateDrag) {
+      movePlateDrag(worldFromEvent(e));
+      return;
+    }
+
+    if (state.labelHandleDrag) {
+      moveLabelHandle(worldFromEvent(e));
+      return;
+    }
+
     if (state.stampDrag) {
       const world = worldFromEvent(e);
       const asset = state.selectedAsset;
@@ -638,6 +1529,21 @@
       return;
     }
 
+    if (state.dragLabel) {
+      const drag = state.dragLabel;
+      const world = worldFromEvent(e);
+      const label = state.labels.find((l) => l.id === drag.id);
+      if (label) {
+        const dx = world.x - drag.startX;
+        const dy = world.y - drag.startY;
+        label.x = drag.ox + dx;
+        label.y = drag.oy + dy;
+        drag.moved = drag.moved || Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+        drawScene();
+      }
+      return;
+    }
+
     if (state.dragStamp) {
       const drag = state.dragStamp;
       const world = worldFromEvent(e);
@@ -656,6 +1562,19 @@
       return;
     }
 
+    if (state.waterDrag) {
+      const world = worldFromEvent(e);
+      moveWaterDrag(world);
+      return;
+    }
+
+    if (state.waterDraw) {
+      const world = worldFromEvent(e);
+      appendWaterPoint(world);
+      drawScene();
+      return;
+    }
+
     if (state.drawing) {
       const world = worldFromEvent(e);
       const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.08, 1) : 1;
@@ -668,6 +1587,37 @@
     if (state.panning) {
       state.panning = false;
       el.stage.classList.remove('panning');
+      drawScene();
+      return;
+    }
+    if (state.plateDrag) {
+      state.plateDrag = null;
+      updateHint();
+      drawScene();
+      return;
+    }
+    if (state.waterDrag) {
+      endWaterDrag();
+      return;
+    }
+    if (state.waterDraw) {
+      finishWaterDraw();
+      return;
+    }
+    if (state.labelHandleDrag) {
+      const drag = state.labelHandleDrag;
+      state.labelHandleDrag = null;
+      if (drag.moved) finishLabelEdit();
+      else state.labelEditBefore = null;
+      updateHint();
+      drawScene();
+      return;
+    }
+    if (state.dragLabel) {
+      const drag = state.dragLabel;
+      state.dragLabel = null;
+      if (drag.moved) commitLabels(drag.before);
+      updateHint();
       drawScene();
       return;
     }
@@ -747,6 +1697,7 @@
     for (let i = state.stamps.length - 1; i >= 0; i--) {
       const s = state.stamps[i];
       if (!s.img) continue;
+      if (!layerEditable(layerOf(s))) continue;
       const w = s.img.width * s.scale;
       const h = s.img.height * s.scale;
       let dx = world.x - s.x;
@@ -812,6 +1763,7 @@
   function stampsInRect(rect) {
     return state.stamps.filter((s) => {
       if (!s.img) return false;
+      if (!layerEditable(layerOf(s))) return false;
       const b = stampBounds(s);
       return b.x1 >= rect.x0 && b.x0 <= rect.x1 && b.y1 >= rect.y0 && b.y0 <= rect.y1;
     });
@@ -821,6 +1773,11 @@
   function addStamp(world) {
     const asset = state.selectedAsset;
     if (!asset || !asset.img) return false;
+    const layer = layerForNewObject();
+    if (!layer) {
+      alert('Все слои заперты или скрыты — снимите замок хотя бы с одного слоя.');
+      return false;
+    }
     const jitter = state.stampJitter;
     const scale = jitter ? stampScale() * (0.86 + Math.random() * 0.28) : stampScale();
     const rot = jitter ? (Math.random() * 2 - 1) * 0.26 : 0;
@@ -832,7 +1789,8 @@
       x: world.x,
       y: world.y,
       scale,
-      rot
+      rot,
+      layer: layer.id
     });
     state.sel = [state.stamps[state.stamps.length - 1].id];
     if (state.view) state.view.invalidateSprites();
@@ -931,6 +1889,444 @@
     state.stamps.splice(j, 0, s);
     commitStamps(before);
     drawScene();
+  }
+
+  // ---------------------------------------------------------- слои и надписи
+
+  const LAYER_MAIN = 'layer-main';
+
+  function normalizeMapLayers(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    const used = new Set();
+    list.forEach((item, i) => {
+      if (!item || typeof item !== 'object') return;
+      let id = String(item.id || '').replace(/[^a-zA-Z0-9_-]/g, '') || `layer-${i + 1}`;
+      while (used.has(id)) id += '-2';
+      used.add(id);
+      out.push({
+        id,
+        name: String(item.name || `Слой ${i + 1}`).slice(0, 60) || `Слой ${i + 1}`,
+        visible: item.visible !== false,
+        locked: item.locked === true,
+        opacity: clamp(Number(item.opacity == null ? 1 : item.opacity), 0, 1)
+      });
+    });
+    if (!out.length) out.push({ id: LAYER_MAIN, name: 'Основной', visible: true, locked: false, opacity: 1 });
+    return out;
+  }
+
+  function resetMapLayers() {
+    state.mapLayers = normalizeMapLayers(null);
+    state.mapLayerSel = state.mapLayers[0].id;
+    state.nextLayerId = 2;
+  }
+
+  function nextLayerIdFromLayers() {
+    let max = 1;
+    for (const layer of state.mapLayers) {
+      const m = /^layer-(\d+)$/.exec(layer.id);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return max + 1;
+  }
+
+  function layerById(id) {
+    return state.mapLayers.find((layer) => layer.id === id) || null;
+  }
+
+  /** Слой объекта; объекты старых карт без layer попадают в нижний слой. */
+  function layerOf(item) {
+    return layerById(item && item.layer) || state.mapLayers[0] || null;
+  }
+
+  function activeMapLayer() {
+    return layerById(state.mapLayerSel) || state.mapLayers[0] || null;
+  }
+
+  const layerEditable = (layer) => !!layer && layer.visible !== false && layer.locked !== true;
+
+  /** Слой для нового объекта: активный, если он не заперт и виден; иначе первый подходящий. */
+  function layerForNewObject() {
+    const active = activeMapLayer();
+    if (layerEditable(active)) return active;
+    return state.mapLayers.find(layerEditable) || null;
+  }
+
+  let labelMeasureCtx = null;
+  function labelMeasure() {
+    if (!labelMeasureCtx) labelMeasureCtx = document.createElement('canvas').getContext('2d');
+    return labelMeasureCtx;
+  }
+
+  function measureLabelDim(label) {
+    return window.AF.measureLabel(labelMeasure(), label);
+  }
+
+  function normalizeBones(raw) {
+    const b = raw && typeof raw === 'object' ? raw : {};
+    return {
+      left: clamp(Number(b.left) || 0, -4000, 4000),
+      mid: clamp(Number(b.mid) || 0, -4000, 4000),
+      right: clamp(Number(b.right) || 0, -4000, 4000)
+    };
+  }
+
+  function boneRange(label) {
+    const b = normalizeBones(label.bones);
+    return {
+      ...b,
+      lo: Math.min(0, b.left, b.mid, b.right),
+      hi: Math.max(0, b.left, b.mid, b.right)
+    };
+  }
+
+  /** Рамка выделения с учётом костей: кости могут выйти за обычный текст. */
+  function labelFrameDims(label, zoom) {
+    const dim = measureLabelDim(label);
+    const b = boneRange(label);
+    const pad = 5 / (zoom || 1);
+    return {
+      dim,
+      b,
+      pad,
+      left: -dim.w / 2 - pad,
+      right: dim.w / 2 + pad,
+      top: -dim.h / 2 + b.lo - pad,
+      bottom: dim.h / 2 + b.hi + pad
+    };
+  }
+
+  function labelBounds(label) {
+    const dim = measureLabelDim(label);
+    const b = boneRange(label);
+    const hw = dim.w / 2 + 2;
+    const top = -dim.h / 2 + b.lo - 2;
+    const bottom = dim.h / 2 + b.hi + 2;
+    const c = Math.cos(label.rot || 0);
+    const sn = Math.sin(label.rot || 0);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const dx = sx * hw;
+      const dy = sy > 0 ? bottom : top;
+      const px = label.x + dx * c - dy * sn;
+      const py = label.y + dx * sn + dy * c;
+      if (px < x0) x0 = px;
+      if (py < y0) y0 = py;
+      if (px > x1) x1 = px;
+      if (py > y1) y1 = py;
+    }
+    return { x0, y0, x1, y1 };
+  }
+
+  /** Верхняя надпись под точкой на видимом и незапертом слое. */
+  function labelAt(world) {
+    for (let i = state.mapLayers.length - 1; i >= 0; i--) {
+      const layer = state.mapLayers[i];
+      if (!layerEditable(layer)) continue;
+      for (let j = state.labels.length - 1; j >= 0; j--) {
+        const l = state.labels[j];
+        if (layerOf(l) !== layer) continue;
+        let dx = world.x - l.x;
+        let dy = world.y - l.y;
+        if (l.rot) {
+          const c = Math.cos(-l.rot);
+          const sn = Math.sin(-l.rot);
+          const rx = dx * c - dy * sn;
+          const ry = dx * sn + dy * c;
+          dx = rx;
+          dy = ry;
+        }
+        const dim = measureLabelDim(l);
+        const b = boneRange(l);
+        const top = -dim.h / 2 + b.lo;
+        const bottom = dim.h / 2 + b.hi;
+        if (Math.abs(dx) <= dim.w / 2 && dy >= top && dy <= bottom) return l;
+      }
+    }
+    return null;
+  }
+
+  /** Локальные координаты точки внутри надписи (до поворота). */
+  function labelLocalPoint(label, world) {
+    const dx = world.x - label.x;
+    const dy = world.y - label.y;
+    const c = Math.cos(-(label.rot || 0));
+    const sn = Math.sin(-(label.rot || 0));
+    return { x: dx * c - dy * sn, y: dx * sn + dy * c };
+  }
+
+  /** Какая ручка надписи под точкой: поворот, уголок или кость. */
+  function labelHandleAt(world, label) {
+    const zoom = state.view ? state.view.zoom : 1;
+    const f = labelFrameDims(label, zoom);
+    const tol = 10 / zoom;
+    const points = [{ mode: 'rotate', x: 0, y: f.top - 12 / zoom }];
+    if (state.labelBonesOn) {
+      const half = f.dim.w / 2;
+      points.push(
+        { mode: 'bone', bone: 'left', x: -half, y: f.b.left },
+        { mode: 'bone', bone: 'mid', x: 0, y: f.b.mid },
+        { mode: 'bone', bone: 'right', x: half, y: f.b.right }
+      );
+    }
+    points.push(
+      { mode: 'scale', x: f.left, y: f.top },
+      { mode: 'scale', x: f.right, y: f.top },
+      { mode: 'scale', x: f.left, y: f.bottom },
+      { mode: 'scale', x: f.right, y: f.bottom }
+    );
+    const c = Math.cos(label.rot || 0);
+    const sn = Math.sin(label.rot || 0);
+    let best = null;
+    let bestDist = tol;
+    for (const p of points) {
+      const px = label.x + p.x * c - p.y * sn;
+      const py = label.y + p.x * sn + p.y * c;
+      const d = Math.hypot(world.x - px, world.y - py);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  function syncLabelGeometryFields() {
+    const label = selectedLabel();
+    if (!label) return;
+    if (el.labelSize) {
+      el.labelSize.value = String(clamp(Number(label.size) || 48, 8, 400));
+      el.labelSizeVal.textContent = `${Math.round(Number(label.size) || 48)} px`;
+    }
+    if (el.labelRot) {
+      const deg = Math.round(((label.rot || 0) * 180) / Math.PI);
+      el.labelRot.value = String(Math.max(-180, Math.min(180, deg)));
+      el.labelRotVal.textContent = `${deg}°`;
+    }
+    if (el.labelBend) {
+      const mid = Math.round(normalizeBones(label.bones).mid);
+      el.labelBend.value = String(Math.max(-500, Math.min(500, mid)));
+      el.labelBendVal.textContent = `${mid} px`;
+    }
+  }
+
+  function beginLabelHandle(handle, world) {
+    const label = selectedLabel();
+    if (!label) return false;
+    beginLabelEdit();
+    const startLocal = labelLocalPoint(label, world);
+    state.labelHandleDrag = {
+      ...handle,
+      labelId: label.id,
+      startSize: clamp(Number(label.size) || 48, 8, 400),
+      startRot: label.rot || 0,
+      startBones: normalizeBones(label.bones),
+      startLocal,
+      startDist: Math.max(0.001, Math.hypot(world.x - label.x, world.y - label.y)),
+      startAngle: Math.atan2(world.y - label.y, world.x - label.x),
+      moved: false
+    };
+    return true;
+  }
+
+  function moveLabelHandle(world) {
+    const drag = state.labelHandleDrag;
+    if (!drag) return;
+    const label = state.labels.find((l) => l.id === drag.labelId);
+    if (!label) return;
+    if (drag.mode === 'rotate') {
+      const angle = Math.atan2(world.y - label.y, world.x - label.x);
+      label.rot = wrapAngle(drag.startRot + (angle - drag.startAngle));
+    } else if (drag.mode === 'scale') {
+      const dist = Math.hypot(world.x - label.x, world.y - label.y);
+      const ratio = Math.max(0.05, dist / drag.startDist);
+      const size = clamp(drag.startSize * ratio, 8, 400);
+      const shape = size / drag.startSize;
+      label.size = size;
+      label.bones = {
+        left: drag.startBones.left * shape,
+        mid: drag.startBones.mid * shape,
+        right: drag.startBones.right * shape
+      };
+    } else if (drag.mode === 'bone') {
+      const local = labelLocalPoint(label, world);
+      const delta = local.y - drag.startLocal.y;
+      const bones = normalizeBones(label.bones);
+      bones[drag.bone] = clamp(drag.startBones[drag.bone] + delta, -4000, 4000);
+      label.bones = bones;
+    }
+    drag.moved = true;
+    setDirty(true);
+    drawScene();
+    syncLabelGeometryFields();
+  }
+
+  function selectedLabel() {
+    return state.labels.find((l) => l.id === state.labelSel) || null;
+  }
+
+  function selectLabel(id) {
+    state.labelSel = id || null;
+    if (id) {
+      state.sel = [];
+      state.waterSel = null;
+      state.waterWidthEdit = null;
+      state.marquee = null;
+    }
+    syncWaterPanel();
+    syncLabelPanel();
+    syncPanelModes();
+    updateHint();
+    drawScene();
+  }
+
+  function snapshotLabels() {
+    return state.labels.map((l) => ({ ...l, bones: { ...normalizeBones(l.bones) } }));
+  }
+
+  const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+  function pushUndo(entry) {
+    state.undo.push(entry);
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+  }
+
+  function commitLabels(before) {
+    const after = snapshotLabels();
+    if (sameJson(before, after)) return;
+    pushUndo({ type: 'labels', before, after });
+    setDirty(true);
+    updateMeta();
+    syncLabelPanel();
+  }
+
+  function commitLayers(before) {
+    const after = state.mapLayers.map((l) => ({ ...l }));
+    if (sameJson(before, after)) return;
+    pushUndo({ type: 'layers', before, after });
+    setDirty(true);
+    updateMeta();
+  }
+
+  /** Добавить надпись и сразу выбрать её: текст набирается в панели справа. */
+  function addLabel(world) {
+    const layer = layerForNewObject();
+    if (!layer) {
+      alert('Все слои заперты или скрыты — снимите замок хотя бы с одного слоя.');
+      return null;
+    }
+    const before = snapshotLabels();
+    const label = {
+      id: state.nextLabelId++,
+      text: 'Надпись',
+      x: world.x,
+      y: world.y,
+      size: state.labelDefaults.size,
+      font: state.labelDefaults.font,
+      color: state.labelDefaults.color || paletteColor('coast'),
+      halo: state.labelDefaults.halo,
+      haloColor: state.labelDefaults.haloColor || paletteColor('land'),
+      bold: !!state.labelDefaults.bold,
+      italic: !!state.labelDefaults.italic,
+      rot: 0,
+      bones: { left: 0, mid: 0, right: 0 },
+      layer: layer.id
+    };
+    state.labels.push(label);
+    state.labelSel = label.id;
+    state.sel = [];
+    state.waterSel = null;
+    commitLabels(before);
+    syncWaterPanel();
+    syncLabelPanel();
+    return label;
+  }
+
+  function editSelectedLabel(mutate) {
+    const label = selectedLabel();
+    if (!label) return;
+    const before = state.labelEditBefore || snapshotLabels();
+    mutate(label);
+    state.labelEditBefore = before;
+    setDirty(true);
+    drawScene();
+  }
+
+  function beginLabelEdit() {
+    if (!state.labelEditBefore) state.labelEditBefore = snapshotLabels();
+  }
+
+  function finishLabelEdit() {
+    if (!state.labelEditBefore) return;
+    const before = state.labelEditBefore;
+    state.labelEditBefore = null;
+    // последняя правка становится образцом для следующей надписи
+    const label = selectedLabel();
+    if (label) {
+      state.labelDefaults.size = label.size;
+      state.labelDefaults.font = label.font;
+      state.labelDefaults.color = label.color;
+      state.labelDefaults.halo = label.halo;
+      state.labelDefaults.haloColor = label.haloColor;
+      state.labelDefaults.bold = !!label.bold;
+      state.labelDefaults.italic = !!label.italic;
+    }
+    commitLabels(before);
+  }
+
+  function deleteLabel() {
+    const label = selectedLabel();
+    if (!label) return;
+    const before = snapshotLabels();
+    state.labels = state.labels.filter((l) => l.id !== label.id);
+    state.labelSel = null;
+    commitLabels(before);
+    updateHint();
+    drawScene();
+  }
+
+  function duplicateLabel() {
+    const label = selectedLabel();
+    if (!label) return;
+    const before = snapshotLabels();
+    const offset = 18 / Math.max(0.05, state.view ? state.view.zoom : 1);
+    const copy = {
+      ...label,
+      id: state.nextLabelId++,
+      x: label.x + offset,
+      y: label.y + offset,
+      bones: { ...normalizeBones(label.bones) }
+    };
+    state.labels.push(copy);
+    state.labelSel = copy.id;
+    commitLabels(before);
+    updateHint();
+    drawScene();
+  }
+
+  function transformLabel(kind, amount) {
+    const label = selectedLabel();
+    if (!label) return;
+    const before = state.labelEditBefore || snapshotLabels();
+    if (kind === 'rotate') label.rot = wrapAngle((label.rot || 0) + amount);
+    else if (kind === 'size') {
+      const prev = clamp(Number(label.size) || 48, 8, 400);
+      const next = clamp(prev * amount, 8, 400);
+      const ratio = next / prev;
+      const b = normalizeBones(label.bones);
+      label.size = next;
+      label.bones = { left: b.left * ratio, mid: b.mid * ratio, right: b.right * ratio };
+    }
+    state.labelEditBefore = before;
+    setDirty(true);
+    drawScene();
+    syncLabelPanel();
   }
 
   function topGroup(item) {
@@ -2510,26 +3906,97 @@
     saveThemeNow();
   }
 
-  const TOOL_NAMES = { land: 'Кисть суши', water: 'Кисть воды', stamp: 'Символ', select: 'Правка символов', pan: 'Перемещение' };
+  // ------------------------------------------------------ выход из программы
+
+  function openExitPrompt() {
+    if (state.exitPromptOpen) return;
+    if (state.browserOpen) closeBrowser();
+    if (state.customizeOpen) closeCustomize();
+    state.exitPromptOpen = true;
+    const name = el.docName ? el.docName.textContent.trim() : '';
+    el.exitDocName.textContent = name || 'Новая карта';
+    el.exitDialog.hidden = false;
+    el.exitSave.focus();
+  }
+
+  function closeExitPrompt() {
+    state.exitPromptOpen = false;
+    el.exitDialog.hidden = true;
+  }
+
+  /** Ответ в окне выхода: сохранить и закрыть, закрыть без сохранения, остаться. */
+  function answerExit(choice) {
+    if (!state.exitPromptOpen) return;
+    closeExitPrompt();
+    if (choice === 'save') {
+      // если пользователь отменил диалог сохранения — программа остаётся открытой
+      saveMap(false).then((ok) => {
+        if (ok) window.api.confirmClose();
+      });
+    } else if (choice === 'discard') {
+      window.api.confirmClose();
+    }
+  }
+
+  // ------------------------------------------------ кнопки окна в шапке
+
+  function setWindowMaximized(max) {
+    if (!el.winMaximize) return;
+    el.winMaximize.classList.toggle('is-max', max);
+    const label = max ? 'Восстановить' : 'Развернуть';
+    el.winMaximize.title = label;
+    el.winMaximize.setAttribute('aria-label', label);
+  }
+
+  const TOOL_NAMES = {
+    land: 'Кисть суши',
+    water: 'Кисть воды',
+    river: 'Река',
+    lake: 'Озеро',
+    stamp: 'Символ',
+    text: 'Надпись',
+    select: 'Правка',
+    pan: 'Перемещение'
+  };
   // подсказка живёт в статусбаре: одно место вместо плашки поверх карты
   const TOOL_HINTS = {
     land: 'ЛКМ — суша · E — вода · Пробел — сдвиг · Колесо — зум',
     water: 'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг',
+    river: 'ЛКМ — провести русло · [ ] — ширина · V — выбрать и подвинуть',
+    lake: 'ЛКМ — обвести озеро · V — выбрать и подвинуть · Del — удалить',
+    text: 'ЛКМ — поставить надпись · текст справа · V — двигать · Del — удалить',
     pan: 'ЛКМ — сдвиг · Колесо — зум · 0 — вписать карту'
   };
 
   function updateHint() {
     let hint;
     const plates = state.doc && state.doc.world && state.doc.world.plates;
-    if (state.showPlates && plates && plates.length) {
+    if (state.plateEdit) {
+      hint = 'Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит';
+    } else if (state.showPlates && plates && plates.length) {
       hint = `Плиты: ${plates.length} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка`;
     } else if (state.tool === 'stamp') {
       hint = state.selectedAsset
         ? `${state.selectedAsset.name} · ЛКМ — поставить · тянуть — рассыпать · [ ] — размер`
         : 'Выберите символ в панели справа';
+    } else if (state.tool === 'text') {
+      hint = selectedLabel()
+        ? 'Текст справа · V — тянуть · R — поворот · Del — удалить'
+        : 'ЛКМ — поставить надпись · текст справа';
     } else if (state.tool === 'select') {
+      const water = selectedWater();
       const items = selectedStamps();
-      if (!items.length) hint = 'Кликните по символу или обведите рамкой';
+      const label = selectedLabel();
+      if (label) {
+        const name = String(label.text || '').split(/\r?\n/)[0].slice(0, 28) || 'надпись';
+        hint = `«${name}» · тяните · уголки — масштаб · кружок — поворот · ${state.labelBonesOn ? 'кости — изгиб' : '«Кости» — изгиб'} · Del удалить`;
+      } else if (water) {
+        const item = water.item;
+        const name = item.name ? `«${item.name}»` : water.kind === 'river' ? 'река' : 'озеро';
+        hint = water.kind === 'river'
+          ? `${name} · тяните целиком или за узел · [ ] ширина · Del удалить · Esc снять`
+          : `${name} · тяните целиком · Del удалить · Esc снять`;
+      } else if (!items.length) hint = 'Кликните по символу, воде или обведите рамкой';
       else if (items.length === 1) hint = `${items[0].name} · тяните · [ ] размер · R поворот · Del удалить`;
       else hint = `${items.length} ${plural(items.length, 'символ', 'символа', 'символов')} · тяните · [ ] размер · R поворот · Del удалить`;
     } else {
@@ -2538,14 +4005,84 @@
     el.statusHint.textContent = hint;
   }
 
+  // ------------------------------------------------- инструменты и режимы
+
+  // Какие блоки правой панели относятся к текущему инструменту. «Карта» —
+  // справочная и остаётся всегда; всё остальное появляется только по делу.
+  const PANEL_BLOCKS = {
+    plates: 'plate-block',
+    brush: 'brush-block',
+    water: 'water-block',
+    labels: 'label-block',
+    layers: 'layers-block',
+    assets: 'assets-block'
+  };
+  const PANEL_BY_TOOL = {
+    land: ['brush'],
+    water: ['brush', 'water'],
+    river: ['water'],
+    lake: ['water'],
+    stamp: ['assets', 'layers'],
+    text: ['labels', 'layers'],
+    select: ['layers'],
+    pan: []
+  };
+
+  function syncPanelModes() {
+    // В редакторе плит правая панель показывает только плиты: иначе
+    // кисти, вода и символы отвлекают от того, что сейчас меняется.
+    const keys = new Set(state.plateEdit ? ['plates'] : (PANEL_BY_TOOL[state.tool] || []));
+    if (!state.plateEdit && state.tool === 'select') {
+      if (state.waterSel) keys.add('water');
+      if (state.labelSel) keys.add('labels');
+    }
+    for (const key of Object.keys(PANEL_BLOCKS)) {
+      const block = document.getElementById(PANEL_BLOCKS[key]);
+      if (block) block.hidden = !keys.has(key);
+    }
+  }
+
+  function setToolsOpen(open) {
+    state.toolsOpen = !!open;
+    el.side.classList.toggle('tools-open', state.toolsOpen);
+    el.toolsToggle.setAttribute('aria-expanded', String(state.toolsOpen));
+    el.toolsDrawer.setAttribute('aria-hidden', String(!state.toolsOpen));
+    el.toolsToggle.title = state.toolsOpen ? 'Скрыть инструменты' : 'Инструменты';
+    if (!state.toolsOpen) setWaterFlyout(false);
+  }
+
+  function setWaterFlyout(open) {
+    state.waterFlyoutOpen = !!open;
+    el.waterFlyout.classList.toggle('open', state.waterFlyoutOpen);
+    el.waterTool.setAttribute('aria-expanded', String(state.waterFlyoutOpen));
+    const group = el.waterTool.closest('.tool-group');
+    if (group) group.classList.toggle('flyout-open', state.waterFlyoutOpen);
+  }
+
   function setTool(tool) {
     state.tool = tool;
     state.marquee = null;
     pruneSelection();
+    // надпись можно держать выбранной только в «Правке» и «Надписи»:
+    // в остальных инструментах рамка мешала бы рисовать
+    if (tool !== 'select' && tool !== 'text') state.labelSel = null;
     el.toolbarButtons.forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+    // «Вода» остаётся подсвеченной, когда выбрана река или озеро
+    if (el.waterTool) {
+      el.waterTool.classList.toggle('active', tool === 'water' || tool === 'river' || tool === 'lake');
+    }
+    if (tool !== 'water' && tool !== 'river' && tool !== 'lake') setWaterFlyout(false);
     el.stage.classList.toggle('pan-tool', tool === 'pan');
     el.stage.classList.toggle('edit-tool', tool === 'select');
+    el.stage.classList.toggle('text-tool', tool === 'text');
     el.statusTool.textContent = TOOL_NAMES[tool] || tool;
+    if (tool !== 'select') {
+      state.waterSel = null;
+      state.waterWidthEdit = null;
+      syncWaterPanel();
+    }
+    syncLabelPanel();
+    syncPanelModes();
     updateHint();
     drawScene();
   }
@@ -2568,7 +4105,7 @@
     busy('Сохраняем…');
     const maskB64 = await window.api.deflate(doc.mask);
     const payload = {
-      app: 'atlas-forge',
+      app: 'stilus',
       version: 2,
       w: doc.w,
       h: doc.h,
@@ -2591,13 +4128,42 @@
             hotspots: doc.world.hotspots
           }
         : null,
+      // Вода — данные, а не пересчёт: открытие карты больше не генерирует мир.
+      hydro: doc.hydro ? Hydro.toJSON(doc.hydro) : null,
+      hydroStale: !!doc.hydroStale,
       stamps: state.stamps.map((s) => ({
         name: s.name,
         rel: s.rel,
         x: s.x,
         y: s.y,
         scale: s.scale,
-        rot: s.rot || 0
+        rot: s.rot || 0,
+        layer: s.layer || (state.mapLayers[0] && state.mapLayers[0].id) || LAYER_MAIN
+      })),
+      // Слои: порядок в массиве — стопка снизу вверх. Надписи лежат в слоях
+      // рядом с символами и переживают сохранение вместе с картой.
+      layers: state.mapLayers.map((l) => ({
+        id: l.id,
+        name: l.name,
+        visible: l.visible !== false,
+        locked: l.locked === true,
+        opacity: clamp(Number(l.opacity == null ? 1 : l.opacity), 0, 1)
+      })),
+      labels: state.labels.map((l) => ({
+        id: l.id,
+        text: l.text,
+        x: l.x,
+        y: l.y,
+        size: l.size,
+        font: l.font,
+        color: l.color,
+        halo: l.halo !== false,
+        haloColor: l.haloColor,
+        bold: !!l.bold,
+        italic: !!l.italic,
+        rot: l.rot || 0,
+        bones: normalizeBones(l.bones),
+        layer: l.layer
       }))
     };
     const res = await window.api.saveMap({ json: JSON.stringify(payload), saveAs });
@@ -2614,6 +4180,7 @@
    * Одним путём идёт и «Файл → Открыть», и двойной клик по .wmap в проводнике.
    */
   function openMapData(res) {
+    if (state.plateEdit) closePlateEditor();
     busy('Открываем карту…');
     setTimeout(async () => {
       try {
@@ -2629,8 +4196,24 @@
         doc.mask = new Uint8Array(mask);
         await applyLoadedAppearance(doc, data.appearance);
 
-        // рельеф, биомы и реки восстанавливаются из seed + параметров
-        if (data.world && data.world.seed != null) {
+        // Вода — из файла. Только старые карты без секции hydro восстанавливают
+        // растровые реки пересчётом мира (это долго, но случается один раз).
+        const hydroData = data.hydro && Hydro ? Hydro.fromJSON(data.hydro) : null;
+        const hydroSaved = Object.prototype.hasOwnProperty.call(data, 'hydro');
+        if (hydroData || hydroSaved) {
+          doc.world = data.world
+            ? {
+                seed: data.world.seed | 0,
+                params: data.world.params,
+                plates: data.world.plates,
+                hotspots: data.world.hotspots,
+                river: null
+              }
+            : null;
+          doc.setHydro(hydroData || null);
+          doc.hydroStale = !!data.hydroStale && !!hydroData;
+          doc.rebuildSdfAll();
+        } else if (data.world && data.world.seed != null) {
           busy('Восстанавливаем рельеф…');
           const world = await WorldGen.generate(
             {
@@ -2654,6 +4237,54 @@
         state.palette = doc.palette;
         state.stamps = [];
         state.sel = [];
+        state.waterSel = null;
+        state.waterDraw = null;
+        state.waterDrag = null;
+        state.waterWidthEdit = null;
+        state.labelSel = null;
+        state.labelEditBefore = null;
+        state.dragLabel = null;
+        // Слои и надписи: старые карты приходят без них — получают «Основной»
+        // слой, а надписи просто отсутствуют.
+        state.mapLayers = normalizeMapLayers(data.layers);
+        // активным делаем верхний слой: новые объекты не прячутся под старыми
+        state.mapLayerSel = state.mapLayers[state.mapLayers.length - 1].id;
+        state.nextLayerId = nextLayerIdFromLayers();
+        state.nextLabelId = 1;
+        state.labels = [];
+        for (const raw of Array.isArray(data.labels) ? data.labels : []) {
+          if (!raw || typeof raw !== 'object') continue;
+          const rawFont = typeof raw.font === 'string' && raw.font ? raw.font : 'serif';
+          const l = {
+            id: state.nextLabelId++,
+            text: String(raw.text == null ? '' : raw.text).slice(0, 4000),
+            x: Number(raw.x) || 0,
+            y: Number(raw.y) || 0,
+            size: clamp(Number(raw.size) || 48, 8, 400),
+            font: window.AF.Fonts ? window.AF.Fonts.resolveId(rawFont) : rawFont,
+            color: typeof raw.color === 'string' ? raw.color : paletteColor('coast'),
+            halo: raw.halo !== false,
+            haloColor: typeof raw.haloColor === 'string' ? raw.haloColor : paletteColor('land'),
+            bold: raw.bold === true,
+            italic: raw.italic === true,
+            rot: Number(raw.rot) || 0,
+            bones: normalizeBones(raw.bones),
+            layer: raw.layer
+          };
+          l.layer = layerById(l.layer) ? l.layer : state.mapLayers[0].id;
+          state.labels.push(l);
+        }
+        // стиль последней надписи становится образцом для новой
+        const lastLabel = state.labels[state.labels.length - 1];
+        if (lastLabel) {
+          state.labelDefaults.size = lastLabel.size;
+          state.labelDefaults.font = lastLabel.font;
+          state.labelDefaults.color = lastLabel.color;
+          state.labelDefaults.halo = lastLabel.halo;
+          state.labelDefaults.haloColor = lastLabel.haloColor;
+          state.labelDefaults.bold = lastLabel.bold;
+          state.labelDefaults.italic = lastLabel.italic;
+        }
         state.undo = [];
         state.redo = [];
         state.docName = res.name;
@@ -2683,7 +4314,8 @@
               x: s.x,
               y: s.y,
               scale: s.scale,
-              rot: s.rot || 0
+              rot: s.rot || 0,
+              layer: layerById(s.layer) ? s.layer : state.mapLayers[0].id
             });
           }
         }
@@ -2745,28 +4377,57 @@
     // рендерим полную карту полосами: одним куском это сотни мегабайт
     const out = doc.renderAllToCanvas();
     const ctx = out.getContext('2d');
-    for (const s of state.stamps) {
-      if (!s.img) continue;
-      const w = s.img.width * s.scale;
-      const h = s.img.height * s.scale;
-      if (s.rot) {
-        ctx.save();
-        ctx.translate(s.x, s.y);
-        ctx.rotate(s.rot);
-        ctx.drawImage(s.img, -w / 2, -h / 2, w, h);
-        ctx.restore();
-      } else {
-        ctx.drawImage(s.img, s.x - w / 2, s.y - h / 2, w, h);
+    // Слои и надписи — в том же порядке, что и на экране: скрытые слои
+    // не попадают в PNG, прозрачность слоя умножается на прозрачность объекта.
+    const layers = state.mapLayers.length
+      ? state.mapLayers
+      : [{ id: LAYER_MAIN, visible: true, opacity: 1 }];
+    const baseLayer = layers[0].id;
+    for (const layer of layers) {
+      if (layer.visible === false) continue;
+      const opacity = clamp(Number(layer.opacity == null ? 1 : layer.opacity), 0, 1);
+      if (opacity <= 0.001) continue;
+      for (const s of state.stamps) {
+        if (!s.img) continue;
+        if ((s.layer || baseLayer) !== layer.id) continue;
+        const w = s.img.width * s.scale;
+        const h = s.img.height * s.scale;
+        ctx.globalAlpha = opacity * (s.alpha == null ? 1 : s.alpha);
+        if (s.rot) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rot);
+          ctx.drawImage(s.img, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        } else {
+          ctx.drawImage(s.img, s.x - w / 2, s.y - h / 2, w, h);
+        }
+      }
+      for (const l of state.labels) {
+        if ((l.layer || baseLayer) !== layer.id) continue;
+        window.AF.drawLabel(ctx, l, opacity);
       }
     }
+    ctx.globalAlpha = 1;
     // рваный край должен попасть и в PNG, поэтому режем уже готовое полотно:
     // карта вырезается в рендере, а здесь подрезаются ещё и символы у кромки
     if (state.mapStyle.ragged > 0) {
       const amount = Appearance.tearAmount(state.mapStyle.ragged, out.width, out.height);
       Appearance.applyTearMask(out, amount, doc.seed);
     }
-    const dataUrl = out.toDataURL('image/png');
-    const res = await window.api.exportPng({ dataUrl, defaultName: state.docName.replace(/\.wmap$/i, '') + '.png' });
+    // PNG собираем в Blob и отдаём байтами: строка base64 на 24 Мп — это
+    // лишние десятки мегабайт в памяти и заметное время на кодирование
+    const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    if (!blob) {
+      idle();
+      alert('Не удалось собрать PNG — попробуйте другой размер листа.');
+      return;
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const res = await window.api.exportPng({
+      bytes,
+      defaultName: state.docName.replace(/\.wmap$/i, '') + '.png'
+    });
     idle();
     if (res.ok) {
       el.statusDirty.textContent = 'PNG сохранён';
@@ -2973,6 +4634,8 @@
     state.gen.land = preset.land;
     state.gen.clusters = preset.clusters;
     state.gen.continents = preset.continents;
+    if (preset.islandFragment != null) state.gen.islandFragment = Math.round(preset.islandFragment * 100);
+    if (preset.islandElongation != null) state.gen.islandElongation = Math.round(preset.islandElongation * 100);
     syncStartUI();
   }
 
@@ -3099,12 +4762,14 @@
     for (const layer of LAYERS) {
       const box = el.startLayers.querySelector(`#layer-${layer.id}`);
       if (box) box.checked = state.layers[layer.id] !== false;
-      const row = el.startScreen.querySelector(`[data-gen-row="${layer.id}"]`);
-      if (!row) continue;
-      const off = state.layers[layer.id] === false;
-      row.classList.toggle('is-off', off);
-      const input = row.querySelector('input');
-      if (input) input.disabled = off;
+      // у слоя «Острова» два ползунка формы: гасим оба, а не первый.
+      const rows = el.startScreen.querySelectorAll(`[data-gen-row="${layer.id}"]`);
+      for (const row of rows) {
+        const off = state.layers[layer.id] === false;
+        row.classList.toggle('is-off', off);
+        const input = row.querySelector('input');
+        if (input) input.disabled = off;
+      }
     }
   }
 
@@ -3131,6 +4796,12 @@
     }
     const land = Number(params.landShare);
     if (Number.isFinite(land)) state.gen.land = Math.round(land * 100);
+    // Форма островов появилась позже старых карт: без параметров оставляем
+    // текущие значения, а не обнуляем ползунки.
+    for (const key of ['islandFragment', 'islandElongation']) {
+      const v = Number(params[key]);
+      if (Number.isFinite(v)) state.gen[key] = Math.round(clamp(v, 0, 1) * 100);
+    }
     // Нулевой ползунок в файле значит «слой выключен галочкой». Чтобы после
     // открытия карты галочка снова включала слой с разумной силой, а не с нулём,
     // подставляем обычную интенсивность вместо 0.
@@ -3187,6 +4858,7 @@
   }
 
   function showStart() {
+    if (state.plateEdit) closePlateEditor();
     if (!state.seed) state.seed = randomSeed();
     // сначала показываем экран, потом считаем предпросмотр: у скрытого блока
     // clientWidth = 0, и рамка листа получилась бы нулевой
@@ -3227,7 +4899,7 @@
     saveNewMapOptions();
   }
 
-  // --- память настроек новой карты (%APPDATA%\Atlas Forge\settings.json) ---
+  // --- память настроек новой карты (%APPDATA%\Stilus\settings.json) ---
 
   function saveNewMapOptions() {
     window.api.setNewMapOptions({
@@ -3260,8 +4932,9 @@
       }
       if (saved.gen && typeof saved.gen === 'object') {
         const ranges = {
-          land: [8, 60], clusters: [1, 5], continents: [2, 8], plates: [3, 24],
-          islands: [0, 100], coast: [0, 100], rivers: [0, 100]
+          land: [8, 60], clusters: [1, 5], continents: [2, 8], plates: [3, 32],
+          islands: [0, 100], islandFragment: [0, 100], islandElongation: [0, 100],
+          coast: [0, 100], rivers: [0, 100]
         };
         for (const key of Object.keys(ranges)) {
           const v = Number(saved.gen[key]);
@@ -3281,13 +4954,472 @@
 
   // -------------------------------------------------------------- инициализация
 
+  // --- панели «Надписи» и «Слои» -----------------------------------------
+
+  const fontRegistry = () => (window.AF && window.AF.Fonts) || null;
+
+  /** Заполнить список шрифтов; выбранное значение сохраняется. */
+  function populateFontOptions() {
+    const Fonts = fontRegistry();
+    if (!el.labelFont) return;
+    const label = selectedLabel();
+    const raw = (label && label.font) || state.labelDefaults.font || 'serif';
+    const wanted = Fonts ? Fonts.resolveId(raw) : raw;
+    el.labelFont.innerHTML = '';
+    const fonts = Fonts ? Fonts.list() : [{ id: 'serif', name: 'PT Serif' }];
+    for (const font of fonts) {
+      const opt = document.createElement('option');
+      opt.value = font.id;
+      opt.textContent = font.name;
+      if (Fonts) opt.style.fontFamily = Fonts.family(font.id);
+      el.labelFont.appendChild(opt);
+    }
+    // шрифт из старой карты мог не найтись: показываем это честно, но
+    // надпись всё равно рисуется запасным семейством
+    if (wanted && !Array.from(el.labelFont.options).some((o) => o.value === wanted)) {
+      const opt = document.createElement('option');
+      opt.value = wanted;
+      opt.textContent = `${wanted} · нет в системе`;
+      el.labelFont.appendChild(opt);
+    }
+    if (wanted) el.labelFont.value = wanted;
+  }
+
+  function renderUserFonts() {
+    const Fonts = fontRegistry();
+    if (!el.userFontsList) return;
+    const list = Fonts ? Fonts.list().filter((font) => font.custom) : [];
+    el.userFontsList.innerHTML = '';
+    el.userFontsList.hidden = !list.length;
+    for (const font of list) {
+      const row = document.createElement('div');
+      row.className = 'user-font-row';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = font.name;
+      name.title = font.file || '';
+      if (Fonts) name.style.fontFamily = Fonts.family(font.id);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'font-remove';
+      remove.textContent = '×';
+      remove.title = 'Удалить шрифт из своих';
+      remove.addEventListener('click', () => removeUserFont(font));
+      row.append(name, remove);
+      el.userFontsList.appendChild(row);
+    }
+  }
+
+  async function addUserFonts() {
+    if (!window.api || !window.api.addFonts) return;
+    busy('Добавляем шрифт…');
+    let res;
+    try {
+      res = await window.api.addFonts();
+    } catch (err) {
+      idle();
+      alert('Не удалось добавить шрифт: ' + err.message);
+      return;
+    }
+    idle();
+    if (!res || res.canceled) return;
+    if (!res.ok && res.errors && res.errors.length) {
+      alert('Шрифт не добавлен:\n' + res.errors.join('\n'));
+      return;
+    }
+    await fontRegistry().refresh();
+    populateFontOptions();
+    renderUserFonts();
+    syncLabelPanel();
+    const first = res.added && res.added.length ? 'user:' + res.added[0] : null;
+    if (first) {
+      const label = selectedLabel();
+      if (label) {
+        beginLabelEdit();
+        label.font = first;
+        finishLabelEdit();
+      } else {
+        state.labelDefaults.font = first;
+        syncLabelPanel();
+      }
+      populateFontOptions();
+      drawScene();
+    }
+    if (res.errors && res.errors.length) alert('Не всё добавлено:\n' + res.errors.join('\n'));
+  }
+
+  async function removeUserFont(font) {
+    const used = state.labels.filter((l) => l.font === font.id).length;
+    const note = used
+      ? `Шрифт используют ${used} надписей. Они останутся в карте, но будут рисоваться запасным PT Serif.`
+      : 'Файл будет удалён из личной папки шрифтов.';
+    if (!window.confirm(`Удалить шрифт «${font.name}»? ${note}`)) return;
+    const res = await window.api.deleteFont(font.file);
+    if (!res || !res.ok) {
+      alert('Не удалось удалить шрифт: ' + ((res && res.error) || 'неизвестная ошибка'));
+      return;
+    }
+    await fontRegistry().refresh();
+    populateFontOptions();
+    renderUserFonts();
+    syncLabelPanel();
+    drawScene();
+  }
+
+  function syncLabelPanel() {
+    if (!el.labelText) return;
+    const label = selectedLabel();
+    const on = !!label;
+    if (el.labelBonesOn) el.labelBonesOn.checked = !!state.labelBonesOn;
+    for (const node of [el.labelText, el.labelFont, el.labelSize, el.labelColor,
+      el.labelHalo, el.labelHaloColor, el.labelRot, el.labelBend,
+      el.labelBold, el.labelItalic, el.labelLayer, el.labelDelete, el.labelStraighten]) {
+      if (node) node.disabled = !on;
+    }
+    if (!on) {
+      if (document.activeElement !== el.labelText) el.labelText.value = '';
+      el.labelNote.textContent = 'Надпись не выбрана. Поставьте её инструментом «Надпись» (T).';
+      el.labelSizeVal.textContent = '—';
+      el.labelRotVal.textContent = '—';
+      if (el.labelBendVal) el.labelBendVal.textContent = '—';
+      return;
+    }
+    if (document.activeElement !== el.labelText) el.labelText.value = label.text || '';
+    const rawFont = label.font || 'serif';
+    const fontId = window.AF.Fonts ? window.AF.Fonts.resolveId(rawFont) : rawFont;
+    if (!Array.from(el.labelFont.options).some((opt) => opt.value === fontId)) {
+      const opt = document.createElement('option');
+      opt.value = fontId;
+      opt.textContent = `${fontId} · нет в системе`;
+      el.labelFont.appendChild(opt);
+    }
+    el.labelFont.value = fontId;
+    el.labelSize.value = String(clamp(Number(label.size) || 48, 8, 400));
+    el.labelSizeVal.textContent = `${Math.round(Number(label.size) || 48)} px`;
+    el.labelColor.value = /^#[0-9a-f]{6}$/i.test(label.color || '') ? label.color : '#3a2a18';
+    el.labelHalo.checked = label.halo !== false;
+    el.labelHaloColor.value = /^#[0-9a-f]{6}$/i.test(label.haloColor || '') ? label.haloColor : '#f4ecd8';
+    el.labelHaloColor.disabled = label.halo === false;
+    el.labelRot.value = String(Math.round(((label.rot || 0) * 180) / Math.PI));
+    el.labelRotVal.textContent = `${Math.round(((label.rot || 0) * 180) / Math.PI)}°`;
+    const bend = Math.round(normalizeBones(label.bones).mid);
+    el.labelBend.value = String(Math.max(-500, Math.min(500, bend)));
+    el.labelBendVal.textContent = `${bend} px`;
+    el.labelBold.checked = !!label.bold;
+    el.labelItalic.checked = !!label.italic;
+    // список слоёв в панели надписи: переносит выбранную надпись
+    if (el.labelLayer) {
+      el.labelLayer.innerHTML = '';
+      for (let i = state.mapLayers.length - 1; i >= 0; i--) {
+        const layer = state.mapLayers[i];
+        const opt = document.createElement('option');
+        opt.value = layer.id;
+        opt.textContent = layer.name + (layer.locked ? ' · замок' : '') + (layer.visible === false ? ' · скрыт' : '');
+        el.labelLayer.appendChild(opt);
+      }
+      el.labelLayer.value = label.layer;
+    }
+    el.labelNote.textContent = 'Надпись живёт в слое: видимость, замок и прозрачность слоя действуют и на неё.';
+  }
+
+  function renderLayerPanel() {
+    if (!el.layerList) return;
+    const active = activeMapLayer();
+    el.layerList.innerHTML = '';
+    for (let i = state.mapLayers.length - 1; i >= 0; i--) {
+      const layer = state.mapLayers[i];
+      const count = state.stamps.filter((s) => layerOf(s) === layer).length +
+        state.labels.filter((l) => layerOf(l) === layer).length;
+
+      const row = document.createElement('div');
+      row.className = 'layer-row' + (layer.id === active.id ? ' active' : '');
+      row.dataset.id = layer.id;
+      row.title = 'Сделать слоем для новых объектов';
+
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'layer-icon';
+      eye.textContent = layer.visible === false ? '◌' : '◉';
+      eye.title = layer.visible === false ? 'Показать слой' : 'Скрыть слой';
+      eye.addEventListener('click', (e) => {
+        e.stopPropagation();
+        layer.visible = layer.visible === false;
+        if (layer.visible === false) {
+          state.sel = state.sel.filter((id) => {
+            const s = state.stamps.find((item) => item.id === id);
+            return s && layerOf(s) !== layer;
+          });
+          const label = selectedLabel();
+          if (label && layerOf(label) === layer) state.labelSel = null;
+        }
+        setDirty(true);
+        if (state.view) state.view.invalidateSprites();
+        syncLabelPanel();
+        drawScene();
+        updateMeta();
+      });
+
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'layer-name';
+      name.textContent = layer.name;
+      name.title = 'Двойной клик — переименовать';
+      name.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        renameLayer(layer);
+      });
+      name.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setActiveLayer(layer);
+      });
+
+      const meta = document.createElement('span');
+      meta.className = 'layer-count';
+      meta.textContent = String(count);
+
+      const lock = document.createElement('button');
+      lock.type = 'button';
+      lock.className = 'layer-icon' + (layer.locked ? ' on' : '');
+      lock.textContent = layer.locked ? '▣' : '▢';
+      lock.title = layer.locked ? 'Снять замок' : 'Запереть слой от правки';
+      lock.addEventListener('click', (e) => {
+        e.stopPropagation();
+        layer.locked = !layer.locked;
+        if (layer.locked) {
+          state.sel = state.sel.filter((id) => {
+            const s = state.stamps.find((item) => item.id === id);
+            return s && layerOf(s) !== layer;
+          });
+          const label = selectedLabel();
+          if (label && layerOf(label) === layer) state.labelSel = null;
+        }
+        setDirty(true);
+        if (state.view) state.view.invalidateSprites();
+        syncLabelPanel();
+        drawScene();
+        updateMeta();
+      });
+
+      row.append(eye, name, meta, lock);
+      row.addEventListener('click', () => setActiveLayer(layer));
+      el.layerList.appendChild(row);
+    }
+
+    if (el.layerOpacity) {
+      const value = Math.round((active.opacity == null ? 1 : active.opacity) * 100);
+      el.layerOpacity.value = String(value);
+      el.layerOpacityVal.textContent = value + '%';
+      el.layerOpacity.disabled = false;
+    }
+    if (el.layerActiveName) el.layerActiveName.textContent = active.name;
+  }
+
+  function setActiveLayer(layer) {
+    state.mapLayerSel = layer.id;
+    updateHint();
+    renderLayerPanel();
+    drawScene();
+  }
+
+  function renameLayer(layer) {
+    if (!layer || !el.layerList) return;
+    const row = el.layerList.querySelector(`.layer-row[data-id="${CSS.escape(layer.id)}"]`);
+    if (!row) return;
+    const name = row.querySelector('.layer-name');
+    if (!name) return;
+    // Electron не поддерживает window.prompt: имя правится прямо в строке слоя.
+    const input = document.createElement('input');
+    input.className = 'text-input layer-rename';
+    input.value = layer.name;
+    input.spellcheck = false;
+    name.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const clean = String(input.value || '').trim().slice(0, 60);
+      if (save && clean && clean !== layer.name) {
+        const before = state.mapLayers.map((l) => ({ ...l }));
+        layer.name = clean;
+        commitLayers(before);
+      }
+      renderLayerPanel();
+      syncLabelPanel();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  function addLayer() {
+    const before = state.mapLayers.map((l) => ({ ...l }));
+    const active = activeMapLayer();
+    const index = state.mapLayers.indexOf(active);
+    const layer = {
+      id: 'layer-' + state.nextLayerId++,
+      name: 'Слой ' + (state.mapLayers.length + 1),
+      visible: true,
+      locked: false,
+      opacity: 1
+    };
+    state.mapLayers.splice(index + 1, 0, layer);
+    state.mapLayerSel = layer.id;
+    commitLayers(before);
+    syncLabelPanel();
+    renderLayerPanel();
+    drawScene();
+  }
+
+  function moveLayer(delta) {
+    const active = activeMapLayer();
+    const i = state.mapLayers.indexOf(active);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= state.mapLayers.length) return;
+    const before = state.mapLayers.map((l) => ({ ...l }));
+    const [layer] = state.mapLayers.splice(i, 1);
+    state.mapLayers.splice(j, 0, layer);
+    commitLayers(before);
+    syncLabelPanel();
+    renderLayerPanel();
+    drawScene();
+  }
+
+  function deleteLayer() {
+    const layer = activeMapLayer();
+    if (state.mapLayers.length <= 1) {
+      alert('Последний слой удалить нельзя: в нём живут все символы и надписи.');
+      return;
+    }
+    const index = state.mapLayers.indexOf(layer);
+    const fallback = state.mapLayers[index - 1] || state.mapLayers[index + 1];
+    const objects = state.stamps.filter((s) => layerOf(s) === layer).length +
+      state.labels.filter((l) => layerOf(l) === layer).length;
+    const note = objects
+      ? `В слое «${layer.name}» ${objects} объект(ов) — они перейдут в «${fallback.name}».`
+      : `Слой «${layer.name}» пуст.`;
+    if (!window.confirm(`Удалить слой «${layer.name}»? ${note}`)) return;
+
+    const before = {
+      layers: state.mapLayers.map((l) => ({ ...l })),
+      stamps: snapshotStamps(),
+      labels: snapshotLabels()
+    };
+    state.mapLayers.splice(index, 1);
+    for (const s of state.stamps) if (s.layer === layer.id) s.layer = fallback.id;
+    for (const l of state.labels) if (l.layer === layer.id) l.layer = fallback.id;
+    state.mapLayerSel = fallback.id;
+    const after = {
+      layers: state.mapLayers.map((l) => ({ ...l })),
+      stamps: snapshotStamps(),
+      labels: snapshotLabels()
+    };
+    pushUndo({ type: 'layer-bundle', before, after });
+    setDirty(true);
+    if (state.view) state.view.invalidateSprites();
+    updateMeta();
+    syncLabelPanel();
+    renderLayerPanel();
+    drawScene();
+  }
+
+  /** Перенести выделенные символы и надпись в активный слой. */
+  function moveSelectionToLayer() {
+    const layer = activeMapLayer();
+    if (!layerEditable(layer)) {
+      alert(`Слой «${layer.name}» скрыт или заперт — выберите другой слой.`);
+      return;
+    }
+    const stamps = selectedStamps();
+    const label = selectedLabel();
+    if (!stamps.length && !label) {
+      alert('Сначала выберите символы или надпись инструментом «Правка» (V).');
+      return;
+    }
+    const before = {
+      layers: state.mapLayers.map((l) => ({ ...l })),
+      stamps: snapshotStamps(),
+      labels: snapshotLabels()
+    };
+    for (const s of stamps) s.layer = layer.id;
+    if (label) label.layer = layer.id;
+    const after = {
+      layers: state.mapLayers.map((l) => ({ ...l })),
+      stamps: snapshotStamps(),
+      labels: snapshotLabels()
+    };
+    pushUndo({ type: 'layer-bundle', before, after });
+    setDirty(true);
+    if (state.view) state.view.invalidateSprites();
+    updateMeta();
+    drawScene();
+  }
+
+  // ---- обработчики интерфейса ---------------------------------------
+  /** Навешивает все обработчики интерфейса.
+   *  Тело разбито по областям: правка одной панели не требует читать остальные
+   *  сотни строк. Порядок вызовов повторяет исходный порядок блоков. */
   function bind() {
-    el.toolbarButtons = Array.from(document.querySelectorAll('.tool[data-tool]'));
-    el.toolbarButtons.forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+    bindToolbar();
+    bindBrushes();
+    bindPlateEditor();
+    bindLabelPanel();
+    bindLayerPanel();
+    bindGenInputs();
+    bindAssetPanel();
+    bindStartScreen();
+    bindDialogs();
+    bindCanvasInput();
+    bindHotkeys();
+    bindShellEvents();
+  }
+
+  /** Шапка, панель инструментов, кнопки действий и окна. */
+  function bindToolbar() {
+    el.toolbarButtons = Array.from(document.querySelectorAll('[data-tool]'));
+    el.toolbarButtons.forEach((b) => b.addEventListener('click', () => {
+      const tool = b.dataset.tool;
+      // «Вода» — родитель для реки и озера: повторный клик сворачивает вылет
+      if (tool === 'water') {
+        const close = state.tool === 'water' && state.waterFlyoutOpen;
+        setTool('water');
+        setWaterFlyout(!close);
+        return;
+      }
+      setTool(tool);
+    }));
+
+    el.toolsToggle.addEventListener('click', () => setToolsOpen(!state.toolsOpen));
+
+    // Клик мимо «Воды» и её вылета убирает вылет, но не сам ящик.
+    document.addEventListener('pointerdown', (e) => {
+      if (!state.waterFlyoutOpen) return;
+      if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle')) return;
+      setWaterFlyout(false);
+    });
 
     document.querySelectorAll('[data-action]').forEach((b) => {
       b.addEventListener('click', () => handleAction(b.dataset.action));
     });
+
+    document.querySelectorAll('[data-win]').forEach((b) => {
+      b.addEventListener('click', () => window.api.windowControl(b.dataset.win));
+    });
+    window.api.windowState()
+      .then((s) => setWindowMaximized(!!(s && s.maximized)))
+      .catch(() => {});
+    window.api.onWindowState((s) => setWindowMaximized(!!(s && s.maximized)));
 
     document.querySelectorAll('[data-cust-tab]').forEach((b) => {
       b.addEventListener('click', () => switchCustomizeTab(b.dataset.custTab));
@@ -3298,7 +5430,10 @@
         else resetMapAppearance();
       });
     });
+  }
 
+  /** Кисть суши и панель воды. */
+  function bindBrushes() {
     el.brushSize.addEventListener('input', () => {
       state.brush.size = Number(el.brushSize.value);
       el.sizeVal.textContent = String(state.brush.size);
@@ -3313,8 +5448,215 @@
       el.softVal.textContent = el.brushSoft.value + '%';
     });
 
-    bindGenInputs();
+    el.waterWidth.addEventListener('input', () => setWaterWidth(Number(el.waterWidth.value), false));
+    el.waterWidth.addEventListener('change', () => setWaterWidth(Number(el.waterWidth.value), true));
+    el.waterName.addEventListener('change', () => renameWater(el.waterName.value));
+    el.waterDelete.addEventListener('click', () => deleteWater());
+  }
 
+  /** Редактор плит. */
+  function bindPlateEditor() {
+    el.plateList.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-plate]');
+      if (row) selectPlate(Number(row.dataset.plate));
+    });
+    el.plateBlock.querySelectorAll('[data-plate-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.plateAct === 'add') addPlate();
+        else if (btn.dataset.plateAct === 'delete') deletePlate();
+      });
+    });
+    el.plateContinental.addEventListener('change', () => {
+      const p = state.plateDraft && state.plateDraft[state.plateSel];
+      if (!p) return;
+      p.c = el.plateContinental.checked ? 1 : 0;
+      state.platePreviewDirty = true;
+      syncPlatePanel();
+      drawScene();
+    });
+    el.plateSpeed.addEventListener('input', () => {
+      const p = state.plateDraft && state.plateDraft[state.plateSel];
+      if (!p) return;
+      const speed = clamp(Number(el.plateSpeed.value), 0.05, 2.5);
+      const a = Math.atan2(p.vy, p.vx);
+      p.vx = Math.cos(a) * speed;
+      p.vy = Math.sin(a) * speed;
+      p.a = a;
+      el.plateSpeedVal.textContent = speed.toFixed(2);
+      state.platePreviewDirty = true;
+      syncPlatePanel(false);
+      drawScene();
+    });
+    el.plateAngle.addEventListener('input', () => {
+      const p = state.plateDraft && state.plateDraft[state.plateSel];
+      if (!p) return;
+      const a = (Number(el.plateAngle.value) * Math.PI) / 180;
+      const speed = Math.max(0.05, Math.hypot(p.vx, p.vy));
+      p.vx = Math.cos(a) * speed;
+      p.vy = Math.sin(a) * speed;
+      p.a = a;
+      el.plateAngleVal.textContent = `${Math.round(Number(el.plateAngle.value))}°`;
+      state.platePreviewDirty = true;
+      syncPlatePanel(false);
+      drawScene();
+    });
+    el.plateCancel.addEventListener('click', () => closePlateEditor());
+    el.plateApply.addEventListener('click', () => applyPlateEdits());
+    el.platePreviewBtn.addEventListener('click', () => previewPlates());
+  }
+
+  /** Панель надписей. */
+  function bindLabelPanel() {
+    if (el.labelText) {
+      el.fontAdd.addEventListener('click', () => addUserFonts());
+      el.fontFolder.addEventListener('click', () => window.api.revealFonts());
+      el.labelText.addEventListener('focus', () => beginLabelEdit());
+      el.labelText.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        editSelectedLabel((l) => { l.text = el.labelText.value; });
+        updateHint();
+      });
+      el.labelText.addEventListener('change', finishLabelEdit);
+      el.labelText.addEventListener('blur', finishLabelEdit);
+      el.labelFont.addEventListener('change', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.font = el.labelFont.value;
+        finishLabelEdit();
+        drawScene();
+      });
+      el.labelSize.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.size = clamp(Number(el.labelSize.value), 8, 400);
+        el.labelSizeVal.textContent = Math.round(label.size) + ' px';
+        setDirty(true);
+        drawScene();
+      });
+      el.labelSize.addEventListener('change', finishLabelEdit);
+      el.labelRot.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.rot = (Number(el.labelRot.value) * Math.PI) / 180;
+        el.labelRotVal.textContent = el.labelRot.value + '°';
+        setDirty(true);
+        drawScene();
+      });
+      el.labelRot.addEventListener('change', finishLabelEdit);
+      el.labelBend.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        const bones = normalizeBones(label.bones);
+        bones.mid = clamp(Number(el.labelBend.value), -500, 500);
+        label.bones = bones;
+        el.labelBendVal.textContent = el.labelBend.value + ' px';
+        setDirty(true);
+        drawScene();
+      });
+      el.labelBend.addEventListener('change', finishLabelEdit);
+      el.labelBonesOn.addEventListener('change', () => {
+        state.labelBonesOn = el.labelBonesOn.checked;
+        drawScene();
+      });
+      el.labelStraighten.addEventListener('click', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.bones = { left: 0, mid: 0, right: 0 };
+        finishLabelEdit();
+        syncLabelPanel();
+        drawScene();
+      });
+      el.labelColor.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.color = el.labelColor.value;
+        setDirty(true);
+        drawScene();
+      });
+      el.labelColor.addEventListener('change', finishLabelEdit);
+      el.labelHaloColor.addEventListener('input', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.haloColor = el.labelHaloColor.value;
+        setDirty(true);
+        drawScene();
+      });
+      el.labelHaloColor.addEventListener('change', finishLabelEdit);
+      el.labelHalo.addEventListener('change', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.halo = el.labelHalo.checked;
+        el.labelHaloColor.disabled = !label.halo;
+        finishLabelEdit();
+        drawScene();
+      });
+      el.labelBold.addEventListener('change', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.bold = el.labelBold.checked;
+        finishLabelEdit();
+        drawScene();
+      });
+      el.labelItalic.addEventListener('change', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        beginLabelEdit();
+        label.italic = el.labelItalic.checked;
+        finishLabelEdit();
+        drawScene();
+      });
+      el.labelLayer.addEventListener('change', () => {
+        const label = selectedLabel();
+        if (!label) return;
+        const target = layerById(el.labelLayer.value);
+        if (!target) return;
+        beginLabelEdit();
+        label.layer = target.id;
+        finishLabelEdit();
+        renderLayerPanel();
+        drawScene();
+      });
+      el.labelDelete.addEventListener('click', () => deleteLabel());
+    }
+  }
+
+  /** Панель слоёв. */
+  function bindLayerPanel() {
+    if (el.layerOpacity) {
+      el.layerOpacity.addEventListener('input', () => {
+        const layer = activeMapLayer();
+        layer.opacity = clamp(Number(el.layerOpacity.value) / 100, 0, 1);
+        el.layerOpacityVal.textContent = Math.round(layer.opacity * 100) + '%';
+        setDirty(true);
+        if (state.view) state.view.invalidateSprites();
+        drawScene();
+      });
+    }
+    document.querySelectorAll('[data-layer-act]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const act = b.dataset.layerAct;
+        if (act === 'add') addLayer();
+        else if (act === 'up') moveLayer(1);
+        else if (act === 'down') moveLayer(-1);
+        else if (act === 'rename') renameLayer(activeMapLayer());
+        else if (act === 'delete') deleteLayer();
+        else if (act === 'move-selection') moveSelectionToLayer();
+      });
+    });
+  }
+
+  /** Поиск и большая галерея символов, размер и разброс штампа. */
+  function bindAssetPanel() {
     el.assetSearch.addEventListener('input', () => {
       state.assetQuery = el.assetSearch.value;
       if (el.browserSearch.value !== state.assetQuery) el.browserSearch.value = state.assetQuery;
@@ -3337,7 +5679,10 @@
     el.stampJitter.addEventListener('change', () => {
       state.stampJitter = el.stampJitter.checked;
     });
+  }
 
+  /** Стартовый экран: лист,seed, пустой лист, создание и открытие. */
+  function bindStartScreen() {
     el.startCreate.addEventListener('click', () => startNewMap());
     el.startOpen.addEventListener('click', () => openMap());
     el.startCancel.addEventListener('click', () => hideStart());
@@ -3365,11 +5710,21 @@
       state.seed = randomSeed();
       el.seedInput.value = String(state.seed);
     });
+  }
 
+  /** Окна оформления и выхода, клик мимо окна. */
+  function bindDialogs() {
     el.customize.addEventListener('click', (e) => {
       if (e.target === el.customize) closeCustomize();
     });
 
+    el.exitDialog.querySelectorAll('[data-exit-choice]').forEach((b) => {
+      b.addEventListener('click', () => answerExit(b.dataset.exitChoice));
+    });
+  }
+
+  /** Холст: указатель, колесо, контекстное меню, изменение размера окна. */
+  function bindCanvasInput() {
     el.canvas.addEventListener('pointerdown', onPointerDown);
     el.canvas.addEventListener('pointermove', onPointerMove);
     el.canvas.addEventListener('pointerup', onPointerUp);
@@ -3390,8 +5745,35 @@
       if (!el.startScreen.hidden) syncSheetPreview();
       drawScene();
     });
+  }
 
+  /** Горячие клавиши (keydown/keyup). */
+  function bindHotkeys() {
     window.addEventListener('keydown', (e) => {
+      // окно выхода — модальное: Esc оставляет карту открытой, остальные
+      // горячие клавиши под ним не работают
+      if (state.exitPromptOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          answerExit('cancel');
+        } else if (e.key === 'Tab') {
+          // фокус не должен уйти на карту под окном
+          const buttons = Array.from(el.exitDialog.querySelectorAll('button'));
+          const i = buttons.indexOf(document.activeElement);
+          const next = e.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i === buttons.length - 1 ? 0 : i + 1);
+          e.preventDefault();
+          buttons[next].focus();
+        }
+        return;
+      }
+      // вылет «Река/Озеро» закрывается Esc, не мешая остальным горячим клавишам
+      if (state.waterFlyoutOpen && e.key === 'Escape') {
+        e.preventDefault();
+        setWaterFlyout(false);
+        return;
+      }
       // ателье оформления — модальное: Esc закрывает, Ctrl+S сохраняет карту
       if (state.customizeOpen) {
         const mod = e.ctrlKey || e.metaKey;
@@ -3428,6 +5810,57 @@
         }
         return;
       }
+      // Системного меню у окна больше нет: его горячие клавиши живут здесь.
+      // Файловые команды работают и во время ввода текста в надпись.
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 's') {
+          e.preventDefault();
+          if (state.hasMap) saveMap(e.shiftKey);
+          return;
+        }
+        if (k === 'o') {
+          e.preventDefault();
+          openMap();
+          return;
+        }
+        if (k === 'n') {
+          e.preventDefault();
+          showStart();
+          return;
+        }
+        if (k === 'e') {
+          e.preventDefault();
+          if (state.hasMap) exportPng();
+          return;
+        }
+        if (k === 'g') {
+          e.preventDefault();
+          toggleGrid();
+          return;
+        }
+        if (k === ',') {
+          e.preventDefault();
+          openCustomize();
+          return;
+        }
+        if (k === '=' || k === '+') {
+          e.preventDefault();
+          zoomBy(1.25);
+          return;
+        }
+        if (k === '-') {
+          e.preventDefault();
+          zoomBy(1 / 1.25);
+          return;
+        }
+        if (k === '0') {
+          e.preventDefault();
+          fitView();
+          return;
+        }
+      }
       // поле поиска не должно перехватываться горячими клавишами карты
       const t = e.target;
       const typing = t && (t.tagName === 'TEXTAREA' ||
@@ -3440,7 +5873,6 @@
         e.preventDefault();
         return;
       }
-      const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         e.shiftKey ? redo() : undo();
@@ -3453,10 +5885,64 @@
       }
       if (mod && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        if (state.tool === 'select') duplicateSelection();
+        if (state.labelSel) duplicateLabel();
+        else if (state.tool === 'select') duplicateSelection();
         return;
       }
       if (mod) return;
+
+      if (e.key === 'Escape' && state.labelSel) {
+        e.preventDefault();
+        selectLabel(null);
+        return;
+      }
+
+      if (e.key === 'Escape' && state.waterSel) {
+        e.preventDefault();
+        selectWater(null);
+        return;
+      }
+
+      // надпись удаляется тем же Del, что и символы, но выбор у неё свой
+      if (state.labelSel && (state.tool === 'select' || state.tool === 'text') &&
+        (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteLabel();
+        return;
+      }
+
+      // клавиши правки надписи: двигать, поворачивать, менять размер
+      if (state.labelSel && (state.tool === 'select' || state.tool === 'text')) {
+        if (e.key.startsWith('Arrow')) {
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+          const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+          e.preventDefault();
+          beginLabelEdit();
+          editSelectedLabel((l) => { l.x += dx; l.y += dy; });
+          finishLabelEdit();
+          return;
+        }
+        if (e.key.toLowerCase() === 'r') {
+          e.preventDefault();
+          transformLabel('rotate', e.shiftKey ? -0.0873 : 0.0873);
+          finishLabelEdit();
+          return;
+        }
+        if (e.key === '[' || e.key === ']') {
+          e.preventDefault();
+          transformLabel('size', e.key === ']' ? 1.08 : 1 / 1.08);
+          finishLabelEdit();
+          return;
+        }
+      }
+
+      // вода удаляется тем же Del, что и символы, но выбор у неё свой
+      if (state.waterSel && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteWater();
+        return;
+      }
 
       // клавиши правки символов работают, только когда есть выделение
       if (state.tool === 'select' && state.sel.length) {
@@ -3488,7 +5974,10 @@
       const k = e.key.toLowerCase();
       if (k === 'b') setTool('land');
       else if (k === 'e') setTool('water');
+      else if (k === 'r') setTool('river');
+      else if (k === 'l') setTool('lake');
       else if (k === 's') setTool('stamp');
+      else if (k === 't') setTool('text');
       else if (k === 'v') setTool('select');
       else if (k === 'y') openBrowser();
       else if (k === 'h') setTool('pan');
@@ -3506,7 +5995,10 @@
         if (state.tool !== 'pan') el.stage.classList.remove('pan-tool');
       }
     });
+  }
 
+  /** События оболочки: закрытие, меню, открытие .wmap из проводника. */
+  function bindShellEvents() {
     window.addEventListener('beforeunload', () => {
       window.api.markDirty(state.dirty);
       // не терять последнюю правку темы и оформления, даже если окно закрывают сразу
@@ -3515,10 +6007,9 @@
     });
 
     window.api.onMenu((action) => {
-      if (action === 'save-then-close') {
-        saveMap(false).then((ok) => {
-          if (ok) window.api.confirmClose();
-        });
+      // main перехватил закрытие окна с несохранённой картой
+      if (action === 'exit-request') {
+        openExitPrompt();
         return;
       }
       handleAction(action);
@@ -3537,6 +6028,17 @@
 
   /** [ ] меняют то, что сейчас важно: размер кисти, штампа или выбранных символов. */
   function adjustSize(delta) {
+    if (state.tool === 'river' || state.tool === 'lake' ||
+      (state.tool === 'select' && state.waterSel && state.waterSel.kind === 'river')) {
+      setWaterWidth(state.waterWidth + (delta > 0 ? 1 : -1), true);
+      return;
+    }
+    if (state.tool === 'select' && state.labelSel) {
+      beginLabelEdit();
+      transformLabel('size', 1 + delta / 100);
+      finishLabelEdit();
+      return;
+    }
     if (state.tool === 'select' && state.sel.length) {
       transformSelected('scale', 1 + delta / 100);
       return;
@@ -3558,10 +6060,379 @@
     drawScene();
   }
 
+  async function previewPlates() {
+    const doc = state.doc;
+    const draft = state.plateDraft;
+    if (!doc || !draft || state.platePreviewBusy || state.generating) return;
+    state.platePreviewBusy = true;
+    const btn = el.platePreviewBtn;
+    const oldLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Считаем…';
+    try {
+      // Низкое разрешение: это именно черновой предпросмотр, а не финальная
+      // маска. Ширина 360 px достаточно, чтобы увидеть, куда едут материки.
+      const pw = 360;
+      const ph = Math.max(160, Math.min(480, Math.round((pw * doc.h) / doc.w)));
+      const params = Object.assign({}, doc.world.params, {
+        plates: draft.length,
+        plateData: draft.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, a: p.a, c: p.c })),
+        hotspotData: doc.world.hotspots,
+        rivers: 0
+      });
+      const world = await WorldGen.generate(
+        { w: pw, h: ph, seed: doc.world.seed, ...params },
+        () => {}
+      );
+
+      const canvas = el.platePreviewCanvas;
+      const ctx = canvas.getContext('2d');
+      const off = document.createElement('canvas');
+      off.width = pw;
+      off.height = ph;
+      const octx = off.getContext('2d');
+      const img = octx.createImageData(pw, ph);
+      const land = (doc.colors && doc.colors.landMid) || [216, 201, 163];
+      const sea = (doc.colors && doc.colors.seaDeep) || [63, 143, 216];
+      for (let i = 0; i < pw * ph; i++) {
+        const isLand = world.mask[i] > 127;
+        const c = isLand ? land : sea;
+        const j = i * 4;
+        img.data[j] = c[0];
+        img.data[j + 1] = c[1];
+        img.data[j + 2] = c[2];
+        img.data[j + 3] = 255;
+      }
+      octx.putImageData(img, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+      state.platePreviewDirty = false;
+      state.platePreviewShown = true;
+      btn.textContent = 'Обновить предпросмотр';
+    } catch (err) {
+      console.warn('Предпросмотр плит не удался:', err);
+      btn.textContent = oldLabel;
+      alert('Предпросмотр не удался: ' + err.message);
+    } finally {
+      state.platePreviewBusy = false;
+      btn.disabled = false;
+      btn.textContent = state.platePreviewShown ? 'Обновить предпросмотр' : 'Предпросмотр суши';
+    }
+  }
+
+  // ------------------------------------------------------------ плиты
+  // Плиты правятся в черновике: doc.world.plates не меняется, пока человек
+  // не нажмёт «Пересобрать мир». Оверлей рисует именно черновик.
+
+  function plateSpeed(p) {
+    return Math.hypot(p.vx, p.vy);
+  }
+
+  function plateAngleDeg(p) {
+    return Math.round((Math.atan2(p.vy, p.vx) * 180) / Math.PI);
+  }
+
+  function syncPlatePanel(full = true) {
+    if (!el.plateList) return;
+    const draft = state.plateDraft;
+    if (!draft) {
+      el.plateList.innerHTML = '';
+      el.plateCount.textContent = '—';
+      return;
+    }
+    el.plateCount.textContent = String(draft.length);
+    if (full) {
+      el.plateList.innerHTML = draft.map((p, i) => {
+        const active = i === state.plateSel ? ' active' : '';
+        const cont = p.c ? ' is-cont' : '';
+        return `<button type="button" class="plate-row${active}${cont}" data-plate="${i}">` +
+          `<span class="plate-dot" aria-hidden="true"></span>` +
+          `<span>Плита ${i + 1}</span>` +
+          `<small>${p.c ? 'контин.' : 'океан.'} · ${plateSpeed(p).toFixed(2)}</small>` +
+          `</button>`;
+      }).join('');
+    } else {
+      // При перетаскивании не перестраиваем список: иначе он прыгает вверх.
+      const row = el.plateList.querySelector(`[data-plate="${state.plateSel}"] small`);
+      const p = draft[state.plateSel];
+      if (row && p) row.textContent = `${p.c ? 'контин.' : 'океан.'} · ${plateSpeed(p).toFixed(2)}`;
+    }
+
+    const p = draft[state.plateSel];
+    const has = !!p;
+    const speed = has ? plateSpeed(p) : 1;
+    const deg = has ? plateAngleDeg(p) : 0;
+    el.plateContinental.disabled = !has;
+    el.plateSpeed.disabled = !has;
+    el.plateAngle.disabled = !has;
+    el.plateDelete.disabled = !has || draft.length <= 3;
+    el.plateContinental.checked = has && !!p.c;
+    el.plateSpeed.value = String(Math.max(0.05, Math.min(2.5, speed)));
+    el.plateAngle.value = String(deg);
+    el.plateSpeedVal.textContent = has ? speed.toFixed(2) : '—';
+    el.plateAngleVal.textContent = has ? `${deg}°` : '—';
+    if (el.platePreviewBtn && !state.platePreviewBusy) {
+      el.platePreviewBtn.textContent = state.platePreviewShown ? 'Обновить предпросмотр' : 'Предпросмотр суши';
+    }
+    if (has) {
+      el.plateNote.textContent =
+        `Плита ${state.plateSel + 1}: ${p.c ? 'континентальная' : 'океаническая'}. ` +
+        'Тяните ядро или конец стрелки. «Пересобрать мир» применит правку и пересчитает реки; отменить это нельзя.';
+    } else {
+      el.plateNote.textContent = 'Выберите плиту в списке или на карте.';
+    }
+  }
+
+  function selectPlate(index) {
+    if (!state.plateDraft || index < 0 || index >= state.plateDraft.length) return;
+    state.plateSel = index;
+    if (state.doc) state.doc.plateSel = index;
+    syncPlatePanel();
+    const row = el.plateList && el.plateList.querySelector(`[data-plate="${index}"]`);
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    updateHint();
+    drawScene();
+  }
+
+  function openPlateEditor() {
+    const doc = state.doc;
+    const plates = doc && doc.world && doc.world.plates;
+    if (!plates || plates.length < 3) {
+      alert('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».');
+      return;
+    }
+    if (state.plateEdit) return;
+    state.plateDraft = plates.map((p) => ({ ...p }));
+    state.plateSel = 0;
+    state.plateDrag = null;
+    state.plateEdit = true;
+    state.showPlates = true;
+    state.platePreviewDirty = true;
+    state.platePreviewShown = false;
+    if (el.platePreviewCanvas) {
+      const ctx = el.platePreviewCanvas.getContext('2d');
+      ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
+    }
+    doc.plateDraft = state.plateDraft;
+    doc.plateSel = 0;
+    el.platesEdit.classList.add('active');
+    el.platesEdit.setAttribute('aria-pressed', 'true');
+    el.platesToggle.classList.add('active');
+    el.platesToggle.setAttribute('aria-pressed', 'true');
+    el.stage.classList.add('plate-edit');
+    el.statusTool.textContent = 'Плиты';
+    syncPanelModes();
+    syncPlatePanel();
+    updateHint();
+    drawScene();
+  }
+
+  function closePlateEditor() {
+    if (!state.plateEdit) return;
+    state.plateEdit = false;
+    state.plateDrag = null;
+    state.plateDraft = null;
+    state.plateSel = -1;
+    state.platePreviewDirty = true;
+    state.platePreviewShown = false;
+    if (state.doc) {
+      state.doc.plateDraft = null;
+      state.doc.plateSel = undefined;
+    }
+    if (el.platePreviewCanvas) {
+      const ctx = el.platePreviewCanvas.getContext('2d');
+      ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
+    }
+    el.platesEdit.classList.remove('active');
+    el.platesEdit.setAttribute('aria-pressed', 'false');
+    el.stage.classList.remove('plate-edit');
+    el.statusTool.textContent = TOOL_NAMES[state.tool] || state.tool;
+    syncPanelModes();
+    updateHint();
+    drawScene();
+  }
+
+  function plateHitAt(world) {
+    const draft = state.plateDraft;
+    if (!draft) return null;
+    const zoom = state.view ? state.view.zoom || 1 : 1;
+    const hit = 12 / zoom;
+    const selected = draft[state.plateSel];
+    if (selected && plateSpeed(selected) > 0.03) {
+      const speed = plateSpeed(selected);
+      const tipX = selected.x + (selected.vx / speed) * (30 / zoom);
+      const tipY = selected.y + (selected.vy / speed) * (30 / zoom);
+      if (Math.hypot(world.x - tipX, world.y - tipY) <= hit * 1.6) {
+        return { index: state.plateSel, mode: 'velocity' };
+      }
+    }
+    let best = -1;
+    let bestD = hit;
+    for (let i = 0; i < draft.length; i++) {
+      const d = Math.hypot(world.x - draft[i].x, world.y - draft[i].y);
+      if (d <= bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best >= 0 ? { index: best, mode: 'move' } : null;
+  }
+
+  function movePlateDrag(world) {
+    const drag = state.plateDrag;
+    const draft = state.plateDraft;
+    if (!drag || !draft || !draft[drag.index]) return;
+    const p = draft[drag.index];
+    if (drag.mode === 'velocity') {
+      const dx = world.x - p.x;
+      const dy = world.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.5) return;
+      const zoom = state.view ? state.view.zoom || 1 : 1;
+      const speed = clamp((dist * zoom) / 30, 0.05, 2.5);
+      const a = Math.atan2(dy, dx);
+      p.vx = Math.cos(a) * speed;
+      p.vy = Math.sin(a) * speed;
+      p.a = a;
+    } else {
+      p.x = clamp(world.x, 1, state.doc.w - 1);
+      p.y = clamp(world.y, 1, state.doc.h - 1);
+    }
+    state.platePreviewDirty = true;
+    syncPlatePanel(false);
+    drawScene();
+  }
+
+  function addPlate() {
+    const draft = state.plateDraft;
+    if (!draft || !state.doc) return;
+    if (draft.length >= 32) {
+      alert('Больше 32 плит генератор не поддерживает.');
+      return;
+    }
+    const a = Math.random() * Math.PI * 2;
+    const speed = 0.4 + Math.random() * 0.8;
+    draft.push({
+      x: state.doc.w * (0.25 + Math.random() * 0.5),
+      y: state.doc.h * (0.25 + Math.random() * 0.5),
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      a,
+      c: 0
+    });
+    state.plateSel = draft.length - 1;
+    state.doc.plateSel = state.plateSel;
+    state.platePreviewDirty = true;
+    syncPlatePanel();
+    updateHint();
+    drawScene();
+  }
+
+  function deletePlate() {
+    const draft = state.plateDraft;
+    if (!draft || draft.length <= 3) {
+      alert('Меньше трёх плит нельзя: ячейки Вороного и границы перестанут работать.');
+      return;
+    }
+    const index = state.plateSel >= 0 ? state.plateSel : draft.length - 1;
+    draft.splice(index, 1);
+    state.plateSel = Math.min(index, draft.length - 1);
+    if (state.doc) state.doc.plateSel = state.plateSel;
+    state.platePreviewDirty = true;
+    syncPlatePanel();
+    updateHint();
+    drawScene();
+  }
+
+  async function applyPlateEdits() {
+    const doc = state.doc;
+    const draft = state.plateDraft;
+    if (!doc || !draft || state.generating) return;
+    const handWater = !!(doc.hydro && doc.hydro.rivers && doc.hydro.rivers.some((r) => r && r.source === 'hand'));
+    const text =
+      `Пересобрать мир по ${draft.length} плитам?\n\n` +
+      'Берег, острова и реки изменятся. Символы и надписи останутся на своих местах. ' +
+      (handWater ? 'Ручная вода сохранится, но может оказаться не на месте. ' : '') +
+      'Отменить пересборку нельзя.';
+    if (!window.confirm(text)) return;
+
+    const oldDensity = doc.world.params && doc.world.params.rivers != null
+      ? doc.world.params.rivers
+      : state.gen.rivers / 100;
+    const params = Object.assign({}, doc.world.params, {
+      plates: draft.length,
+      plateData: draft.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, a: p.a, c: p.c })),
+      hotspotData: doc.world.hotspots,
+      rivers: 0
+    });
+
+    state.generating = true;
+    busy('Пересобираем мир… 0%');
+    try {
+      const world = await WorldGen.generate(
+        { w: doc.w, h: doc.h, seed: doc.world.seed, ...params },
+        (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
+      );
+      world.params.rivers = oldDensity;
+      doc.applyWorld(world);
+      doc.plateDraft = null;
+      doc.plateSel = undefined;
+      doc.rebuildSdfAll();
+      state.view.resetTiles();
+
+      if (Hydro && oldDensity > 0.02) {
+        try {
+          setBusyText('Реки и озёра…');
+          const built = Hydro.build({ mask: doc.mask, w: doc.w, h: doc.h, seed: doc.world.seed, rivers: oldDensity });
+          doc.setHydro(preserveHandHydro(built, doc.hydro));
+          doc.hydroStale = false;
+        } catch (hydroErr) {
+          // Мир уже пересобран; вода — не повод откатывать его целиком.
+          console.warn('Реки после пересборки не пересчитались:', hydroErr);
+          doc.hydroStale = true;
+        }
+      } else if (doc.hydro) {
+        // Вода осталась, но берег другой: честно помечаем, а не стираем.
+        doc.hydroStale = true;
+      }
+
+      state.plateEdit = false;
+      state.plateDraft = null;
+      state.plateSel = -1;
+      state.plateDrag = null;
+      state.platePreviewDirty = true;
+      state.platePreviewShown = false;
+      if (el.platePreviewCanvas) {
+        const pctx = el.platePreviewCanvas.getContext('2d');
+        pctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
+      }
+      applyGenParams(world.params);
+      el.platesEdit.classList.remove('active');
+      el.platesEdit.setAttribute('aria-pressed', 'false');
+      el.stage.classList.remove('plate-edit');
+      el.statusTool.textContent = TOOL_NAMES[state.tool] || state.tool;
+      syncPanelModes();
+      updateMeta();
+      updateHint();
+      drawScene();
+      setDirty(true);
+    } catch (err) {
+      console.error(err);
+      alert('Пересборка не удалась: ' + err.message);
+    } finally {
+      idle();
+      state.generating = false;
+    }
+  }
+
   function togglePlates() {
     const plates = state.doc && state.doc.world && state.doc.world.plates;
     if (!plates || !plates.length) {
       alert('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».');
+      return;
+    }
+    if (state.plateEdit) {
+      alert('Сначала закройте редактор плит: «Отмена» или «Пересобрать мир».');
       return;
     }
     state.showPlates = !state.showPlates;
@@ -3580,6 +6451,8 @@
   function handleAction(action) {
     switch (action) {
       case 'new': showStart(); break;
+      case 'rebuild-hydro': rebuildHydro(); break;
+      case 'delete-water': deleteWater(); break;
       case 'open': openMap(); break;
       case 'save': saveMap(false); break;
       case 'save-as': saveMap(true); break;
@@ -3591,6 +6464,7 @@
       case 'zoom-fit': fitView(); break;
       case 'toggle-grid': toggleGrid(); break;
       case 'toggle-plates': togglePlates(); break;
+      case 'edit-plates': openPlateEditor(); break;
       case 'refresh-assets': loadAssets(); break;
       case 'reveal-assets': window.api.revealAssets(); break;
       case 'open-browser': openBrowser(); break;
@@ -3617,10 +6491,32 @@
     el.zoomLabel = $('zoom-label');
     el.gridToggle = $('grid-toggle');
     el.platesToggle = $('plates-toggle');
+    el.platesEdit = $('plates-edit');
+    el.plateBlock = $('plate-block');
+    el.plateCount = $('plate-count');
+    el.plateList = $('plate-list');
+    el.plateContinental = $('plate-continental');
+    el.plateSpeed = $('plate-speed');
+    el.plateSpeedVal = $('plate-speed-val');
+    el.plateAngle = $('plate-angle');
+    el.plateAngleVal = $('plate-angle-val');
+    el.plateDelete = $('plate-delete');
+    el.plateCancel = $('plate-cancel');
+    el.plateApply = $('plate-apply');
+    el.plateNote = $('plate-note');
+    el.platePreviewCanvas = $('plate-preview-canvas');
+    el.platePreviewBtn = $('plate-preview');
+    el.winMaximize = $('win-maximize');
+    el.side = $('side');
+    el.toolsToggle = $('tools-toggle');
+    el.toolsDrawer = $('tools-drawer');
+    el.waterTool = $('water-tool');
+    el.waterFlyout = $('water-flyout');
     el.metaSize = $('meta-size');
     el.metaWorld = $('meta-world');
     el.metaSeed = $('meta-seed');
     el.metaStamps = $('meta-stamps');
+    el.metaHydro = $('meta-hydro');
     el.metaHistory = $('meta-history');
     el.sizeVal = $('size-val');
     el.strengthVal = $('strength-val');
@@ -3628,6 +6524,41 @@
     el.brushSize = $('brush-size');
     el.brushStrength = $('brush-strength');
     el.brushSoft = $('brush-soft');
+    el.waterWidth = $('water-width');
+    el.waterWidthVal = $('water-width-val');
+    el.waterCount = $('water-count');
+    el.waterSelected = $('water-selected');
+    el.waterNameRow = $('water-name-row');
+    el.waterName = $('water-name');
+    el.waterDelete = $('water-delete');
+    el.waterNote = $('water-note');
+    el.labelText = $('label-text');
+    el.labelFont = $('label-font');
+    el.fontAdd = $('font-add');
+    el.fontFolder = $('font-folder');
+    el.userFontsList = $('user-fonts-list');
+    el.labelSize = $('label-size');
+    el.labelSizeVal = $('label-size-val');
+    el.labelColor = $('label-color');
+    el.labelHalo = $('label-halo');
+    el.labelHaloColor = $('label-halo-color');
+    el.labelRot = $('label-rot');
+    el.labelRotVal = $('label-rot-val');
+    el.labelBend = $('label-bend');
+    el.labelBendVal = $('label-bend-val');
+    el.labelBonesOn = $('label-bones-on');
+    el.labelStraighten = $('label-straighten');
+    el.labelBold = $('label-bold');
+    el.labelItalic = $('label-italic');
+    el.labelLayer = $('label-layer');
+    el.labelDelete = $('label-delete');
+    el.labelNote = $('label-note');
+    el.labelCount = $('label-count');
+    el.layerList = $('layer-list');
+    el.layerOpacity = $('layer-opacity');
+    el.layerOpacityVal = $('layer-opacity-val');
+    el.layerActiveName = $('layer-active-name');
+    el.metaLabels = $('meta-labels');
     el.assetGrid = $('asset-grid');
     el.assetsCount = $('assets-count');
     el.assetsDir = $('assets-dir');
@@ -3680,9 +6611,17 @@
     el.custUiTexture = $('cust-ui-texture');
     el.custLibrary = $('cust-library');
     el.custNav = $('cust-nav');
+    el.exitDialog = $('exit-dialog');
+    el.exitDocName = $('exit-doc-name');
+    el.exitSave = el.exitDialog.querySelector('[data-exit-choice="save"]');
 
     state.view = new MapView(el.canvas, el.stage);
-    window.__atlas = state; // доступ для отладки и автотестов
+    window.__stilus = state; // доступ для отладки и автотестов
+
+    // шрифты надписей: сначала встроенные, затем пользовательские из
+    // %APPDATA%\Stilus\fonts — они подгружаются асинхронно
+    populateFontOptions();
+    resetMapLayers();
 
     buildCustomizer();
     applyUiThemeToApp();
@@ -3716,6 +6655,15 @@
     drawScene();
     updateZoomLabel();
     showStart();
+
+    if (window.AF.Fonts) {
+      window.AF.Fonts.init().then(() => {
+        populateFontOptions();
+        renderUserFonts();
+        syncLabelPanel();
+        drawScene();
+      }).catch(() => { /* без своих шрифтов программа работает */ });
+    }
 
     loadFavorites();
     loadAssets();

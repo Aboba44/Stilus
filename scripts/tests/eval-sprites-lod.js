@@ -1,6 +1,6 @@
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const st = window.__atlas;
+  const st = window.__stilus;
   const out = {};
 
   document.querySelectorAll('#start-sizes .size-option')[0].click();
