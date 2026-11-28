@@ -204,12 +204,17 @@
         const v = field[i];
         if (v < -4096) continue; // дальний океан, поле там -1e9
         const rLocal = fieldR[i] > 0 ? fieldR[i] * 0.25 : 1;
-        const band = Math.max(4, rLocal * 1.05);
+        // Радиус капсулы после бисекции может быть в сотни пикселей: длина
+        // волны шероховатости становится больше самого мыса, и мыс выходит
+        // прямой линейкой с острым концом. Ограничиваем масштаб берега долей
+        // короткой стороны листа (и 600 px на огромных мирах).
+        const rUse = Math.min(rLocal, Math.min(span * 0.12, 600));
+        const band = Math.max(4, rUse * 1.05);
         if (v <= -band || v >= band) continue;
         // характер берега: на одной карте должны быть и сглаженные
         // осадочные дуги, и рваные скалистые участки
         const character = 0.4 + 1.15 * noise2Fn(px / (span * 0.5), py / (span * 0.5), seed + 401);
-        off[oy * ow + ox] = coastOffset(px, py, rLocal, seed, strength * character);
+        off[oy * ow + ox] = coastOffset(px, py, rUse, seed, strength * character);
       }
     }
     // интерполяция смещения обратно в поле
@@ -1113,15 +1118,19 @@
     };
 
     const rasterize = (field, fieldR, cw, ch, stride, scale, withBays, isleScale) => {
+      let maxR = 0;
       for (let ci = 0; ci < caps.length; ci++) {
         const c = caps[ci];
         const s = c.island ? isleScale : scale;
         const r1 = Math.max(0.6, c.r1 * s);
         const r2 = Math.max(0.6, c.r2 * s);
         const rmax = Math.max(r1, r2);
-        // запас под смещение берега: не больше максимума, на который
-        // шероховатость может сдвинуть кромку (0.85r), плюс поля.
-        const marginPx = Math.max(24, rmax * 0.95 + 12);
+        if (rmax > maxR) maxR = rmax;
+        // Запас обязан накрывать всю полосу шероховатости. Раньше он был
+        // 0.95r + 12, а полоса — 1.05r: рамка обрезала собственное поле
+        // капсулы ещё внутри полосы, и на её краю шероховатость давала
+        // отвесную стену (прямые «каналы» и квадратные бухты).
+        const marginPx = Math.max(26, rmax * 1.12 + 16);
         const x0 = Math.max(0, Math.floor((Math.min(c.x1, c.x2) - rmax - marginPx) / stride));
         const x1 = Math.min(cw - 1, Math.ceil((Math.max(c.x1, c.x2) + rmax + marginPx) / stride));
         const y0 = Math.max(0, Math.floor((Math.min(c.y1, c.y2) - rmax - marginPx) / stride));
@@ -1177,6 +1186,61 @@
               const ddy = py - (b.y1 + dy * t);
               const v = r - Math.sqrt(ddx * ddx + ddy * ddy);
               if (v > 0) field[idx] -= v * 1.6;
+            }
+          }
+        }
+      }
+
+      // Непрерывность поля у берега. Островная капсула обрисовывается своей
+      // рамкой, а за рамкой её (пусть и отрицательное) значение теряется.
+      // Тогда «победитель» — а с ним локальный радиус и полоса шероховатости —
+      // прыгает на краю рамки, и шероховатость превращает прыжок в отвесную
+      // стену: прямые каналы, квадратные бухты и «озёра». Досчитываем острова
+      // в расширенной рамке, но только в полосе у берега (где поле ещё
+      // отрицательное): глубокая вода и суша не меняются, поэтому проход
+      // дешёвый.
+      {
+        // Полоса не уже 500 px: на малых листах артефакт того же размера.
+        // Сверху ограничена, иначе на огромном мире проход по каждой островной
+        // капсуле становится квадратичным по площади листа.
+        const extra = Math.min(maxR, Math.min(2000, Math.max(500, Math.min(cw, ch) * stride * 0.14))) * 1.15 + 16;
+        for (let ci = 0; ci < caps.length; ci++) {
+          const c = caps[ci];
+          if (!c.island) continue;
+          const r1 = Math.max(0.6, c.r1 * isleScale);
+          const r2 = Math.max(0.6, c.r2 * isleScale);
+          const rmax = Math.max(r1, r2);
+          const x0 = Math.max(0, Math.floor((Math.min(c.x1, c.x2) - rmax - extra) / stride));
+          const x1 = Math.min(cw - 1, Math.ceil((Math.max(c.x1, c.x2) + rmax + extra) / stride));
+          const y0 = Math.max(0, Math.floor((Math.min(c.y1, c.y2) - rmax - extra) / stride));
+          const y1 = Math.min(ch - 1, Math.ceil((Math.max(c.y1, c.y2) + rmax + extra) / stride));
+          const dx = c.x2 - c.x1;
+          const dy = c.y2 - c.y1;
+          const l2 = dx * dx + dy * dy;
+
+          for (let gy = y0; gy <= y1; gy++) {
+            const py = gy * stride;
+            const row = gy * cw;
+            for (let gx = x0; gx <= x1; gx++) {
+              const idx = row + gx;
+              if (field[idx] >= 0 || field[idx] < -extra) continue;
+              const px = gx * stride;
+              let t = l2 > 0 ? ((px - c.x1) * dx + (py - c.y1) * dy) / l2 : 0;
+              t = t < 0 ? 0 : t > 1 ? 1 : t;
+              const rr = r1 + (r2 - r1) * t;
+              const lim = rr - field[idx];
+              if (lim <= 0) continue;
+              const ddx = px - (c.x1 + dx * t);
+              const ddy = py - (c.y1 + dy * t);
+              const d2 = ddx * ddx + ddy * ddy;
+              if (d2 >= lim * lim) continue;
+              const nv = rr - Math.sqrt(d2);
+              // Проход только уточняет отрицательное поле. Если он поднимет
+              // пиксель выше нуля, на краю обработанной рамки появится тонкое
+              // кольцо «суши» вокруг воды — новый квадратный артефакт.
+              if (nv >= 0) continue;
+              field[idx] = nv;
+              if (fieldR) fieldR[idx] = Math.min(65535, (rr * 4) | 0);
             }
           }
         }

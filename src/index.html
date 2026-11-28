@@ -172,6 +172,34 @@
         </label>
       </section>
 
+      <section class="panel-block" id="lake-block">
+        <h3>
+          <span>Кисть озера</span>
+          <span class="hint" id="lake-count">—</span>
+        </h3>
+        <label class="field">
+          <span>Размер <b id="lake-size-val">180</b></span>
+          <input type="range" id="lake-size" min="10" max="700" step="2" value="180" />
+        </label>
+        <label class="field">
+          <span>Шероховатость <b id="lake-rough-val">50%</b></span>
+          <input type="range" id="lake-rough" min="0" max="100" step="1" value="50" />
+        </label>
+        <label class="field">
+          <span>Детализация <b id="lake-detail-val">4</b></span>
+          <input type="range" id="lake-detail" min="1" max="8" step="1" value="4" />
+        </label>
+        <label class="field">
+          <span>Сила <b id="lake-strength-val">80%</b></span>
+          <input type="range" id="lake-strength" min="5" max="100" step="1" value="80" />
+        </label>
+        <label class="field">
+          <span>Мягкость <b id="lake-soft-val">60%</b></span>
+          <input type="range" id="lake-soft" min="0" max="100" step="1" value="60" />
+        </label>
+        <p class="panel-note">Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.</p>
+      </section>
+
       <section class="panel-block" id="water-block">
         <h3>
           <span>Вода</span>
@@ -181,14 +209,25 @@
           <span>Ширина реки <b id="water-width-val">4 px</b></span>
           <input type="range" id="water-width" min="1" max="48" step="1" value="4" />
         </label>
+        <label class="check">
+          <input type="checkbox" id="water-snap" checked />
+          <span>Доводить реку до воды</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="water-physics" />
+          <span>Проверять физику</span>
+        </label>
         <div class="water-selected" id="water-selected">Ничего не выбрано</div>
         <label class="field" id="water-name-row" hidden>
           <span>Название</span>
           <input class="text-input" id="water-name" type="text" placeholder="Безымянная" autocomplete="off" spellcheck="false" />
         </label>
+        <button class="btn btn-ghost btn-wide" id="water-split" disabled>Разделить в узле</button>
+        <button class="btn btn-ghost btn-wide" id="water-reverse" disabled>Развернуть</button>
+        <p class="panel-note" id="water-physics-note" hidden></p>
         <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled>Удалить выбранное</button>
         <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу">↻ Пересчитать реки</button>
-        <p class="panel-note" id="water-note">Озеро — это вырезанная вода: кисть «Озеро» убирает сушу. Река — объект: её можно выбрать, подвинуть и назвать.</p>
+        <p class="panel-note" id="water-note">Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.</p>
       </section>
 
       <section class="panel-block" id="label-block">

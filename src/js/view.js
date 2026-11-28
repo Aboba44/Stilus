@@ -911,9 +911,12 @@
       } else {
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
+        const span = typeof sel.w === 'number'
+          ? sel.w
+          : Array.isArray(sel.w) && sel.w.length ? Math.max(...sel.w) : 1;
         ctx.globalAlpha = 0.28;
         ctx.strokeStyle = accent;
-        ctx.lineWidth = Math.max((sel.w && sel.w[1]) || 1, 4 / zoom);
+        ctx.lineWidth = Math.max(span, 4 / zoom);
         trace(pts, false);
         ctx.stroke();
         ctx.globalAlpha = 1;
@@ -925,6 +928,33 @@
         ctx.setLineDash([]);
       }
 
+      // физические ошибки выбранной реки: подъём — красный, пересечение — сиреневое
+      if (water.issues) {
+        const issues = water.issues;
+        ctx.setLineDash([]);
+        ctx.lineCap = 'round';
+        for (const issue of issues.segments || []) {
+          const i = issue.i;
+          if (i < 1 || i >= pts.length) continue;
+          ctx.strokeStyle = issue.kind === 'up' ? 'rgba(214, 62, 52, 0.95)' : 'rgba(196, 74, 196, 0.92)';
+          ctx.lineWidth = Math.max(2, 3.2 / zoom);
+          ctx.beginPath();
+          ctx.moveTo(pts[i - 1][0], pts[i - 1][1]);
+          ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.stroke();
+        }
+        if (issues.mouth === 'basin' && pts.length) {
+          const p = pts[pts.length - 1];
+          ctx.strokeStyle = 'rgba(230, 190, 60, 0.95)';
+          ctx.fillStyle = 'rgba(230, 190, 60, 0.18)';
+          ctx.lineWidth = Math.max(1.5, 2.4 / zoom);
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], Math.max(4, 7 / zoom), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
       // узлы — только у ручных фич и только если их не сотни
       const manual = pts.length <= 600;
       if (manual) {
@@ -933,8 +963,10 @@
         ctx.lineWidth = Math.max(1, 0.8 / zoom);
         const r = Math.max(1.6, 3 / zoom);
         for (let i = 0; i < pts.length; i += sel.kind === 'lake' ? 3 : 1) {
+          const active = water.node === i;
+          ctx.fillStyle = active ? 'rgba(255, 196, 80, 0.98)' : 'rgba(255, 240, 210, 0.95)';
           ctx.beginPath();
-          ctx.arc(pts[i][0], pts[i][1], r, 0, Math.PI * 2);
+          ctx.arc(pts[i][0], pts[i][1], active ? r * 1.6 : r, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }

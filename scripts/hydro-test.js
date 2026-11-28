@@ -62,14 +62,21 @@ const density = process.env.RIVERS != null ? Number(process.env.RIVERS) : 0.45;
 const failures = [];
 const fail = (msg) => failures.push(msg);
 
-/** Высота по ближайшей клетке; море — отрицательная, такие точки не считаем. */
+/** Уровень воды по точке; у подпруженных озёр сырой рельеф ниже перелива. */
 function cellElev(hydro, x, y) {
+  if (hydro._filledAt) return hydro._filledAt(x, y);
   const e = hydro._elev;
   if (!e) return 0;
   const g = hydro._grid;
   const gx = Math.min(g.gw - 1, Math.max(0, Math.round(x / g.cell - 0.5)));
   const gy = Math.min(g.gh - 1, Math.max(0, Math.round(y / g.cell - 0.5)));
   return e[gy * g.gw + gx];
+}
+
+function widthSpan(w) {
+  if (typeof w === 'number') return w;
+  if (!Array.isArray(w) || !w.length) return 0;
+  return Math.max(...w);
 }
 
 function analyze(hydro, inputMask) {
@@ -83,6 +90,9 @@ function analyze(hydro, inputMask) {
   for (const r of hydro.rivers) {
     mouths[r.mouth.type] = (mouths[r.mouth.type] || 0) + 1;
     if (!(r.w[1] >= r.w[0])) widthBreaks++;
+    if (Array.isArray(r.w)) {
+      for (let k = 1; k < r.w.length; k++) if (r.w[k] < r.w[k - 1] - 1e-6) widthBreaks++;
+    }
     for (let i = 1; i < r.pts.length; i++) {
       const a = r.pts[i - 1];
       const b = r.pts[i];
@@ -119,7 +129,7 @@ function analyze(hydro, inputMask) {
     maxRise: +maxRise.toFixed(3),
     lakesCarved: hydro.stats.lakesCarved || 0,
     carvedWater,
-    maxW: Math.max(0, ...hydro.rivers.map((r) => r.w[1])),
+    maxW: Math.max(0, ...hydro.rivers.map((r) => widthSpan(r.w))),
     buildMs: hydro.stats.buildMs
   };
 }

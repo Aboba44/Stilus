@@ -11,6 +11,7 @@
     "island-test": "node scripts/island-test.js",
     "plate-test": "node scripts/plate-test.js",
     "hydro-test": "node scripts/hydro-test.js",
+    "river-test": "node scripts/tests/river-geography.js",
     "seam-test": "node scripts/tests/seam-chunks.js",
     "worlddoc-test": "node scripts/tests/worlddoc.js",
     "code-map": "node scripts/code-map.js",

@@ -452,7 +452,7 @@
       for (const river of hydro.rivers) {
         if (!river.pts || river.pts.length < 2) continue;
         if ((river.order || 1) <= lod) continue;
-        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w[0], river.w[1], layer, outW, outH, wx0, wy0, stride, 0.7, false, c.river, true));
+        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w, layer, outW, outH, wx0, wy0, stride, 0.7, false, c.river, true));
       }
       return { layer, bb: bb || HYDRO_EMPTY };
     }
@@ -774,6 +774,8 @@
       const softness = clamp(opts.softness, 0, 1);
       const mode = opts.mode === 'water' ? 'water' : 'land';
       const pressure = opts.pressure == null ? 1 : clamp(opts.pressure, 0.05, 1);
+      const rough = clamp(opts.rough == null ? 0 : opts.rough, 0, 1);
+      const detail = clamp(Math.round(opts.detail || 1), 1, 8);
 
       const dx = x1 - x0;
       const dy = y1 - y0;
@@ -788,7 +790,7 @@
 
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
-        const b = this.stamp(x0 + dx * t, y0 + dy * t, radius, strength * pressure, softness, mode);
+        const b = this.stamp(x0 + dx * t, y0 + dy * t, radius, strength * pressure, softness, mode, rough, detail);
         if (!b) continue;
         if (b.x0 < bx0) bx0 = b.x0;
         if (b.y0 < by0) by0 = b.y0;
@@ -800,7 +802,7 @@
       return { x0: bx0, y0: by0, x1: bx1, y1: by1 };
     }
 
-    stamp(cx, cy, radius, amount, softness, mode) {
+    stamp(cx, cy, radius, amount, softness, mode, rough, detail) {
       const W = this.w;
       const H = this.h;
       const mask = this.mask;
@@ -815,9 +817,11 @@
       const exp = 0.55 + (1 - softness) * 2.4;
       const gain = amount * 0.34;
       // Вода режется не ровным штампом, а с фрактальной модуляцией края:
-      // получаются заливы и мысы, как у нарисованного озера. Суша остаётся
-      // ровной — её мягкость задаёт ползунок.
-      const waterNoise = mode !== 'land';
+      // получаются заливы и мысы, как у нарисованного озера. Амплитуду задаёт
+      // «Шероховатость», число октав — «Детализация». Суша остаётся ровной.
+      const roughAmt = mode === 'water' ? clamp(rough == null ? 0 : rough, 0, 1) : 0;
+      const octaves = clamp(Math.round(detail || 1), 1, 8);
+      const baseFreq = roughAmt > 0 ? 3 / Math.max(4, radius) : 0;
       const nSeed = this.seed + 17;
 
       for (let y = y0; y < y1; y++) {
@@ -829,10 +833,18 @@
           if (dd >= 1) continue;
 
           let a = gain * Math.pow(1 - dd, exp);
-          if (waterNoise) {
-            const n1 = noise2(x * 0.011, y * 0.011, nSeed);
-            const n2 = noise2(x * 0.045 + 31.7, y * 0.045 - 12.3, nSeed + 5);
-            a *= 0.7 + 0.6 * (n1 * 0.65 + n2 * 0.35);
+          if (roughAmt > 0) {
+            let noiseSum = 0;
+            let amp = 1;
+            let freq = baseFreq;
+            let norm = 0;
+            for (let o = 0; o < octaves; o++) {
+              noiseSum += (noise2(x * freq, y * freq, nSeed + o * 17) - 0.5) * amp;
+              norm += amp;
+              amp *= 0.55;
+              freq *= 2.2;
+            }
+            a *= 1 + roughAmt * (noiseSum / norm) * 2.2;
           }
           if (a <= 0.0005) continue;
 
@@ -864,6 +876,7 @@
       };
       this.mask = world.mask;
       this.sdfHalf = null; // поле расстояний пересоберётся
+      this._terrain = null; // рельеф для редактора рек посчитается заново
     }
 
     /** Убрать слои мира (остаётся только маска суши). */
@@ -875,6 +888,7 @@
     setMask(mask) {
       this.mask = mask;
       this.sdfHalf = null;
+      this._terrain = null;
     }
 
     countLand() {
@@ -909,9 +923,21 @@
   }
 
   /** Толстая линия с мягким краем: покрытие = близость к осевой, не больше 1. */
-  function hydroStroke(pts, w0, w1, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth) {
+  function hydroStroke(pts, widths, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth) {
     const n = pts.length;
     if (n < 2) return null;
+    // Ширина может быть числом, парой [исток, устье] (старые карты и ручные
+    // реки) или массивом по точкам (новая генерация). Все три формы читаются
+    // одинаково, поэтому старая карта не требует миграции.
+    const nw = Array.isArray(widths) ? widths : [widths];
+    const perPoint = nw.length === n;
+    const wStart = nw.length ? nw[0] : 1;
+    const wEnd = nw.length ? nw[nw.length - 1] : wStart;
+    const widthAt = (i, t) => {
+      if (perPoint) return nw[Math.min(nw.length - 1, Math.max(0, i))];
+      if (nw.length <= 1) return wStart;
+      return wStart + (wEnd - wStart) * t;
+    };
     const cr = color[0];
     const cg = color[1];
     const cb = color[2];
@@ -928,8 +954,8 @@
       const t1 = closed ? 0 : (s + 1) / (n - 1);
       // Ширина реки хранится в мировых пикселях, поэтому на экране она делится
       // на stride. Оформление (берег озера) задаётся сразу в пикселях экрана.
-      const wa = w0 + (w1 - w0) * t0;
-      const wb = w0 + (w1 - w0) * t1;
+      const wa = widthAt(i0, t0);
+      const wb = widthAt(i1, t1);
       const halfA = Math.max(minPx, worldWidth ? wa / stride : wa) * 0.5;
       const halfB = Math.max(minPx, worldWidth ? wb / stride : wb) * 0.5;
       const half = (halfA + halfB) * 0.5;

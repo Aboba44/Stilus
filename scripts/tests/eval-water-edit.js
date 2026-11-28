@@ -108,6 +108,15 @@
 
   // 2. Озеро — это кисть воды: вырезаем сушу
   out.hintLake = tool('lake');
+  // В разделе «Озеро» показывается своя кисть, а не старые панели воды/кисти.
+  out.lakePanels = {
+    lakeVisible: !document.getElementById('lake-block').hidden,
+    brushHidden: document.getElementById('brush-block').hidden,
+    waterHidden: document.getElementById('water-block').hidden
+  };
+  if (!out.lakePanels.lakeVisible) fail('панель «Кисть озера» не показалась');
+  if (!out.lakePanels.brushHidden) fail('в разделе озера осталась обычная кисть');
+  if (!out.lakePanels.waterHidden) fail('в разделе озера осталась панель воды');
   const lakeCx = landX;
   const lakeCy = landY;
   const lakeRect = [lakeCx - 90, lakeCy - 70, 180, 140];
@@ -121,6 +130,18 @@
   };
   if (lakeWater1 - lakeWater0 < 200) fail('кисть «Озеро» почти не вырезала воду: ' + (lakeWater1 - lakeWater0));
   if (doc.hydro && doc.hydro.lakes && doc.hydro.lakes.length) fail('озёра всё ещё объекты');
+
+  // 2а. Ползунки кисти озера доходят до состояния
+  const roughEl = document.getElementById('lake-rough');
+  roughEl.value = '100';
+  roughEl.dispatchEvent(new Event('input', { bubbles: true }));
+  const detailEl = document.getElementById('lake-detail');
+  detailEl.value = '6';
+  detailEl.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(60);
+  out.lakeBrush = { rough: st.lakeBrush.rough, detail: st.lakeBrush.detail };
+  if (st.lakeBrush.rough !== 1) fail('шероховатость не применилась: ' + st.lakeBrush.rough);
+  if (st.lakeBrush.detail !== 6) fail('детализация не применилась: ' + st.lakeBrush.detail);
 
   // 2б. Кисть «Суша» заливает вырезанное озеро: вода и суша живут по одному
   // правилу (это и был исходный баг — объект закрасить было нельзя).

@@ -117,7 +117,10 @@
     doc: null,
     view: null,
     tool: 'land',
-    brush: { size: 120, strength: 0.7, soft: 0.6 },
+    brush: { size: 120, strength: 0.7, soft: 0.6, rough: 0.5, detail: 3 },
+    // Кисть озера живёт отдельно: у неё свои шероховатость и детализация
+    // (изрезанность берега), чтобы не ломать настройки обычной кисти воды.
+    lakeBrush: { size: 180, strength: 0.8, soft: 0.6, rough: 0.5, detail: 4 },
     palette: PRESETS[0],
     mapStyle: Appearance.normalizeMapStyle(),
     textures: { land: null, water: null },
@@ -211,6 +214,10 @@
     waterDraw: null,
     waterDrag: null,
     waterWidthEdit: null,
+    waterSnap: true,
+    waterPhysics: false,
+    waterIssues: null,
+    waterNodeSel: null,
     pendingRect: null,
     rafId: 0,
     // Лист новой карты. Единственный источник правды — пара w×h;
@@ -349,7 +356,7 @@
       brush: showBrush ? {
         x: world.x,
         y: world.y,
-        radius: state.brush.size / 2,
+        radius: activeBrush().size / 2,
         visible: true,
         mode: state.tool === 'water' || state.tool === 'lake' ? 'water' : 'land'
       } : null
@@ -410,6 +417,8 @@
     state.waterDraw = null;
     state.waterDrag = null;
     state.waterWidthEdit = null;
+    state.waterIssues = null;
+    state.waterNodeSel = null;
     state.labelSel = null;
     state.labelEditBefore = null;
     state.dragLabel = null;
@@ -497,6 +506,8 @@
       doc.setHydro(cloneHydro(reverse ? entry.before : entry.after));
       state.waterSel = null;
       state.waterWidthEdit = null;
+      state.waterIssues = null;
+      state.waterNodeSel = null;
       if (state.view) {
         state.view.resetTiles();
         state.view.clearScratch();
@@ -623,7 +634,10 @@
       setBusyText('Реки и озёра… 92%');
       // Озёра вырезаются в маске: маска становится единственной правдой о воде.
       const hydro = Hydro.build({ mask, w: doc.w, h: doc.h, seed, rivers: density, carveLakes: true });
-      if (hydro.carvedMask) doc.mask = hydro.carvedMask;
+      if (hydro.carvedMask) {
+        doc.mask = hydro.carvedMask;
+        doc._terrain = null;
+      }
       doc.setHydro(hydro);
       doc.hydroStale = false;
       return hydro;
@@ -656,6 +670,8 @@
       doc.hydroStale = false;
       state.waterSel = null;
       state.waterWidthEdit = null;
+      state.waterIssues = null;
+      state.waterNodeSel = null;
       state.view.resetTiles();
       syncWaterPanel();
       drawScene();
@@ -705,6 +721,15 @@
     return max + 1;
   }
 
+  /** Ширина воды: массив по точкам, пара [исток, устье] или число. */
+  function widthSpan(w) {
+    if (typeof w === 'number') return w;
+    if (!Array.isArray(w) || !w.length) return 0;
+    let max = 0;
+    for (const v of w) if (v > max) max = v;
+    return max;
+  }
+
   /** Пересчитывает только сводку; геометрия уже изменена вызывающим. */
   function updateHydroStats(hydro) {
     if (!hydro) return;
@@ -715,7 +740,7 @@
       for (let i = 1; i < pts.length; i++) {
         length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
       }
-      if (river.w) widthMax = Math.max(widthMax, river.w[1] || 0);
+      widthMax = Math.max(widthMax, widthSpan(river.w));
     }
     const paper = (state.doc ? state.doc.w * state.doc.h : 1) / 1e6 || 1;
     hydro.stats = {
@@ -748,7 +773,9 @@
 
   function markHydroStale() {
     const doc = state.doc;
-    if (!doc || !doc.hydro || doc.hydroStale) return;
+    if (!doc) return;
+    doc._terrain = null;
+    if (!doc.hydro || doc.hydroStale) return;
     doc.hydroStale = true;
     syncWaterPanel();
     updateMeta();
@@ -783,7 +810,7 @@
       if (p[0] > x1) x1 = p[0];
       if (p[1] > y1) y1 = p[1];
     }
-    const pad = feature.kind === 'river' ? Math.max(2, (feature.item.w && feature.item.w[1]) || 2) : 2;
+    const pad = feature.kind === 'river' ? Math.max(2, widthSpan(feature.item.w)) : 2;
     return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
   }
 
@@ -808,7 +835,7 @@
     for (let i = hydro.rivers.length - 1; i >= 0; i--) {
       const river = hydro.rivers[i];
       if (!river || !river.pts || river.pts.length < 2) continue;
-      const limit = Math.max(((river.w && river.w[1]) || 1) / 2, 5 / zoom);
+      const limit = Math.max(widthSpan(river.w) / 2, 5 / zoom);
       const limit2 = limit * limit;
       for (let s = 1; s < river.pts.length; s++) {
         const a = river.pts[s - 1];
@@ -830,10 +857,12 @@
     state.sel = [];
     const feature = selectedWater();
     if (feature && feature.kind === 'river' && feature.item.w) {
-      state.waterWidth = clamp(Math.round(feature.item.w[1]), 1, 48);
+      state.waterWidth = clamp(Math.round(widthSpan(feature.item.w)), 1, 48);
       if (el.waterWidth) el.waterWidth.value = String(state.waterWidth);
-      if (el.waterWidthVal) el.waterWidthVal.textContent = `${Math.round(feature.item.w[1])} px`;
+      if (el.waterWidthVal) el.waterWidthVal.textContent = `${Math.round(widthSpan(feature.item.w))} px`;
     }
+    state.waterNodeSel = null;
+    refreshWaterIssues();
     syncWaterPanel();
     syncPanelModes();
     updateHint();
@@ -869,6 +898,454 @@
     return doc.mask[y * doc.w + x] >= 128 ? { type: 'basin', id: null } : { type: 'sea', id: null };
   }
 
+  // ------------------------------------------------- рельеф для редактора
+
+  function ensureTerrain(doc) {
+    if (!doc || !Hydro || !Hydro.terrain) return null;
+    if (!doc._terrain) {
+      try {
+        doc._terrain = Hydro.terrain({ mask: doc.mask, w: doc.w, h: doc.h, seed: doc.seed });
+      } catch (err) {
+        console.warn('Рельеф для рек не посчитался:', err);
+        return null;
+      }
+    }
+    return doc._terrain;
+  }
+
+  /** Море, озеро или суша в точке — по той же воде, что видит гидросеть. */
+  function waterKindAt(doc, p) {
+    const t = ensureTerrain(doc);
+    if (t) {
+      const lab = t.waterAt(p[0], p[1]);
+      if (lab === 1) return { type: 'sea', id: null };
+      if (lab > 1) return { type: 'lake', id: null };
+      // Конец русла — середина между сушей и водой; на грубой сетке она
+      // может попасть в сухую клетку берега. Смотрим ещё на клетку вокруг,
+      // иначе устье «на воде» помечается обрывом.
+      let lake = false;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const l = t.waterAt(p[0] + dx * t.cell, p[1] + dy * t.cell);
+          if (l === 1) return { type: 'sea', id: null };
+          if (l > 1) lake = true;
+        }
+      }
+      if (lake) return { type: 'lake', id: null };
+      return { type: 'basin', id: null };
+    }
+    return waterMouthAt(doc, p);
+  }
+
+  /** Ближайшая точка существующей реки — чтобы ручное русло впадало в неё. */
+  function nearestRiverHit(doc, p, maxDist) {
+    if (!doc || !doc.hydro) return null;
+    let best = null;
+    let best2 = maxDist * maxDist;
+    for (const r of doc.hydro.rivers) {
+      const pts = r.pts || [];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len2 = dx * dx + dy * dy;
+        let t = len2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2 : 0;
+        t = clamp(t, 0, 1);
+        const qx = a[0] + dx * t - p[0];
+        const qy = a[1] + dy * t - p[1];
+        const d2 = qx * qx + qy * qy;
+        if (d2 < best2) {
+          best2 = d2;
+          best = { x: a[0] + dx * t, y: a[1] + dy * t, id: r.id };
+        }
+      }
+    }
+    return best;
+  }
+
+  const RIVER_DX = [-1, 0, 1, -1, 1, -1, 0, 1];
+  const RIVER_DY = [-1, -1, -1, 0, 0, 1, 1, 1];
+  const RIVER_D = [Math.SQRT2, 1, Math.SQRT2, 1, 1, Math.SQRT2, 1, Math.SQRT2];
+
+  /**
+   * Поле «куда идти к воде»: multi-source BFS от всей воды по суше. Нужно
+   * только как запасной путь, когда русло встало на плоской низине и вниз
+   * идти некуда; иначе ручная река заканчивается «обрывом» в двух шагах
+   * от воды.
+   */
+  function waterParentField(t) {
+    if (t._waterParent) return t._waterParent;
+    const n = t.gw * t.gh;
+    const parent = new Int32Array(n).fill(-1);
+    const queue = new Int32Array(n);
+    let qh = 0;
+    let qt = 0;
+    for (let i = 0; i < n; i++) {
+      if (!t.land[i]) {
+        parent[i] = i;
+        queue[qt++] = i;
+      }
+    }
+    while (qh < qt) {
+      const i = queue[qh++];
+      const x = i % t.gw;
+      const y = (i / t.gw) | 0;
+      if (x > 0 && t.land[i - 1] && parent[i - 1] < 0) { parent[i - 1] = i; queue[qt++] = i - 1; }
+      if (x < t.gw - 1 && t.land[i + 1] && parent[i + 1] < 0) { parent[i + 1] = i; queue[qt++] = i + 1; }
+      if (y > 0 && t.land[i - t.gw] && parent[i - t.gw] < 0) { parent[i - t.gw] = i; queue[qt++] = i - t.gw; }
+      if (y < t.gh - 1 && t.land[i + t.gw] && parent[i + t.gw] < 0) { parent[i + t.gw] = i; queue[qt++] = i + t.gw; }
+    }
+    t._waterParent = parent;
+    return parent;
+  }
+
+  /**
+   * Довести ручное русло до воды вниз по рельефу. Человек рисует только
+   * начало; устье — не «где кончилась рука», а первая вода по уклону.
+   */
+  function extendWaterDownhill(doc, pts) {
+    const t = ensureTerrain(doc);
+    if (!t) return { pts, junction: false };
+    const last = pts[pts.length - 1];
+    if (t.waterAt(last[0], last[1]) > 0) return { pts, junction: false };
+    const hit = nearestRiverHit(doc, last, Math.max(5, t.cell * 2));
+    if (hit) {
+      return { pts: pts.concat([[+hit.x.toFixed(1), +hit.y.toFixed(1)]]), junction: true };
+    }
+    const gw = t.gw;
+    const gh = t.gh;
+    const cell = t.cell;
+    const gx = clamp(Math.floor(last[0] / cell), 0, gw - 1);
+    const gy = clamp(Math.floor(last[1] / cell), 0, gh - 1);
+    let cur = gy * gw + gx;
+    if (!t.land[cur]) return { pts, junction: false };
+    const seen = new Set([cur]);
+    const tail = [];
+    let reachedWater = false;
+    for (let step = 0; step < 4000; step++) {
+      const x = cur % gw;
+      const y = (cur / gw) | 0;
+      let best = -1;
+      let bestLevel = t.filled[cur];
+      let water = -1;
+      let waterD = 0;
+      for (let k = 0; k < 8; k++) {
+        const xx = x + RIVER_DX[k];
+        const yy = y + RIVER_DY[k];
+        if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+        const j = yy * gw + xx;
+        if (!t.land[j]) {
+          if (water < 0 || RIVER_D[k] < waterD) {
+            water = j;
+            waterD = RIVER_D[k];
+          }
+          continue;
+        }
+        if (t.filled[j] < bestLevel - 1e-9) {
+          bestLevel = t.filled[j];
+          best = j;
+        }
+      }
+      if (water >= 0) {
+        const wx = water % gw;
+        const wy = (water / gw) | 0;
+        tail.push([(x + wx + 1) * cell * 0.5, (y + wy + 1) * cell * 0.5]);
+        reachedWater = true;
+        break;
+      }
+      // Плоская низина: у priority-flood бывают клетки с равным уровнем.
+      // Идём по равному, иначе русло встаёт в двух шагах от воды.
+      if (best < 0) {
+        for (let k = 0; k < 8; k++) {
+          const xx = x + RIVER_DX[k];
+          const yy = y + RIVER_DY[k];
+          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+          const j = yy * gw + xx;
+          if (!t.land[j] || seen.has(j)) continue;
+          if (Math.abs(t.filled[j] - bestLevel) <= 1e-7) {
+            best = j;
+            break;
+          }
+        }
+      }
+      if (best < 0 || seen.has(best)) break;
+      cur = best;
+      seen.add(cur);
+      tail.push([(cur % gw) * cell + cell * 0.5, ((cur / gw) | 0) * cell + cell * 0.5]);
+      if (step % 10 === 0 && tail.length) {
+        const near = nearestRiverHit(doc, tail[tail.length - 1], Math.max(5, cell * 2));
+        if (near) {
+          tail.push([+near.x.toFixed(1), +near.y.toFixed(1)]);
+          return { pts: pts.concat(tail), junction: true };
+        }
+      }
+    }
+    // Если уклон кончился на плоской низине, идём к ближайшей воде по BFS.
+    // Это не «вниз по склону», поэтому проверка физики честно подсветит
+    // возможный подъём; но река не обрывается в поле.
+    if (!reachedWater && t.land[cur]) {
+      const parent = waterParentField(t);
+      let c = cur;
+      let guard = 0;
+      while (t.land[c] && parent[c] >= 0 && guard++ <= gw * gh) {
+        const p = parent[c];
+        if (!t.land[p]) {
+          const cx = c % gw;
+          const cy = (c / gw) | 0;
+          const px = p % gw;
+          const py = (p / gw) | 0;
+          tail.push([(cx + px + 1) * cell * 0.5, (cy + py + 1) * cell * 0.5]);
+          reachedWater = true;
+          break;
+        }
+        tail.push([(p % gw) * cell + cell * 0.5, ((p / gw) | 0) * cell + cell * 0.5]);
+        c = p;
+      }
+    }
+    if (tail.length && Math.hypot(tail[0][0] - last[0], tail[0][1] - last[1]) < 0.5) tail.shift();
+    // D8 — лестница; два прохода сглаживания делают доведённое русло
+    // похожим на нарисованное, не меняя его концы.
+    for (let it = 0; it < 2; it++) {
+      for (let i = 1; i < tail.length - 1; i++) {
+        tail[i] = [
+          (tail[i - 1][0] + tail[i][0] * 2 + tail[i + 1][0]) / 4,
+          (tail[i - 1][1] + tail[i][1] * 2 + tail[i + 1][1]) / 4
+        ];
+      }
+    }
+    return { pts: pts.concat(tail), junction: false };
+  }
+
+  // --------------------------------------------- проверка физики и правка
+
+  function segmentsCross(a, b, c, d) {
+    const d1 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const d2 = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    const d3 = (d[0] - c[0]) * (a[1] - c[1]) - (d[1] - c[1]) * (a[0] - c[0]);
+    const d4 = (d[0] - c[0]) * (b[1] - c[1]) - (d[1] - c[1]) * (b[0] - c[0]);
+    if (!(((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0)))) return null;
+    const t = d1 / (d1 - d2 || 1e-9);
+    return [c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t];
+  }
+
+  function computeWaterIssues(feature) {
+    const doc = state.doc;
+    const t = ensureTerrain(doc);
+    const issues = { segments: [], mouth: null, text: '' };
+    if (!t || !feature) {
+      issues.text = 'рельеф не посчитан';
+      return issues;
+    }
+    const pts = feature.item.pts || [];
+    const up = new Set();
+    for (let i = 1; i < pts.length; i++) {
+      const b = pts[i];
+      if (!t.landAt(b[0], b[1])) continue;
+      const ea = t.levelAt(pts[i - 1][0], pts[i - 1][1]);
+      const eb = t.levelAt(b[0], b[1]);
+      if (Number.isFinite(ea) && Number.isFinite(eb) && eb > ea + 0.004) up.add(i);
+    }
+    for (const i of up) issues.segments.push({ i, kind: 'up' });
+
+    const cross = new Set();
+    const mine = [];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      mine.push({
+        i,
+        a,
+        b,
+        x0: Math.min(a[0], b[0]),
+        x1: Math.max(a[0], b[0]),
+        y0: Math.min(a[1], b[1]),
+        y1: Math.max(a[1], b[1])
+      });
+    }
+    for (const r of doc.hydro.rivers) {
+      if (r.id === feature.item.id) continue;
+      const other = r.pts || [];
+      for (let j = 1; j < other.length; j++) {
+        const c = other[j - 1];
+        const d = other[j];
+        const bx0 = Math.min(c[0], d[0]);
+        const bx1 = Math.max(c[0], d[0]);
+        const by0 = Math.min(c[1], d[1]);
+        const by1 = Math.max(c[1], d[1]);
+        for (const s of mine) {
+          if (s.x1 < bx0 || bx1 < s.x0 || s.y1 < by0 || by1 < s.y0) continue;
+          const q = segmentsCross(s.a, s.b, c, d);
+          if (!q) continue;
+          const near = (p) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 1.5;
+          if (near(s.a) || near(s.b) || near(c) || near(d)) continue;
+          cross.add(s.i);
+        }
+      }
+    }
+    for (const i of cross) if (!up.has(i)) issues.segments.push({ i, kind: 'cross' });
+    if (feature.item.mouth && feature.item.mouth.type === 'basin') issues.mouth = 'basin';
+
+    const parts = [];
+    if (up.size) parts.push(`подъёмов: ${up.size}`);
+    if (cross.size) parts.push(`пересечений: ${cross.size}`);
+    if (issues.mouth) parts.push('обрыв в суше');
+    issues.text = parts.length ? parts.join(' · ') : 'физика в порядке';
+    return issues;
+  }
+
+  function refreshWaterIssues() {
+    const feature = state.waterPhysics ? selectedWater() : null;
+    state.waterIssues = feature && feature.kind === 'river' ? computeWaterIssues(feature) : null;
+  }
+
+  function insertWaterNode(world) {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    const pts = feature.item.pts;
+    const zoom = state.view ? state.view.zoom : 1;
+    let best = Infinity;
+    let bi = -1;
+    let bx = 0;
+    let by = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      let tt = l2 > 0 ? ((world.x - a[0]) * dx + (world.y - a[1]) * dy) / l2 : 0;
+      tt = clamp(tt, 0, 1);
+      const qx = a[0] + dx * tt;
+      const qy = a[1] + dy * tt;
+      const d = Math.hypot(qx - world.x, qy - world.y);
+      if (d < best) {
+        best = d;
+        bi = i;
+        bx = qx;
+        by = qy;
+      }
+    }
+    if (bi < 0 || best > 12 / zoom) return;
+    const before = cloneHydro(doc.hydro);
+    const rect = hydroBounds(feature);
+    const oldLen = pts.length;
+    pts.splice(bi, 0, [+bx.toFixed(1), +by.toFixed(1)]);
+    const w = feature.item.w;
+    if (Array.isArray(w) && w.length === oldLen) {
+      const mid = +(((w[bi - 1] || 0) + (w[bi] || 0)) / 2).toFixed(2);
+      w.splice(bi, 0, mid);
+    }
+    feature.item.source = 'hand';
+    state.waterNodeSel = { id: feature.item.id, index: bi };
+    updateHydroStats(doc.hydro);
+    refreshWaterIssues();
+    commitHydro(before, rect);
+    drawScene();
+  }
+
+  function deleteWaterNode(world) {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    const pts = feature.item.pts;
+    if (pts.length <= 2) return;
+    const zoom = state.view ? state.view.zoom : 1;
+    let idx = state.waterNodeSel && state.waterNodeSel.id === feature.item.id ? state.waterNodeSel.index : -1;
+    if (idx < 0 || idx >= pts.length) {
+      let best = 8 / zoom;
+      idx = -1;
+      for (let i = 0; i < pts.length; i++) {
+        const d = Math.hypot(pts[i][0] - world.x, pts[i][1] - world.y);
+        if (d < best) {
+          best = d;
+          idx = i;
+        }
+      }
+    }
+    if (idx < 0) return;
+    const before = cloneHydro(doc.hydro);
+    const rect = hydroBounds(feature);
+    const oldLen = pts.length;
+    pts.splice(idx, 1);
+    const w = feature.item.w;
+    if (Array.isArray(w) && w.length === oldLen) w.splice(idx, 1);
+    feature.item.source = 'hand';
+    if (idx === oldLen - 1) feature.item.mouth = waterKindAt(doc, pts[pts.length - 1]);
+    state.waterNodeSel = null;
+    updateHydroStats(doc.hydro);
+    refreshWaterIssues();
+    commitHydro(before, rect);
+    drawScene();
+  }
+
+  function splitWater() {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    const item = feature.item;
+    const pts = item.pts || [];
+    if (pts.length < 3) return;
+    let idx = state.waterNodeSel && state.waterNodeSel.id === item.id ? state.waterNodeSel.index : -1;
+    if (idx <= 0 || idx >= pts.length - 1) idx = Math.floor(pts.length / 2);
+    if (idx <= 0 || idx >= pts.length - 1) return;
+    const before = cloneHydro(doc.hydro);
+    const rect = hydroBounds(feature);
+    let wPer;
+    if (Array.isArray(item.w) && item.w.length === pts.length) wPer = item.w.slice();
+    else if (Array.isArray(item.w) && item.w.length === 2) {
+      wPer = pts.map((p, i) => +(item.w[0] + (item.w[1] - item.w[0]) * (i / (pts.length - 1))).toFixed(2));
+    } else {
+      const w0 = widthSpan(item.w) || state.waterWidth;
+      wPer = pts.map(() => +w0.toFixed(2));
+    }
+    const second = {
+      ...item,
+      id: nextHydroId(doc.hydro.rivers),
+      pts: pts.slice(idx),
+      w: wPer.slice(idx),
+      mouth: item.mouth,
+      source: 'hand',
+      name: item.name
+    };
+    item.pts = pts.slice(0, idx + 1);
+    item.w = wPer.slice(0, idx + 1);
+    item.mouth = { type: 'junction', id: second.id };
+    item.name = null;
+    item.source = 'hand';
+    doc.hydro.rivers.push(second);
+    state.waterSel = { kind: 'river', id: second.id };
+    state.waterNodeSel = null;
+    updateHydroStats(doc.hydro);
+    refreshWaterIssues();
+    const box = unionRect(rect, hydroBounds({ kind: 'river', item: second }));
+    commitHydro(before, box);
+    drawScene();
+  }
+
+  function reverseWater() {
+    const feature = selectedWater();
+    const doc = state.doc;
+    if (!feature || !doc) return;
+    const item = feature.item;
+    const pts = item.pts || [];
+    if (pts.length < 2) return;
+    const before = cloneHydro(doc.hydro);
+    const rect = hydroBounds(feature);
+    pts.reverse();
+    if (Array.isArray(item.w) && item.w.length === pts.length) item.w.reverse();
+    else if (Array.isArray(item.w) && item.w.length === 2) item.w = [item.w[1], item.w[0]];
+    item.mouth = waterKindAt(doc, pts[pts.length - 1]);
+    item.source = 'hand';
+    state.waterNodeSel = null;
+    updateHydroStats(doc.hydro);
+    refreshWaterIssues();
+    commitHydro(before, rect);
+    drawScene();
+  }
+
   function finishWaterDraw() {
     const draft = state.waterDraw;
     state.waterDraw = null;
@@ -878,21 +1355,27 @@
       return;
     }
     const pts = draft.pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+    // Ручная река не обязана обрываться там, где кончилась рука: доводим
+    // русло вниз по рельефу до первой воды или до существующей реки. Это
+    // ровно то же поведение, что у генератора, только старт задаёт человек.
+    const ext = state.waterSnap ? extendWaterDownhill(doc, pts) : { pts, junction: false };
+    let outPts = ext.pts;
     let length = 0;
-    for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    if (pts.length < 2 || length < 3) {
+    for (let i = 1; i < outPts.length; i++) length += Math.hypot(outPts[i][0] - outPts[i - 1][0], outPts[i][1] - outPts[i - 1][1]);
+    if (outPts.length < 2 || length < 3) {
       drawScene();
       return;
     }
+    const lastPt = outPts[outPts.length - 1];
     const hydro = ensureHydro(doc);
     const width = clamp(state.waterWidth, 1, 48);
     const river = {
       id: nextHydroId(hydro.rivers),
-      pts,
+      pts: outPts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]),
       w: [+Math.max(0.5, width * 0.6).toFixed(2), +width.toFixed(2)],
       order: 2,
       kind: width <= 1.5 ? 'stream' : 'river',
-      mouth: waterMouthAt(doc, pts[pts.length - 1]),
+      mouth: ext.junction ? { type: 'junction', id: null } : waterKindAt(doc, lastPt),
       source: 'hand',
       name: null
     };
@@ -900,6 +1383,8 @@
     updateHydroStats(hydro);
     commitHydro(draft.before, hydroBounds({ kind: 'river', item: river }));
     state.waterSel = { kind: 'river', id: river.id };
+    state.waterNodeSel = null;
+    refreshWaterIssues();
     syncWaterPanel();
     updateHint();
     drawScene();
@@ -937,6 +1422,7 @@
       moved: false,
       rect: hydroBounds(feature)
     };
+    state.waterNodeSel = mode === 'vertex' ? { id: feature.item.id, index } : null;
   }
 
   function moveWaterDrag(world) {
@@ -995,6 +1481,7 @@
         state.view.renderNow(state.doc, drag.rect);
       }
     }
+    refreshWaterIssues();
     syncWaterPanel();
     updateHint();
     drawScene();
@@ -1025,6 +1512,8 @@
     updateHydroStats(doc.hydro);
     state.waterSel = null;
     state.waterWidthEdit = null;
+    state.waterIssues = null;
+    state.waterNodeSel = null;
     commitHydro(before, rect);
     if (state.view && rect) state.view.renderNow(doc, rect);
     updateHint();
@@ -1068,6 +1557,7 @@
       const edit = state.waterWidthEdit;
       state.waterWidthEdit = null;
       updateHydroStats(doc.hydro);
+      refreshWaterIssues();
       commitHydro(edit.before, rect);
       if (state.view) state.view.renderNow(doc, rect);
     } else {
@@ -1089,6 +1579,10 @@
         pts: feature.item.pts,
         w: feature.kind === 'river' ? feature.item.w : null
       };
+      if (state.waterPhysics && state.waterIssues) out.issues = state.waterIssues;
+      out.node = state.waterNodeSel && state.waterNodeSel.id === feature.item.id
+        ? state.waterNodeSel.index
+        : -1;
     }
     return out.draft || out.selected ? out : null;
   }
@@ -1158,27 +1652,44 @@
     el.waterCount.textContent = doc
       ? `${hydro ? hydro.rivers.length : 0} рек · ${doc.lakeCount || 0} озёр`
       : 'нет';
+    if (el.lakeCount) el.lakeCount.textContent = doc ? `${doc.lakeCount || 0} озёр` : '—';
     const feature = selectedWater();
+    if (el.waterSnap) el.waterSnap.checked = !!state.waterSnap;
+    if (el.waterPhysics) el.waterPhysics.checked = !!state.waterPhysics;
+    if (el.waterSplit) el.waterSplit.disabled = !feature;
+    if (el.waterReverse) el.waterReverse.disabled = !feature;
     if (!feature) {
       el.waterSelected.textContent = 'Ничего не выбрано';
       el.waterNameRow.hidden = true;
       el.waterDelete.disabled = true;
     } else {
       const item = feature.item;
-      const width = item.w ? Math.round(item.w[1]) : 0;
+      const width = item.w ? Math.round(widthSpan(item.w)) : 0;
+      const mouth = item.mouth && item.mouth.type === 'lake' ? ' · в озеро'
+        : item.mouth && item.mouth.type === 'junction' ? ' · приток'
+        : item.mouth && item.mouth.type === 'sea' ? ' · в море'
+        : item.mouth && item.mouth.type === 'basin' ? ' · обрыв' : '';
       el.waterSelected.innerHTML =
-        `<b>Река</b> · ${(item.pts || []).length} точек · ${width} px` +
+        `<b>Река</b> · ${(item.pts || []).length} точек · ${width} px${mouth}` +
         (item.name ? ` · ${escapeHtml(item.name)}` : '');
       el.waterNameRow.hidden = false;
       el.waterName.value = item.name || '';
       el.waterDelete.disabled = false;
+    }
+    if (el.waterPhysicsNote) {
+      el.waterPhysicsNote.hidden = !state.waterPhysics;
+      if (state.waterPhysics) {
+        el.waterPhysicsNote.textContent = state.waterIssues
+          ? `Проверка: ${state.waterIssues.text}`
+          : 'Проверка: выбери реку';
+      }
     }
     if (hydro && doc.hydroStale) {
       el.waterNote.textContent =
         'Берег изменился — реки помечены как устаревшие. «Пересчитать реки» обновит только сгенерированное, ручное останется.';
     } else {
       el.waterNote.textContent =
-        'Озеро — это вырезанная вода: кисть «Озеро» убирает сушу. Река — объект: её можно выбрать, подвинуть и назвать.';
+        'Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.';
     }
   }
 
@@ -1226,11 +1737,19 @@
     state.pointer.inside = true;
   }
 
+  /** Какая кисть активна: у «Озера» своя, у остальных — обычная. */
+  function activeBrush() {
+    return state.tool === 'lake' ? state.lakeBrush : state.brush;
+  }
+
   function brushOpts(mode) {
+    const b = activeBrush();
     return {
-      radius: Math.max(2, state.brush.size / 2),
-      strength: state.brush.strength,
-      softness: state.brush.soft,
+      radius: Math.max(2, b.size / 2),
+      strength: b.strength,
+      softness: b.soft,
+      rough: mode === 'water' && b.rough != null ? b.rough : 0,
+      detail: b.detail || 1,
       mode
     };
   }
@@ -1376,6 +1895,12 @@
         try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
         updateHint();
         drawScene();
+        e.preventDefault();
+        return;
+      }
+      // Alt+клик по узлу выбранной реки удаляет узел, а не тянет всю реку.
+      if (e.altKey && state.waterSel) {
+        deleteWaterNode(world);
         e.preventDefault();
         return;
       }
@@ -3919,7 +4444,7 @@
   const TOOL_HINTS = {
     land: 'ЛКМ — суша · E — вода · Пробел — сдвиг · Колесо — зум',
     water: 'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг',
-    river: 'ЛКМ — провести русло · [ ] — ширина · V — выбрать и подвинуть',
+    river: 'ЛКМ — провести русло, конец сам дойдёт до воды · [ ] — ширина · V — выбрать, двойной клик — узел',
     lake: 'ЛКМ — вырезать воду (озеро) · [ ] — размер · B — суша',
     text: 'ЛКМ — поставить надпись · текст справа · V — двигать · Del — удалить',
     pan: 'ЛКМ — сдвиг · Колесо — зум · 0 — вписать карту'
@@ -3969,6 +4494,7 @@
   const PANEL_BLOCKS = {
     plates: 'plate-block',
     brush: 'brush-block',
+    lakeBrush: 'lake-block',
     water: 'water-block',
     labels: 'label-block',
     layers: 'layers-block',
@@ -3978,7 +4504,7 @@
     land: ['brush'],
     water: ['brush', 'water'],
     river: ['water'],
-    lake: ['brush', 'water'],
+    lake: ['lakeBrush'],
     stamp: ['assets', 'layers'],
     text: ['labels', 'layers'],
     select: ['layers'],
@@ -4212,6 +4738,8 @@
         state.waterDraw = null;
         state.waterDrag = null;
         state.waterWidthEdit = null;
+        state.waterIssues = null;
+        state.waterNodeSel = null;
         state.labelSel = null;
         state.labelEditBefore = null;
         state.dragLabel = null;
@@ -5419,10 +5947,56 @@
       el.softVal.textContent = el.brushSoft.value + '%';
     });
 
+    // Кисть озера: размер, изрезанность берега, детализация, сила, мягкость.
+    el.lakeSize.addEventListener('input', () => {
+      state.lakeBrush.size = Number(el.lakeSize.value);
+      el.lakeSizeVal.textContent = String(state.lakeBrush.size);
+      drawScene();
+    });
+    el.lakeRough.addEventListener('input', () => {
+      state.lakeBrush.rough = Number(el.lakeRough.value) / 100;
+      el.lakeRoughVal.textContent = el.lakeRough.value + '%';
+    });
+    el.lakeDetail.addEventListener('input', () => {
+      state.lakeBrush.detail = Number(el.lakeDetail.value);
+      el.lakeDetailVal.textContent = el.lakeDetail.value;
+    });
+    el.lakeStrength.addEventListener('input', () => {
+      state.lakeBrush.strength = Number(el.lakeStrength.value) / 100;
+      el.lakeStrengthVal.textContent = el.lakeStrength.value + '%';
+    });
+    el.lakeSoft.addEventListener('input', () => {
+      state.lakeBrush.soft = Number(el.lakeSoft.value) / 100;
+      el.lakeSoftVal.textContent = el.lakeSoft.value + '%';
+    });
+
     el.waterWidth.addEventListener('input', () => setWaterWidth(Number(el.waterWidth.value), false));
     el.waterWidth.addEventListener('change', () => setWaterWidth(Number(el.waterWidth.value), true));
     el.waterName.addEventListener('change', () => renameWater(el.waterName.value));
     el.waterDelete.addEventListener('click', () => deleteWater());
+    if (el.waterSnap) {
+      el.waterSnap.addEventListener('change', () => {
+        state.waterSnap = !!el.waterSnap.checked;
+        updateHint();
+      });
+    }
+    if (el.waterPhysics) {
+      el.waterPhysics.addEventListener('change', () => {
+        state.waterPhysics = !!el.waterPhysics.checked;
+        refreshWaterIssues();
+        syncWaterPanel();
+        drawScene();
+      });
+    }
+    if (el.waterSplit) el.waterSplit.addEventListener('click', () => splitWater());
+    if (el.waterReverse) el.waterReverse.addEventListener('click', () => reverseWater());
+    if (el.canvas) {
+      el.canvas.addEventListener('dblclick', (e) => {
+        if (state.tool !== 'select' || !state.waterSel) return;
+        insertWaterNode(worldFromEvent(e));
+        e.preventDefault();
+      });
+    }
   }
 
   /** Редактор плит. */
@@ -5991,9 +6565,15 @@
   }
 
   function adjustBrush(delta) {
-    state.brush.size = clamp(state.brush.size + delta, 10, 700);
-    el.brushSize.value = String(state.brush.size);
-    el.sizeVal.textContent = String(state.brush.size);
+    const b = activeBrush();
+    b.size = clamp(b.size + delta, 10, 700);
+    if (state.tool === 'lake') {
+      el.lakeSize.value = String(b.size);
+      el.lakeSizeVal.textContent = String(b.size);
+    } else {
+      el.brushSize.value = String(b.size);
+      el.sizeVal.textContent = String(b.size);
+    }
     drawScene();
   }
 
@@ -6497,12 +7077,28 @@
     el.brushSize = $('brush-size');
     el.brushStrength = $('brush-strength');
     el.brushSoft = $('brush-soft');
+    el.lakeSize = $('lake-size');
+    el.lakeSizeVal = $('lake-size-val');
+    el.lakeCount = $('lake-count');
+    el.lakeRough = $('lake-rough');
+    el.lakeRoughVal = $('lake-rough-val');
+    el.lakeDetail = $('lake-detail');
+    el.lakeDetailVal = $('lake-detail-val');
+    el.lakeStrength = $('lake-strength');
+    el.lakeStrengthVal = $('lake-strength-val');
+    el.lakeSoft = $('lake-soft');
+    el.lakeSoftVal = $('lake-soft-val');
     el.waterWidth = $('water-width');
     el.waterWidthVal = $('water-width-val');
     el.waterCount = $('water-count');
     el.waterSelected = $('water-selected');
     el.waterNameRow = $('water-name-row');
     el.waterName = $('water-name');
+    el.waterSnap = $('water-snap');
+    el.waterPhysics = $('water-physics');
+    el.waterPhysicsNote = $('water-physics-note');
+    el.waterSplit = $('water-split');
+    el.waterReverse = $('water-reverse');
     el.waterDelete = $('water-delete');
     el.waterNote = $('water-note');
     el.labelText = $('label-text');
@@ -6609,6 +7205,17 @@
     el.sizeVal.textContent = String(state.brush.size);
     el.strengthVal.textContent = Math.round(state.brush.strength * 100) + '%';
     el.softVal.textContent = Math.round(state.brush.soft * 100) + '%';
+    const lb = state.lakeBrush;
+    el.lakeSize.value = String(lb.size);
+    el.lakeRough.value = String(Math.round(lb.rough * 100));
+    el.lakeDetail.value = String(lb.detail);
+    el.lakeStrength.value = String(Math.round(lb.strength * 100));
+    el.lakeSoft.value = String(Math.round(lb.soft * 100));
+    el.lakeSizeVal.textContent = String(lb.size);
+    el.lakeRoughVal.textContent = Math.round(lb.rough * 100) + '%';
+    el.lakeDetailVal.textContent = String(lb.detail);
+    el.lakeStrengthVal.textContent = Math.round(lb.strength * 100) + '%';
+    el.lakeSoftVal.textContent = Math.round(lb.soft * 100) + '%';
     el.stampSize.value = String(state.stampSize);
     el.stampSizeVal.textContent = String(state.stampSize);
     el.stampJitter.checked = state.stampJitter;
