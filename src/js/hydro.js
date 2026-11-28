@@ -436,10 +436,10 @@
   }
 
   /**
-   * Marching squares по полю f = level − elev на подсетке (шаг cell/3).
+   * Marching squares по полю f = level − elev на подсетке (шаг cell/4).
    * Возвращает замкнутый контур вокруг центра впадины в мировых координатах.
    */
-  function lakePolygon(elev, gw, gh, cell, lakeCells, level) {
+  function lakePolygon(elev, gw, gh, cell, lakeCells, level, seed) {
     let x0 = gw;
     let y0 = gh;
     let x1 = 0;
@@ -463,7 +463,7 @@
     x1 = Math.min(gw - 1, x1 + 2);
     y1 = Math.min(gh - 1, y1 + 2);
 
-    const SUB = 3;
+    const SUB = 4;
     const nx = (x1 - x0) * SUB + 1;
     const ny = (y1 - y0) * SUB + 1;
     const f = new Float32Array(nx * ny);
@@ -600,16 +600,28 @@
       // Контур не сошёлся (маленькая впадина) — рисуем органичный овал: круг
       // с шумом радиуса, а не квадрат. Форма всё равно читается как водоём.
       const r = Math.max(cell, Math.sqrt(lakeCells.length) * cell * 0.5);
-      const count = 14;
+      const count = 48;
       best = [];
       for (let i = 0; i < count; i++) {
         const ang = (i / count) * Math.PI * 2;
-        const k = 0.72 + 0.5 * vnoise(Math.cos(ang) * 2.1 + 3, Math.sin(ang) * 2.1 + 7, 991);
-        best.push([boxX + Math.cos(ang) * r * k, boxY + Math.sin(ang) * r * k]);
+        const u = Math.cos(ang);
+        const v = Math.sin(ang);
+        const k = 0.72 + (fbm(u * 2.1 + 3, v * 2.1 + 7, seed + 991, 3) - 0.5);
+        best.push([boxX + u * r * k, boxY + v * r * k]);
       }
     }
-    best = simplify(best, Math.max(0.5, cell * 0.2));
-    return smoothClosed(best, 3);
+    // Порядок важен: сначала сгладить плотный контур (убрать лестницу сетки и
+    // сохранить много точек), потом извить его и только затем упрощать. Если
+    // упрощать до извилистости, Дуглас–Пекер схлопывает прямую кромку до двух
+    // точек, и извивать уже нечего — прямая остаётся прямой.
+    best = smoothClosed(best, 2);
+    // Извилистость растёт с размером озера: бухта ~18 % его радиуса, поэтому
+    // прямую кромку длинного озера изгибает, а пруд почти не трогает. Нижняя
+    // граница — полклетки, чтобы и мелкие озёра не были идеальными кругами.
+    const R = Math.sqrt((lakeCells.length * cell * cell) / Math.PI);
+    const amp = Math.max(R * 0.18, cell * 0.6);
+    best = wobbleClosed(best, amp, seed);
+    return simplify(best, Math.max(0.3, cell * 0.08));
   }
 
   // ------------------------------------------------------------ геометрия
@@ -645,6 +657,29 @@
       cur = out;
     }
     return cur;
+  }
+
+  /**
+   * Фрактальная извилистость берега: точки контура сдвигаются гладким векторным
+   * полем (смещение зависит только от координат точки, а не от направления
+   * кромки), поэтому контур не может самопересечься. Это ломает прямые хорды,
+   * которые даёт marching squares: прямую линию из многих точек векторное поле
+   * изгибает в берег с бухтами. Длина волны много больше амплитуды — иначе
+   * поле «складывается» и появляются петли.
+   */
+  function wobbleClosed(pts, amp, seed) {
+    const n = pts.length;
+    if (n < 3 || amp <= 0.25) return pts;
+    const wl = Math.max(8, amp * 7);
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = pts[i][0];
+      const y = pts[i][1];
+      const kx = (fbm(x / wl, y / wl, seed + 331, 3) - 0.5) * 2;
+      const ky = (fbm(x / wl + 41.3, y / wl - 17.7, seed + 557, 3) - 0.5) * 2;
+      out[i] = [x + kx * amp, y + ky * amp];
+    }
+    return out;
   }
 
   /** Упрощение Дугласа–Пекера: убирает лестницу D8, не меняя форму. */
@@ -708,16 +743,6 @@
     return out;
   }
 
-  function polygonArea(pts) {
-    let s = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      s += a[0] * b[1] - b[0] * a[1];
-    }
-    return Math.abs(s) * 0.5;
-  }
-
   // ------------------------------------------------------------ сборка
 
   /**
@@ -736,15 +761,14 @@
     const gh = Math.ceil(h / cell);
     const n = gw * gh;
     const hydro = {
-      version: 1,
+      version: 2,
       cell,
       gw,
       gh,
       rivers: [],
-      lakes: [],
       falls: [],
       marshes: [],
-      stats: { rivers: 0, lakes: 0, salt: 0, length: 0, lengthPerMp: 0, widthMax: 0, buildMs: 0 }
+      stats: { rivers: 0, lakesCarved: 0, length: 0, lengthPerMp: 0, widthMax: 0, buildMs: 0 }
     };
     if (density <= 0.02 || n < 16) return hydro;
 
@@ -768,11 +792,25 @@
       }
       filled = priorityFlood(elev, land, gw, gh);
     }
-    const { recv, area, touchesSea } = flowNetwork(elev, filled, land, gw, gh, cell);
-
-    const minLake = Math.max(5, Math.round(landCells * 0.0001));
-    const depressions = findDepressions(elev, filled, land, gw, gh, minLake);
-    const lakeId = depressions.lake;
+    const { recv, area, touchesSea } = (() => {
+      // Впадины — это будущие озёра. Их клетки становятся водой прямо в решётке:
+      // тогда реки сами заканчиваются на берегу озера, а не текут сквозь него.
+      // Полигоны нужны, чтобы вырезать озеро в маске суши (см. carveLakes) —
+      // маска и есть единственный источник истины о воде.
+      const minLake = Math.max(5, Math.round(landCells * 0.0001));
+      const depressions = findDepressions(elev, filled, land, gw, gh, minLake);
+      const shapes = [];
+      for (const d of depressions.list) {
+        for (const c of d.cells) land[c] = 0;
+        if (opts.carveLakes) {
+          const poly = lakePolygon(elev, gw, gh, cell, d.cells, d.level, seed);
+          if (poly.length >= 3) shapes.push(poly);
+        }
+      }
+      hydro._lakeShapes = shapes;
+      hydro.stats.lakesCarved = shapes.length;
+      return flowNetwork(elev, filled, land, gw, gh, cell);
+    })();
 
     // --- порог «это уже река»: доля площади суши в водосборе
     const k = 0.0026 - 0.0020 * density;
@@ -792,7 +830,7 @@
 
     const qual = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      if (!land[i] || lakeId[i] >= 0) continue;
+      if (!land[i]) continue;
       if (area[i] >= areaThreshold) qual[i] = 1;
     }
 
@@ -813,7 +851,6 @@
     };
 
     const reaches = [];
-    const starts = new Set();
 
     function trace(start, force) {
       const pts = [pointOf(start)];
@@ -825,11 +862,6 @@
         const r = recv[cur];
         if (r < 0) {
           mouth = touchesSea[cur] ? { type: 'sea', id: null } : { type: 'basin', id: null };
-          break;
-        }
-        if (lakeId[r] >= 0) {
-          pts.push(midPoint(cur, r));
-          mouth = { type: 'lake', id: lakeId[r] };
           break;
         }
         if (!land[r]) {
@@ -856,7 +888,6 @@
       if (res.pts.length < 2) continue;
       const a0 = area[i];
       const a1 = area[res.cells[res.cells.length - 1]] || a0;
-      starts.add(i);
       reaches.push({
         id: reaches.length,
         pts: res.pts,
@@ -867,58 +898,6 @@
         a0,
         a1
       });
-    }
-
-    // --- озёра: полигон, уровень, сток
-    const lakes = [];
-    for (const d of depressions.list) {
-      // дробные координаты: округление до целых пикселей превращает берег
-      // озера в гранёный многоугольник при увеличении
-      const poly = lakePolygon(elev, gw, gh, cell, d.cells, d.level).map((p) => [
-        +clamp(p[0], 1, w - 2).toFixed(2),
-        +clamp(p[1], 1, h - 2).toFixed(2)
-      ]);
-      if (poly.length < 3) continue;
-      const outCell = d.outlet;
-      const lake = {
-        id: lakes.length,
-        pts: poly,
-        level: +d.level.toFixed(4),
-        area: Math.round(polygonArea(poly)),
-        outflow: null,
-        kind: 'lake',
-        source: 'gen',
-        name: null
-      };
-
-      if (starts.has(outCell)) {
-        const reach = reaches.find((r) => r.cells[0] === outCell);
-        if (reach) lake.outflow = reach.id;
-      } else {
-        const r = recv[outCell];
-        if (r >= 0 && lakeId[r] < 0 && land[r]) {
-          const res = trace(outCell, true);
-          if (res.pts.length >= 2) {
-            const a0 = area[outCell];
-            const a1 = area[res.cells[res.cells.length - 1]] || a0;
-            const id = reaches.length;
-            reaches.push({
-              id,
-              pts: res.pts,
-              cells: res.cells,
-              w0: widthOf(a0),
-              w1: widthOf(a1),
-              mouth: res.mouth,
-              a0,
-              a1
-            });
-            lake.outflow = id;
-            starts.add(outCell);
-          }
-        }
-      }
-      if (lake.outflow == null) lake.kind = 'salt';
-      lakes.push(lake);
     }
 
     // --- реки: упрощение, сглаживание, извилистость
@@ -947,29 +926,6 @@
       });
     }
 
-    // после фильтрации коротких рек ссылки на сток могли съехать — чиним по геометрии
-    for (const lake of lakes) {
-      if (lake.outflow == null) continue;
-      const src = reaches[lake.outflow];
-      if (!src) {
-        lake.outflow = null;
-        lake.kind = 'salt';
-        continue;
-      }
-      const p0 = src.pts[0];
-      let best = null;
-      let bestD = Infinity;
-      for (const r of rivers) {
-        const d = Math.hypot(r._start[0] - p0[0], r._start[1] - p0[1]);
-        if (d < bestD) {
-          bestD = d;
-          best = r;
-        }
-      }
-      lake.outflow = best && bestD <= cell * 1.6 ? best.id : null;
-      if (lake.outflow == null) lake.kind = 'salt';
-    }
-
     let length = 0;
     for (const r of rivers) length += r._len;
     hydro.rivers = rivers.map((r) => {
@@ -978,20 +934,72 @@
       delete copy._start;
       return copy;
     });
-    hydro.lakes = lakes;
     hydro.stats = {
       rivers: hydro.rivers.length,
-      lakes: lakes.length,
-      salt: lakes.filter((l) => l.kind === 'salt').length,
+      lakesCarved: hydro.stats.lakesCarved || 0,
       length: Math.round(length),
       lengthPerMp: +(length / ((w * h) / 1e6)).toFixed(0),
       widthMax: +(Math.max(0, ...hydro.rivers.map((r) => r.w[1])) || 0).toFixed(2),
       buildMs: Math.round((typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - t0)
     };
+    // Озеро — это отсутствие суши: вырезаем его в копии маски. Приложение
+    // заменит маску этой копией, и дальше всё (рендер, кисти, сохранение)
+    // работает с одной правдой о воде.
+    if (opts.carveLakes && hydro._lakeShapes.length) {
+      hydro.carvedMask = carveMask(mask, w, h, hydro._lakeShapes);
+    }
     hydro._elev = elev; // для проверок; в файл не идёт
     hydro._grid = { gw, gh, cell };
     if (opts.debug) hydro._dbg = { area, recv, filled, land, areaThreshold, qual, touchesSea };
     return hydro;
+  }
+
+  /**
+   * Залить полигоны озёр в копию маски (0 — вода). Скан-линия, even-odd:
+   * самопересекающийся контур заливается корректно, а маска-источник не меняется.
+   */
+  function carveMask(mask, w, h, shapes) {
+    const out = new Uint8Array(mask);
+    const xs = [];
+    for (let s = 0; s < shapes.length; s++) {
+      const pts = shapes[s];
+      if (!pts || pts.length < 3) continue;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      const y0 = Math.max(0, Math.floor(minY) - 1);
+      const y1 = Math.min(h, Math.ceil(maxY) + 1);
+      for (let y = y0; y < y1; y++) {
+        const sy = y + 0.5;
+        xs.length = 0;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const yi = pts[i][1];
+          const yj = pts[j][1];
+          if ((yi > sy) === (yj > sy)) continue;
+          xs.push(pts[i][0] + ((sy - yi) * (pts[j][0] - pts[i][0])) / (yj - yi));
+        }
+        if (xs.length < 2) continue;
+        xs.sort((a, b) => a - b);
+        const row = y * w;
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          let xa = Math.ceil(xs[k] - 0.5);
+          let xb = Math.floor(xs[k + 1] - 0.5);
+          if (xb < 0 || xa >= w) continue;
+          if (xa < 0) xa = 0;
+          if (xb >= w) xb = w - 1;
+          for (let x = xa; x <= xb; x++) out[row + x] = 0;
+        }
+      }
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ файл
@@ -999,18 +1007,22 @@
   function toJSON(hydro) {
     if (!hydro) return null;
     return {
-      version: hydro.version || 1,
+      version: 2,
       cell: hydro.cell,
       gw: hydro.gw,
       gh: hydro.gh,
       rivers: hydro.rivers,
-      lakes: hydro.lakes,
       falls: hydro.falls || [],
       marshes: hydro.marshes || [],
       stats: hydro.stats || null
     };
   }
 
+  /**
+   * Озёра больше не объекты — они вырезаны в маске и сохраняются вместе с ней.
+   * Старые `.wmap` (v1–v2) приносят `lakes`; приложение разово заливает их в
+   * маску при открытии, здесь это поле просто игнорируется.
+   */
   function fromJSON(data) {
     if (!data || !Array.isArray(data.rivers)) return null;
     return {
@@ -1019,12 +1031,11 @@
       gw: data.gw || 0,
       gh: data.gh || 0,
       rivers: data.rivers,
-      lakes: Array.isArray(data.lakes) ? data.lakes : [],
       falls: Array.isArray(data.falls) ? data.falls : [],
       marshes: Array.isArray(data.marshes) ? data.marshes : [],
       stats: data.stats || null
     };
   }
 
-  AF.Hydro = { build, toJSON, fromJSON, pickCell };
+  AF.Hydro = { build, toJSON, fromJSON, pickCell, carveMask };
 })();

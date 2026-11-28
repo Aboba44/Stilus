@@ -432,7 +432,8 @@
     }
 
     /**
-     * Слой воды для текущего региона: вода озёр, их берег, реки.
+     * Слой воды для текущего региона: реки. Озёра сюда не входят — озеро это
+     * вода в маске (вырез в суше), её рисует то же поле расстояний, что и море.
      * Возвращает готовый RGBA-слой и прямоугольник, где он не пуст.
      */
     #buildHydroLayer(outW, outH, wx0, wy0, stride) {
@@ -442,23 +443,9 @@
       const layer = this._hLayer;
       layer.fill(0);
       const c = this.colors;
-      const lakeCol = mixRgb(c.seaShallow, c.seaDeep, 0.35);
       let bb = null;
 
-      // 1. вода озёр
-      for (const lake of hydro.lakes) {
-        if (!lake.pts || lake.pts.length < 3) continue;
-        bb = hydroUnion2(bb, hydroFill(lake.pts, layer, outW, outH, wx0, wy0, stride, lakeCol));
-      }
-
-      // 2. берег озёр — тонкая линия постоянной толщины на экране
-      const rimW = 1.2;
-      for (const lake of hydro.lakes) {
-        if (!lake.pts || lake.pts.length < 3) continue;
-        bb = hydroUnion2(bb, hydroStroke(lake.pts, rimW, rimW, layer, outW, outH, wx0, wy0, stride, 0.9, true, c.coast, false));
-      }
-
-      // 3. реки; на отдалённой камере ручьи не рисуем — иначе на общем плане
+      // реки; на отдалённой камере ручьи не рисуем — иначе на общем плане
       // получается чаща из одинаковых ниток. Чем дальше камера, тем меньше
       // подробностей; минимум на экране — тонкая нитка, а не полоса.
       const lod = stride > 8 ? 5 : stride > 4 ? 3 : stride > 2 ? 1 : 0;
@@ -597,7 +584,8 @@
           const s3 = sdf[si + sw + 1];
           const d = (s0 + (s1 - s0) * fx) * (1 - fy) + (s2 + (s3 - s2) * fx) * fy;
 
-          // --- море
+          // --- вода: море, озёра, реки — одна вода, потому что озеро в маске
+          // это такое же отсутствие суши, как и море
           let depth = -d * shoreInv;
           depth = depth < 0 ? 0 : depth > 1 ? 1 : depth;
           const dw = depth * depth * (3 - 2 * depth);
@@ -826,6 +814,11 @@
       const invR = 1 / radius;
       const exp = 0.55 + (1 - softness) * 2.4;
       const gain = amount * 0.34;
+      // Вода режется не ровным штампом, а с фрактальной модуляцией края:
+      // получаются заливы и мысы, как у нарисованного озера. Суша остаётся
+      // ровной — её мягкость задаёт ползунок.
+      const waterNoise = mode !== 'land';
+      const nSeed = this.seed + 17;
 
       for (let y = y0; y < y1; y++) {
         const dy = y - cy;
@@ -835,7 +828,12 @@
           const dd = Math.sqrt(dx * dx + dy * dy) * invR;
           if (dd >= 1) continue;
 
-          const a = gain * Math.pow(1 - dd, exp);
+          let a = gain * Math.pow(1 - dd, exp);
+          if (waterNoise) {
+            const n1 = noise2(x * 0.011, y * 0.011, nSeed);
+            const n2 = noise2(x * 0.045 + 31.7, y * 0.045 - 12.3, nSeed + 5);
+            a *= 0.7 + 0.6 * (n1 * 0.65 + n2 * 0.35);
+          }
           if (a <= 0.0005) continue;
 
           const i = row + x;
@@ -975,73 +973,6 @@
       }
     }
     return bb;
-  }
-
-  /** Заливка полигона: 4 подсэмпла на строку, дробное покрытие по X. */
-  function hydroFill(pts, layer, outW, outH, wx0, wy0, stride, color) {
-    const n = pts.length;
-    if (n < 3) return null;
-    const cr = color[0];
-    const cg = color[1];
-    const cb = color[2];
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const px = new Float32Array(n);
-    const py = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      px[i] = (pts[i][0] - wx0) / stride;
-      py[i] = (pts[i][1] - wy0) / stride;
-      if (px[i] < minX) minX = px[i];
-      if (px[i] > maxX) maxX = px[i];
-      if (py[i] < minY) minY = py[i];
-      if (py[i] > maxY) maxY = py[i];
-    }
-    const x0 = Math.max(0, Math.floor(minX));
-    const x1 = Math.min(outW, Math.ceil(maxX) + 1);
-    const y0 = Math.max(0, Math.floor(minY));
-    const y1 = Math.min(outH, Math.ceil(maxY) + 1);
-    if (x1 <= x0 || y1 <= y0) return null;
-
-    const xs = [];
-    for (let y = y0; y < y1; y++) {
-      const row = y * outW;
-      for (let sub = 0; sub < 4; sub++) {
-        const sy = y + (sub + 0.5) / 4;
-        xs.length = 0;
-        for (let i = 0; i < n; i++) {
-          const j = (i + 1) % n;
-          const ay = py[i];
-          const by = py[j];
-          if (ay <= sy === by <= sy) continue;
-          const ax = px[i];
-          const bx = px[j];
-          xs.push(ax + ((sy - ay) * (bx - ax)) / (by - ay || 1e-9));
-        }
-        if (xs.length < 2) continue;
-        xs.sort((a, b) => a - b);
-        for (let k = 0; k + 1 < xs.length; k += 2) {
-          const xa = xs[k];
-          const xb = xs[k + 1];
-          if (xb <= xa) continue;
-          const ia = Math.max(x0, Math.floor(xa));
-          const ib = Math.min(x1, Math.ceil(xb));
-          for (let ix = ia; ix < ib; ix++) {
-            const ov = Math.min(ix + 1, xb) - Math.max(ix, xa);
-            if (ov <= 0) continue;
-            const p = (row + ix) << 2;
-            const add = (ov * 0.25 * 255) | 0;
-            const a = layer[p + 3] + add;
-            layer[p] = cr;
-            layer[p + 1] = cg;
-            layer[p + 2] = cb;
-            layer[p + 3] = a > 255 ? 255 : a;
-          }
-        }
-      }
-    }
-    return { x0, y0, x1, y1 };
   }
 
   window.AF = window.AF || {};

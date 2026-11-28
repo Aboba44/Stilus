@@ -72,7 +72,7 @@ function cellElev(hydro, x, y) {
   return e[gy * g.gw + gx];
 }
 
-function analyze(hydro) {
+function analyze(hydro, inputMask) {
   const mouths = { sea: 0, lake: 0, junction: 0, basin: 0 };
   let length = 0;
   let segs = 0;
@@ -99,9 +99,13 @@ function analyze(hydro) {
       }
     }
   }
-  const lakes = hydro.lakes;
-  const smallLakes = lakes.filter((l) => l.area >= 50);
-  const lakesWithoutOutflow = smallLakes.filter((l) => l.outflow == null && l.kind !== 'salt');
+  // Озёра больше не объекты: считаем, сколько суши вырезано в маске.
+  let carvedWater = 0;
+  if (hydro.carvedMask && inputMask) {
+    for (let i = 0; i < inputMask.length; i++) {
+      if (inputMask[i] >= 128 && hydro.carvedMask[i] < 128) carvedWater++;
+    }
+  }
   return {
     rivers: hydro.rivers.length,
     lengthPx: Math.round(length),
@@ -113,11 +117,8 @@ function analyze(hydro) {
     segs,
     uphillShare: +(uphill / Math.max(1, segs)).toFixed(4),
     maxRise: +maxRise.toFixed(3),
-    lakes: lakes.length,
-    lakesWithOutflow: lakes.filter((l) => l.outflow != null).length,
-    salt: lakes.filter((l) => l.kind === 'salt').length,
-    lakeAreaPx: Math.round(lakes.reduce((s, l) => s + l.area, 0)),
-    lakesWithoutOutflow: lakesWithoutOutflow.length,
+    lakesCarved: hydro.stats.lakesCarved || 0,
+    carvedWater,
     maxW: Math.max(0, ...hydro.rivers.map((r) => r.w[1])),
     buildMs: hydro.stats.buildMs
   };
@@ -163,10 +164,10 @@ function seamDiff(doc) {
   const genMs = Date.now() - t0;
 
   const t1 = Date.now();
-  const hydro = Hydro.build({ mask: world.mask, w: W, h: H, seed, rivers: density });
+  const hydro = Hydro.build({ mask: world.mask, w: W, h: H, seed, rivers: density, carveLakes: true });
   const buildMs = Date.now() - t1;
 
-  const m = analyze(hydro);
+  const m = analyze(hydro, world.mask);
   const lands = world.stats.land;
 
   if (m.rivers < 20) fail(`слишком мало рек: ${m.rivers}`);
@@ -174,12 +175,13 @@ function seamDiff(doc) {
   if (m.widthBreaks > 0) fail(`ширина убывает вниз по течению: ${m.widthBreaks} рек`);
   if (m.outside > 0) fail(`точки за пределами листа: ${m.outside}`);
   if (m.uphillShare > 0.02) fail(`реки в гору: ${(m.uphillShare * 100).toFixed(1)} % сегментов`);
-  if (m.lakesWithoutOutflow > 0) fail(`озёра без стока и без пометки: ${m.lakesWithoutOutflow}`);
+  if (m.lakesCarved < 1) fail('озёра не вырезались: нет впадин');
+  if (m.carvedWater <= 0) fail('маска не изменилась: озёра не стали водой');
 
   // ---- рендер и шов
   const doc = new MapDoc(W, H, PRESETS[0]);
   doc.seed = seed;
-  doc.applyWorld({ seed, params: world.params, plates: world.plates, hotspots: world.hotspots, river: null, mask: world.mask });
+  doc.applyWorld({ seed, params: world.params, plates: world.plates, hotspots: world.hotspots, river: null, mask: hydro.carvedMask || world.mask });
   doc.setHydro(hydro);
   doc.rebuildSdfAll();
 

@@ -53,6 +53,16 @@
     document.querySelector(`[data-tool="${name}"]`).click();
     return document.getElementById('status-hint').textContent;
   };
+  const waterIn = (x0, y0, w, h) => {
+    const d = st.doc;
+    let c = 0;
+    for (let y = Math.max(0, y0); y < Math.min(d.h, y0 + h); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(d.w, x0 + w); x++) {
+        if (d.mask[y * d.w + x] < 128) c++;
+      }
+    }
+    return c;
+  };
   const key = (k, extra = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {
     key: k, bubbles: true, ...extra
   }));
@@ -61,6 +71,22 @@
   const cy = doc.h / 2;
   const riverPts = [];
   for (let i = 0; i <= 12; i++) riverPts.push([cx - 180 + i * 30, cy + Math.sin(i / 2) * 24]);
+
+  // Точка суши рядом с центром: озеро вырезаем именно в суше, иначе проверка
+  // «кисть режет воду» ничего не проверяет.
+  let landX = cx;
+  let landY = cy;
+  find: for (let r = 0; r < 500; r += 10) {
+    for (let a = 0; a < 24; a++) {
+      const x = Math.round(cx + Math.cos(a) * r);
+      const y = Math.round(cy + Math.sin(a) * r);
+      if (x > 100 && y > 100 && x < doc.w - 100 && y < doc.h - 100 && doc.mask[y * doc.w + x] >= 128) {
+        landX = x;
+        landY = y;
+        break find;
+      }
+    }
+  }
 
   // 1. Река
   out.hintRiver = tool('river');
@@ -80,25 +106,31 @@
   if (out.riversAfter !== riversBefore + 1) fail('река не добавилась');
   if (!handRiver || handRiver.source !== 'hand') fail('у реки нет source=hand');
 
-  // 2. Озеро: замкнутый обвод
+  // 2. Озеро — это кисть воды: вырезаем сушу
   out.hintLake = tool('lake');
-  const lakesBefore = doc.hydro ? doc.hydro.lakes.length : 0;
-  const lakePts = [];
-  const lx = cx + 170;
-  const ly = cy - 90;
-  for (let i = 0; i <= 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    lakePts.push([lx + Math.cos(a) * 48, ly + Math.sin(a) * 34]);
-  }
-  await drag(lakePts);
-  out.lakesAfter = doc.hydro ? doc.hydro.lakes.length : 0;
-  const handLake = doc.hydro && doc.hydro.lakes[doc.hydro.lakes.length - 1];
-  out.lake = handLake
-    ? { source: handLake.source, area: handLake.area, points: handLake.pts.length }
-    : null;
-  if (out.lakesAfter !== lakesBefore + 1) fail('озеро не добавилось');
-  if (!handLake || handLake.source !== 'hand') fail('у озера нет source=hand');
-  if (!handLake || handLake.area < 100) fail('площадь озера подозрительно мала: ' + (handLake && handLake.area));
+  const lakeCx = landX;
+  const lakeCy = landY;
+  const lakeRect = [lakeCx - 90, lakeCy - 70, 180, 140];
+  const lakeWater0 = waterIn(...lakeRect);
+  await drag([[lakeCx - 30, lakeCy], [lakeCx + 30, lakeCy]]);
+  await wait(250);
+  const lakeWater1 = waterIn(...lakeRect);
+  out.lake = {
+    carved: lakeWater1 - lakeWater0,
+    lakesInHydro: doc.hydro && doc.hydro.lakes ? doc.hydro.lakes.length : 0
+  };
+  if (lakeWater1 - lakeWater0 < 200) fail('кисть «Озеро» почти не вырезала воду: ' + (lakeWater1 - lakeWater0));
+  if (doc.hydro && doc.hydro.lakes && doc.hydro.lakes.length) fail('озёра всё ещё объекты');
+
+  // 2б. Кисть «Суша» заливает вырезанное озеро: вода и суша живут по одному
+  // правилу (это и был исходный баг — объект закрасить было нельзя).
+  tool('land');
+  const lakeFillBefore = waterIn(...lakeRect);
+  await drag([[lakeCx - 30, lakeCy], [lakeCx + 30, lakeCy]]);
+  await wait(250);
+  const lakeFillAfter = waterIn(...lakeRect);
+  out.landFillsLake = { before: lakeFillBefore, after: lakeFillAfter };
+  if (!(lakeFillAfter < lakeFillBefore)) fail('кисть «Суша» не залила вырезанное озеро');
 
   // 3. Ширина и имя
   tool('select');
@@ -153,21 +185,21 @@
   out.undeleted = doc.hydro.rivers.some((r) => r.id === handRiver.id && r.name === 'Тестовая');
   if (!out.undeleted) fail('отмена не вернула удалённую реку');
 
-  // 7. Пересчёт не трогает ручное
+  // 7. Пересчёт не трогает ни ручное, ни вырезанную воду
   const handRiversBefore = doc.hydro.rivers.filter((r) => r.source === 'hand').length;
-  const handLakesBefore = doc.hydro.lakes.filter((l) => l.source === 'hand').length;
+  const carvedBefore = waterIn(...lakeRect);
   document.querySelector('[data-action="rebuild-hydro"]').click();
   await wait(200);
   await idle();
   await wait(400);
   out.afterRebuild = {
     handRivers: doc.hydro.rivers.filter((r) => r.source === 'hand').length,
-    handLakes: doc.hydro.lakes.filter((l) => l.source === 'hand').length,
+    carvedWater: waterIn(...lakeRect),
     generated: doc.hydro.rivers.filter((r) => r.source === 'gen').length,
     stale: !!doc.hydroStale
   };
   if (out.afterRebuild.handRivers !== handRiversBefore) fail('пересчёт потерял ручные реки');
-  if (out.afterRebuild.handLakes !== handLakesBefore) fail('пересчёт потерял ручные озёра');
+  if (out.afterRebuild.carvedWater < carvedBefore) fail('пересчёт стёр вырезанную воду');
   if (out.afterRebuild.stale) fail('после пересчёта осталась пометка «устарело»');
 
   // 8. Правка берега помечает воду устаревшей

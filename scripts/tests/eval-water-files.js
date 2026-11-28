@@ -41,6 +41,16 @@
     await wait(250);
   };
   const tool = (name) => document.querySelector(`[data-tool="${name}"]`).click();
+  const waterIn = (x0, y0, w, h) => {
+    const d = st.doc;
+    let c = 0;
+    for (let y = Math.max(0, y0); y < Math.min(d.h, y0 + h); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(d.w, x0 + w); x++) {
+        if (d.mask[y * d.w + x] < 128) c++;
+      }
+    }
+    return c;
+  };
 
   let px = 0;
   let py = 0;
@@ -60,12 +70,16 @@
   await drag(riverPts);
 
   tool('lake');
-  const lakePts = [];
-  for (let i = 0; i <= 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    lakePts.push([px + 120 + Math.cos(a) * 40, py + Math.sin(a) * 30]);
-  }
-  await drag(lakePts);
+  // Озеро — это вырезанная вода кистью, а не объект.
+  const lakeCx = px;
+  const lakeCy = py;
+  const lakeRect = [lakeCx - 90, lakeCy - 70, 180, 140];
+  const lakeWaterBefore = waterIn(...lakeRect);
+  await drag([[lakeCx - 30, lakeCy], [lakeCx + 30, lakeCy]]);
+  await wait(250);
+  const lakeWaterCarved = waterIn(...lakeRect);
+  out.lakeCarved = lakeWaterCarved - lakeWaterBefore;
+  if (lakeWaterCarved - lakeWaterBefore < 200) fail('кисть «Озеро» почти не вырезала воду: ' + (lakeWaterCarved - lakeWaterBefore));
 
   tool('select');
   send('pointerdown', riverPts[5][0], riverPts[5][1]);
@@ -100,13 +114,12 @@
 
   const h = st.doc.hydro;
   const river = h && h.rivers.find((r) => r.source === 'hand');
-  const lake = h && h.lakes.find((l) => l.source === 'hand');
+  const lakeWaterAfter = waterIn(...lakeRect);
   out.reopened = {
     size: [st.doc.w, st.doc.h],
     rivers: h ? h.rivers.length : 0,
-    lakes: h ? h.lakes.length : 0,
     river: river ? { name: river.name, width: river.w[1], points: river.pts.length } : null,
-    lake: lake ? { area: lake.area, points: lake.pts.length } : null,
+    lakeWater: { before: lakeWaterBefore, after: lakeWaterAfter },
     stale: !!st.doc.hydroStale,
     meta: document.getElementById('meta-hydro').textContent
   };
@@ -116,8 +129,9 @@
     if (river.w[1] !== 7) fail('ширина реки не сохранилась: ' + river.w[1]);
     if (river.pts.length < 2) fail('у реки нет геометрии');
   }
-  if (!lake) fail('после открытия пропало ручное озеро');
-  else if (!(lake.area > 100)) fail('у озера не сохранилась площадь: ' + lake.area);
+  if (lakeWaterAfter < lakeWaterBefore) {
+    fail(`вырезанное озеро не пережило сохранение: ${lakeWaterBefore} → ${lakeWaterAfter} px`);
+  }
   if (!out.reopened.stale) fail('пометка «устарело» не пережила сохранение');
   if (out.reopened.stale && !/устарело/.test(out.reopened.meta)) fail('в сводке нет «устарело» после открытия');
 

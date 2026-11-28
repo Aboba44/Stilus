@@ -171,9 +171,10 @@ function stitch(a, b, rect, axis, seam, stride) {
   let painted = 0;
   for (let i = 0; i < base.mask.length; i++) if (base.mask[i] !== before[i]) painted++;
 
-  // Гидросеть — векторный слой: реки и озёра пересекают шов, и он обязан
-  // рендериться одинаково. Считаем её по итоговой маске (с мазком).
-  const hydro = Hydro.build({ mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45 });
+  // Гидросеть — реки-полилинии, а озёра вырезаются в маске. И то, и другое
+  // пересекает шов, и он обязан рендериться одинаково.
+  const hydro = Hydro.build({ mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true });
+  if (hydro.carvedMask) base.mask = hydro.carvedMask;
   base.setHydro(hydro);
 
   const out = {
@@ -182,7 +183,7 @@ function stitch(a, b, rect, axis, seam, stride) {
     halo: HALO,
     paintedPixels: painted,
     rivers: hydro.rivers.length,
-    lakes: hydro.lakes.length,
+    lakesCarved: hydro.stats.lakesCarved || 0,
     cases: [],
     fails: []
   };
