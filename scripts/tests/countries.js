@@ -90,6 +90,175 @@ out.distance = { inside: +Math.sqrt(dInside).toFixed(3), edge: +Math.sqrt(dEdge)
 ok(Math.abs(Math.sqrt(dEdge)) < 1e-6, 'на кромке расстояние не ноль');
 ok(Math.abs(Math.sqrt(dInside) - 50) < 1e-6, 'расстояние внутри не 50: ' + Math.sqrt(dInside));
 
+// --------------------------------------------------------- общая граница
+
+// Новая страна B заходит на старую A. После вычитания у B не остаётся
+// площади внутри A, а её кромка идёт по кромке A — то есть одна на двоих.
+const A = [[0, 0], [100, 0], [100, 100], [0, 100]];
+const B = [[50, 50], [150, 50], [150, 150], [50, 150]];
+const cut = Countries.subtract([B], [A]);
+const cutArea = cut.parts.reduce((s, p) => s + Math.abs(Countries.signedArea(p)), 0);
+let shared = 0;
+for (const p of cut.parts[0] || []) {
+  if ((Math.abs(p[0] - 50) < 0.2 && Math.abs(p[1] - 100) < 0.2) ||
+      (Math.abs(p[0] - 100) < 0.2 && Math.abs(p[1] - 50) < 0.2)) shared++;
+}
+const ACountry = { parts: [A] };
+let insideA = 0;
+for (const p of cut.parts[0] || []) {
+  if (Countries.pointIn(ACountry, p[0] + 0.01, p[1] + 0.01) &&
+      Math.abs(p[0] - 50) > 0.2 && Math.abs(p[0] - 100) > 0.2 &&
+      Math.abs(p[1] - 50) > 0.2 && Math.abs(p[1] - 100) > 0.2) insideA++;
+}
+out.subtract = {
+  parts: cut.parts.length,
+  changed: cut.changed,
+  area: +cutArea.toFixed(2),
+  shared: shared,
+  insideA: insideA
+};
+ok(cut.changed && cut.parts.length === 1, 'пересечение квадратов не обрезано');
+ok(Math.abs(cutArea - 7500) < 2, `площадь B\\A = ${cutArea}, ожидалось 7500`);
+ok(shared === 2, `общих углов на кромке A: ${shared}, ожидалось 2`);
+ok(insideA === 0, `в контуре B остались вершины внутри A: ${insideA}`);
+
+// Если кромки не пересекаются — страна не меняется: вложенная страна
+// остаётся анклавом, а не исчезает.
+const inside = Countries.subtract([[[20, 20], [30, 20], [30, 30], [20, 30]]], [A]);
+out.subtractInside = { changed: inside.changed, parts: inside.parts.length, area: inside.parts.length ? Math.abs(Countries.signedArea(inside.parts[0])) : 0 };
+ok(!inside.changed, 'вложенная страна без пересечения кромок обрезана');
+ok(inside.parts.length === 1 && Math.abs(out.subtractInside.area - 100) < 1e-6, 'вложенная страна потеряла площадь');
+
+// Страна, разрезанная чужой полосой, распадается на две части.
+const split = Countries.subtract([A], [[[-10, 40], [110, 40], [110, 60], [-10, 60]]]);
+const splitAreas = split.parts.map((p) => Math.abs(Countries.signedArea(p))).sort((a, b) => a - b);
+out.subtractSplit = { parts: split.parts.length, areas: splitAreas.map((v) => +v.toFixed(1)) };
+ok(split.parts.length === 2, `полоса не разрезала страну: ${split.parts.length} частей`);
+ok(splitAreas.length === 2 && Math.abs(splitAreas[0] - 4000) < 2 && Math.abs(splitAreas[1] - 4000) < 2,
+  `площади половин не 4000: ${splitAreas.map((v) => v.toFixed(1)).join(' / ')}`);
+
+// Направление обхода не важно: результат тот же.
+const reversed = Countries.subtract([B.slice().reverse()], [A.slice().reverse()]);
+const revArea = reversed.parts.reduce((s, p) => s + Math.abs(Countries.signedArea(p)), 0);
+out.subtractReversed = { changed: reversed.changed, area: +revArea.toFixed(2) };
+ok(reversed.changed && Math.abs(revArea - 7500) < 2, `обратный обход сломал вычитание: ${revArea}`);
+
+// Детерминизм: один и тот же вход даёт один и тот же контур.
+const againCut = Countries.subtract([B], [A]);
+out.subtractDeterministic = JSON.stringify(cut.parts) === JSON.stringify(againCut.parts);
+ok(out.subtractDeterministic, 'вычитание не детерминировано');
+
+// ------------------------------------------------------- прилипание к соседу
+
+// Зазор 3 px: вершины садятся на кромку A, площадь почти не меняется.
+const near = Countries.snapParts([[[103, 10], [203, 10], [203, 90], [103, 90]]], [A], 5);
+const nearPart = near.parts[0];
+const nearArea = Math.abs(Countries.signedArea(nearPart));
+let onEdge = 0;
+for (const p of nearPart) if (Math.abs(p[0] - 100) < 0.2 && p[1] > 9 && p[1] < 91) onEdge++;
+out.snap = {
+  moved: near.moved,
+  inserted: near.inserted,
+  area: +nearArea.toFixed(1),
+  onEdge
+};
+ok(near.moved >= 2, `вершины у зазора не прилипли: moved=${near.moved}`);
+ok(onEdge >= 2, `после прилипания нет вершин на кромке A: ${onEdge}`);
+ok(nearArea > 8100 && nearArea < 8300, `прилипание слишком сильно изменило площадь: ${nearArea}`);
+
+// T-узлы: ребро идёт в 3 px от кромки, но вершины далеко от её концов.
+const tNear = Countries.snapParts([[[103, -50], [203, -50], [203, 150], [103, 150]]], [A], 5);
+const tPart = tNear.parts[0];
+const tArea = Math.abs(Countries.signedArea(tPart));
+const tHas = (x, y) => tPart.some((p) => Math.abs(p[0] - x) < 0.2 && Math.abs(p[1] - y) < 0.2);
+out.snapT = {
+  moved: tNear.moved,
+  inserted: tNear.inserted,
+  area: +tArea.toFixed(1),
+  top: tHas(100, 0),
+  bottom: tHas(100, 100)
+};
+ok(tNear.inserted >= 2, `T-узлы не вставились: inserted=${tNear.inserted}`);
+ok(out.snapT.top && out.snapT.bottom, 'в ребро не попали вершины кромки A');
+ok(Math.abs(tArea - 20450) < 2, `T-прилипание неверно изменило площадь: ${tArea}`);
+
+// Нулевой допуск и далёкая страна ничего не трогают.
+const farSnap = Countries.snapParts([[[500, 500], [600, 500], [600, 600], [500, 600]]], [A], 5);
+const zeroSnap = Countries.snapParts([[[103, 10], [203, 10], [203, 90], [103, 90]]], [A], 0);
+out.snapKeep = {
+  farMoved: farSnap.moved + farSnap.inserted,
+  zeroMoved: zeroSnap.moved + zeroSnap.inserted,
+  zeroSame: JSON.stringify(zeroSnap.parts) === JSON.stringify([[[103, 10], [203, 10], [203, 90], [103, 90]]])
+};
+ok(out.snapKeep.farMoved === 0, 'далёкая страна прилипла к соседу');
+ok(out.snapKeep.zeroMoved === 0 && out.snapKeep.zeroSame, 'нулевой допуск изменил контур');
+
+// Прилипание детерминировано.
+const againNear = Countries.snapParts([[[103, 10], [203, 10], [203, 90], [103, 90]]], [A], 5);
+out.snapDeterministic = JSON.stringify(near.parts) === JSON.stringify(againNear.parts);
+ok(out.snapDeterministic, 'прилипание не детерминировано');
+
+// ------------------------------------------------------------- проверка
+
+const issueCountry = (id, parts) => ({ id, parts });
+const crossingIssues = Countries.findIssues([
+  issueCountry(1, [A]),
+  issueCountry(2, [B])
+]);
+out.issuesCross = {
+  count: crossingIssues.length,
+  type: crossingIssues[0] ? crossingIssues[0].type : null,
+  a: crossingIssues[0] ? crossingIssues[0].a : null,
+  b: crossingIssues[0] ? crossingIssues[0].b : null,
+  points: crossingIssues[0] ? crossingIssues[0].count : 0,
+  at: crossingIssues[0] ? crossingIssues[0].at : null
+};
+ok(out.issuesCross.count === 1, `пересечение пары не найдено: ${out.issuesCross.count}`);
+ok(out.issuesCross.type === 'cross' && out.issuesCross.a === 1 && out.issuesCross.b === 2, 'пересечение пары неверного типа');
+ok(out.issuesCross.points === 2, `у двух квадратов ожидалось 2 пересечения: ${out.issuesCross.points}`);
+
+// Общая граница — не ошибка: совпадающие участки и касание вершин.
+const sharedIssues = Countries.findIssues([
+  issueCountry(1, [A]),
+  issueCountry(2, [[[100, 0], [200, 0], [200, 100], [100, 100]]])
+]);
+const touchIssues = Countries.findIssues([
+  issueCountry(1, [A]),
+  issueCountry(2, [[[100, 100], [200, 100], [200, 200], [100, 200]]])
+]);
+out.issuesShared = { shared: sharedIssues.length, touch: touchIssues.length };
+ok(out.issuesShared.shared === 0, 'общая граница ошибочно признана пересечением');
+ok(out.issuesShared.touch === 0, 'касание вершинами ошибочно признано пересечением');
+
+// Самопересечение и вырожденный контур.
+const bow = [[0, 0], [100, 100], [100, 0], [0, 100]];
+const selfIssues = Countries.findIssues([issueCountry(3, [bow])]);
+const lineIssues = Countries.findIssues([issueCountry(4, [[[0, 0], [50, 0], [100, 0]]])]);
+out.issuesSelf = {
+  types: selfIssues.map((i) => i.type),
+  line: lineIssues.map((i) => i.type)
+};
+ok(selfIssues.some((i) => i.type === 'self'), 'самопересечение не найдено');
+ok(lineIssues.some((i) => i.type === 'degenerate'), 'вырожденный контур не найден');
+
+// Пересечение частей одной страны — тоже self, а не cross.
+const partIssues = Countries.findIssues([
+  issueCountry(5, [A, [[50, 50], [150, 50], [150, 150], [50, 150]]])
+]);
+out.issuesParts = partIssues.map((i) => ({ type: i.type, a: i.a }));
+ok(partIssues.some((i) => i.type === 'self' && i.a === 5), 'пересечение частей страны не найдено');
+ok(!partIssues.some((i) => i.type === 'cross'), 'части одной страны помечены как cross');
+
+// Чистая карта и лимит выдачи.
+out.issuesClean = Countries.findIssues([issueCountry(1, [A]), issueCountry(2, [[[200, 0], [300, 0], [300, 100], [200, 100]]])]).length;
+ok(out.issuesClean === 0, 'чистая карта дала ошибки');
+out.issuesLimited = Countries.findIssues([
+  issueCountry(1, [A]),
+  issueCountry(2, [B]),
+  issueCountry(3, [bow])
+], { limit: 2 }).length;
+ok(out.issuesLimited === 2, `лимит проверки не соблюдён: ${out.issuesLimited}`);
+
 // ------------------------------------------------------------- упрощение
 
 const circle = [];

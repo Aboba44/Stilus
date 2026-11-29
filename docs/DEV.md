@@ -23,7 +23,7 @@ node scripts/tests/lakes-shape.js      # озёра: прямых кромок �
 node scripts/tests/lakes-carve.js      # озёра-вырезы: маска меняется, источник цел, идемпотентно
 node scripts/tests/lake-brush.js       # кисть озера: шероховатость и детализация меняют берег
 node scripts/tests/lakes-render.js     # озёра: вода как у моря (отмель/тень/рябь), разброс яркости ≥ 80
-node scripts/tests/countries.js        # страны: данные, геометрия, шов кусков = 0, видимость, JSON
+node scripts/tests/countries.js        # страны: данные, геометрия, вычитание, прилипание и проверка границ, шов кусков = 0, видимость, JSON
 node scripts/tests/coastsnap.js        # обхват берега: остров, архипелаг, озеро, быстрый путь, шаг 2
 ```
 

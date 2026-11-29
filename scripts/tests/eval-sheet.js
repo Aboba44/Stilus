@@ -76,7 +76,9 @@
   out.customBig = { w: Number(wEl.value), h: Number(hEl.value), note: noteEl.textContent };
   if (Number(wEl.value) > 16384) fail('ширина не подрезана до 16384');
   if ((Number(wEl.value) * Number(hEl.value)) / 1e6 > 48.05) fail('площадь не подрезана до 48 Мп');
-  if (!noteEl.textContent.includes('предел')) fail('подпись не объясняет подрезку: ' + noteEl.textContent);
+  if (!(noteEl.classList.contains('warn') && noteEl.textContent.includes('16384'))) {
+    fail('подпись не объясняет подрезку: ' + noteEl.textContent);
+  }
 
   setDim(wEl, 100);
   out.customSmall = { w: Number(wEl.value), h: Number(hEl.value) };

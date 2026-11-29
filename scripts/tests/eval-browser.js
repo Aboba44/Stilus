@@ -46,9 +46,8 @@
   out.panelFavChip = Array.from(document.querySelectorAll('.asset-group')).map((b) => b.textContent).find((t) => t.startsWith('★')) || null;
   out.storedFavorites = await window.api.getFavorites();
 
-  // фильтр «Избранное»
-  Array.from(document.querySelectorAll('.browser-group'))
-    .find((b) => b.querySelector('span').textContent.includes('Избранное')).click();
+  // фильтр «Избранное» — по data-group, чтобы тест не зависел от языка
+  document.querySelector('.browser-group[data-group="fav"]').click();
   await wait(250);
   out.tilesInFavorites = document.querySelectorAll('.sprite-tile').length;
   out.favoriteTileRel = document.querySelector('.sprite-tile').dataset.rel;

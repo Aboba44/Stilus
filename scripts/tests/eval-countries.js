@@ -26,6 +26,9 @@
   // Мир детерминирован: иначе река может оказаться ровно под точкой захвата
   // кромки, и «V» выберет воду вместо страны.
   document.getElementById('seed-input').value = '20261129';
+  // Пропорции задаём явно: сохранённые настройки новой карты могли изменить
+  // соотношение, и тогда генератор даёт другой мир — тест становится плавающим.
+  document.querySelector('#start-aspects .chip[data-aspect="3:2"]').click();
   document.querySelector('#start-sizes .size-option[data-step="xs"]').click();
   document.getElementById('start-create').click();
   await wait(250);
@@ -192,6 +195,39 @@
     }
     return b;
   };
+  /**
+   * Точка внутри страны. Обхват берега может разбить нарисованную область на
+   * несколько частей (материк и острова), поэтому центр исходной площадки не
+   * обязан оказаться внутри: берём самую крупную часть и ищем точку в ней.
+   */
+  const insidePoint = (country) => {
+    const CAC = window.AF.Countries;
+    let best = null;
+    let bestArea = -1;
+    for (const part of country.parts || []) {
+      const area = Math.abs(CAC.signedArea(part));
+      if (area > bestArea) {
+        bestArea = area;
+        best = part;
+      }
+    }
+    const bb = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const p of best || []) {
+      bb.x0 = Math.min(bb.x0, p[0]); bb.x1 = Math.max(bb.x1, p[0]);
+      bb.y0 = Math.min(bb.y0, p[1]); bb.y1 = Math.max(bb.y1, p[1]);
+    }
+    const sx = Math.max(3, (bb.x1 - bb.x0) / 24);
+    const sy = Math.max(3, (bb.y1 - bb.y0) / 24);
+    for (let y = bb.y0 + sy / 2; y < bb.y1; y += sy) {
+      for (let x = bb.x0 + sx / 2; x < bb.x1; x += sx) {
+        if (CAC.pointIn({ parts: [best] }, x, y)) return [x, y];
+      }
+    }
+    // совсем тонкая часть — берём середину ребра: клик по кромке тоже выбирает
+    const a = best && best[0];
+    const b = best && best[1 % best.length];
+    return a && b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : [cx, cy];
+  };
 
   // Площадка на суше, вокруг которой нет воды: иначе обхват берега превратит
   // ручной контур в трассированный и края станут короткими.
@@ -294,7 +330,9 @@
     width: country.width
   };
   if (country.source !== 'hand') fail('у страны нет source=hand');
-  if ((country.parts || []).length !== 1) fail('контур не стал одной частью');
+  // Обхват берега может законно вернуть несколько частей (материк и острова),
+  // поэтому здесь проверяем, что контур вообще есть, а не что он один.
+  if (!(country.parts || []).length) fail('у нарисованной страны нет ни одной части');
   if (!(country.parts[0].length >= 3)) fail('в контуре меньше трёх точек');
   if (st.countrySel !== country.id) fail('созданная страна не выбралась');
 
@@ -547,7 +585,9 @@
 
   // 10. Удаление и отмена
   tool('country');
-  await click(cx, cy);
+  const inside = insidePoint(country);
+  out.insidePoint = inside;
+  await click(inside[0], inside[1]);
   await wait(140);
   out.selectedInside = st.countrySel;
   if (st.countrySel !== country.id) fail('в инструменте стран клик внутри не выбрал страну');
@@ -597,8 +637,8 @@
   // 12. После открытия страна снова выбирается
   if (back) {
     tool('country');
-    const bb = partBounds(back);
-    await click((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2);
+    const p = insidePoint(back);
+    await click(p[0], p[1]);
     await wait(160);
     out.reopenedSelected = st.countrySel;
     if (st.countrySel !== back.id) fail('после открытия страна не выбирается');
@@ -727,6 +767,189 @@
       }
     }
   }
+
+  // 13б. Общая граница: поздняя страна обрезается по ранней, участок кромки
+  // становится общим, а кнопка «Сшить границы» сводит уже нарисованные страны.
+  key('Escape');
+  await wait(80);
+  const keepCountries = live.countries;
+  const square = (id, x0, y0, x1, y1) => ({
+    id,
+    name: null,
+    parts: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
+    color: '#8a4b2a',
+    width: 2,
+    dash: 0,
+    coast: 0,
+    capital: null,
+    source: 'hand'
+  });
+  const areaOf = (c) => (c.parts || []).reduce((s, p) => s + Math.abs(window.AF.Countries.signedArea(p)), 0);
+  const hasPoint = (c, x, y) => (c.parts || []).some((p) => p.some((q) =>
+    Math.abs(q[0] - x) < 0.3 && Math.abs(q[1] - y) < 0.3));
+  const gx = Math.round(live.w * 0.55);
+  const gy = Math.round(live.h * 0.55);
+  const c1 = square(9101, gx, gy, gx + 160, gy + 160);
+  const c2 = square(9102, gx + 90, gy + 90, gx + 250, gy + 250);
+  live.countries = [c1, c2];
+  st.countrySel = null;
+  tool('country');
+  await click(gx + 10, gy + 10);
+  await wait(180);
+  const stitchBtn = document.getElementById('country-stitch');
+  out.stitchButton = { exists: !!stitchBtn, enabled: !!stitchBtn && !stitchBtn.disabled };
+  if (!stitchBtn) fail('нет кнопки «Сшить границы»');
+  if (stitchBtn && stitchBtn.disabled) fail('кнопка «Сшить границы» выключена при двух странах');
+  if (stitchBtn && !stitchBtn.disabled) {
+    stitchBtn.click();
+    await wait(420);
+  }
+  out.stitch = {
+    c2area: +areaOf(c2).toFixed(1),
+    sharedA: hasPoint(c2, gx + 160, gy + 90),
+    sharedB: hasPoint(c2, gx + 90, gy + 160),
+    c1area: +areaOf(c1).toFixed(1)
+  };
+  // 160×160 − 70×70 = 20700; старшая страна не меняется.
+  if (Math.abs(out.stitch.c2area - 20700) > 2) fail('кнопка «Сшить границы» не обрезала позднюю страну: ' + out.stitch.c2area);
+  if (!out.stitch.sharedA || !out.stitch.sharedB) fail('у стран нет общих углов границы');
+  if (Math.abs(out.stitch.c1area - 25600) > 2) fail('старшая страна изменилась при сшивании');
+
+  // Автоматически: новая страна, заходящая на старую, обрезается при замыкании.
+  const cob = document.getElementById('country-coast');
+  cob.checked = false;
+  cob.dispatchEvent(new Event('change', { bubbles: true }));
+  const rough = document.getElementById('country-rough');
+  rough.value = '0';
+  rough.dispatchEvent(new Event('input', { bubbles: true }));
+  const smooth = document.getElementById('country-smooth');
+  smooth.value = '0';
+  smooth.dispatchEvent(new Event('input', { bubbles: true }));
+
+  // Прилипание к соседу: зазор 4 px закрывается, кромка садится на чужую.
+  const snapBox = document.getElementById('country-snap');
+  out.snapSetting = { exists: !!snapBox, checked: !!snapBox && snapBox.checked, state: st.countrySnap };
+  if (!snapBox) fail('нет галочки «Прилипать к границам соседей»');
+  if (snapBox && !snapBox.checked) fail('прилипание к соседям выключено по умолчанию');
+  if (st.countrySnap !== true) fail('в состоянии прилипание к соседям выключено');
+  const maxXOf = (c) => (c.parts || []).reduce((m, p) => p.reduce((mm, q) => Math.max(mm, q[0]), m), -Infinity);
+  live.countries = [square(9104, gx, gy, gx + 160, gy + 160)];
+  st.countrySel = null;
+  tool('country');
+  key('Escape');
+  await wait(100);
+  await drawRect(gx - 80, gy + 20, gx - 4, gy + 80);
+  const gapMade = (live.countries || []).find((c) => c.id === st.countrySel);
+  out.snapGap = {
+    created: !!gapMade,
+    right: gapMade ? +maxXOf(gapMade).toFixed(1) : null,
+    area: gapMade ? +areaOf(gapMade).toFixed(1) : 0
+  };
+  if (!gapMade) fail('страна с зазором не создалась');
+  if (gapMade && Math.abs(maxXOf(gapMade) - gx) > 0.6) fail('зазор не закрылся прилипанием: ' + maxXOf(gapMade));
+  if (gapMade && Math.abs(areaOf(gapMade) - 4800) > 120) fail('прилипание неверно изменило площадь: ' + areaOf(gapMade));
+
+  // Выключенное прилипание: зазор остаётся зазором.
+  snapBox.checked = false;
+  snapBox.dispatchEvent(new Event('change', { bubbles: true }));
+  live.countries = [square(9105, gx, gy, gx + 160, gy + 160)];
+  st.countrySel = null;
+  tool('country');
+  key('Escape');
+  await wait(100);
+  await drawRect(gx - 80, gy + 20, gx - 4, gy + 80);
+  const gapOff = (live.countries || []).find((c) => c.id === st.countrySel);
+  out.snapOff = {
+    created: !!gapOff,
+    right: gapOff ? +maxXOf(gapOff).toFixed(1) : null,
+    area: gapOff ? +areaOf(gapOff).toFixed(1) : 0
+  };
+  if (!gapOff) fail('страна без прилипания не создалась');
+  if (gapOff && Math.abs(maxXOf(gapOff) - (gx - 4)) > 0.6) fail('выключенное прилипание сдвинуло кромку: ' + maxXOf(gapOff));
+  snapBox.checked = true;
+  snapBox.dispatchEvent(new Event('change', { bubbles: true }));
+
+  live.countries = [square(9103, gx, gy, gx + 160, gy + 160)];
+  st.countrySel = null;
+  tool('country');
+  key('Escape');
+  await wait(100);
+  await drawRect(gx - 80, gy + 20, gx + 120, gy + 80);
+  const autoMade = (live.countries || []).find((c) => c.id === st.countrySel);
+  const autoArea = autoMade ? areaOf(autoMade) : 0;
+  out.autoClip = {
+    created: !!autoMade,
+    area: +autoArea.toFixed(1),
+    inside: autoMade ? autoMade.parts.some((p) => p.some((q) =>
+      q[0] > gx + 0.5 && q[1] > gy + 0.5)) : false
+  };
+  // 200×60 минус заход 120×60 = 4800; внутри старой страны вершин быть не должно.
+  if (!autoMade) fail('страна поверх соседа не создалась');
+  if (autoMade && Math.abs(autoArea - 4800) > 260) fail('новая страна не обрезалась по соседу при замыкании: ' + autoArea);
+  if (out.autoClip.inside) fail('у новой страны остались вершины внутри соседа');
+
+  // 13в. Список стран, порядок старшинства и проверка границ.
+  const cA = square(9201, gx, gy, gx + 160, gy + 160);
+  const cB = square(9202, gx + 90, gy + 90, gx + 250, gy + 250);
+  cA.name = 'A';
+  cB.name = 'B';
+  live.countries = [cA, cB];
+  st.countrySel = null;
+  tool('country');
+  await wait(120);
+  const rows = [...document.querySelectorAll('#country-list .country-row')];
+  out.countryList = {
+    rows: rows.length,
+    names: rows.map((r) => r.querySelector('.country-row-name').textContent)
+  };
+  if (rows.length !== 2) fail(`в списке стран ${rows.length} строк вместо 2`);
+  if (out.countryList.names.join('|') !== 'A|B') fail('список стран неверного порядка: ' + out.countryList.names.join('|'));
+  if (rows.length === 2) {
+    rows[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await wait(140);
+    out.listSelect = st.countrySel;
+    if (st.countrySel !== 9202) fail('клик по строке списка не выбрал страну: ' + st.countrySel);
+    // после выбора список перерисован — берём живую строку заново
+    const liveRows = [...document.querySelectorAll('#country-list .country-row')];
+    const up = liveRows[1] ? liveRows[1].querySelector('[data-act="up"]') : null;
+    if (!up) fail('в строке нет кнопки «выше»');
+    else {
+      up.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await wait(180);
+    }
+    out.countryOrder = live.countries.map((c) => c.name);
+    if (out.countryOrder.join('|') !== 'B|A') fail('порядок старшинства не поменялся: ' + out.countryOrder.join('|'));
+  }
+  document.getElementById('country-check').click();
+  await wait(220);
+  const issueEls = [...document.querySelectorAll('#country-issues .country-issue')];
+  out.check = {
+    issues: issueEls.length,
+    text: issueEls[0] ? issueEls[0].textContent : ''
+  };
+  if (issueEls.length !== 1) fail(`проверка границ нашла ${issueEls.length} проблем вместо 1`);
+  if (issueEls[0] && out.check.text.indexOf('Пересечение') < 0) fail('проблема названа не пересечением: ' + out.check.text);
+  if (issueEls[0]) {
+    issueEls[0].click();
+    await wait(180);
+    out.issueFocus = {
+      selected: st.countrySel,
+      zoom: +st.view.zoom.toFixed(2)
+    };
+    if (st.countrySel !== 9201 && st.countrySel !== 9202) fail('переход к проблеме не выбрал страну');
+  }
+  // «Сшить границы» должна убрать пересечение, и повторная проверка — чистая.
+  document.getElementById('country-stitch').click();
+  await wait(320);
+  document.getElementById('country-check').click();
+  await wait(220);
+  out.checkClean = !!document.querySelector('#country-issues .country-issue-ok');
+  if (!out.checkClean) fail('после сшивания проверка всё ещё находит проблемы');
+
+  live.countries = keepCountries;
+  st.countrySel = null;
+  st.countryNodeSel = null;
+  tool('country');
 
   // 14. Оставляем панель стран открытой для снимка
   if (!document.getElementById('side').classList.contains('tools-open')) {
