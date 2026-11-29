@@ -1,7 +1,7 @@
 {
   "name": "stilus",
   "productName": "Stilus",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": "Редактор фэнтези-карт в духе Wonderdraft",
   "main": "main.js",
   "scripts": {
@@ -25,7 +25,13 @@
     "dist:linux:dir": "electron-builder --linux --dir",
     "dist:all": "npm run dist:win && npm run dist:linux"
   },
-  "author": "",
+  "author": "KarteliaMan",
+  "homepage": "https://github.com/aboba44/stilus",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aboba44/stilus.git"
+  },
+  "desktopName": "stilus.desktop",
   "license": "MIT",
   "devDependencies": {
     "electron": "^33.2.0",
@@ -49,7 +55,11 @@
     "extraResources": [
       {
         "from": "assets-samples",
-        "to": "assets-samples"
+        "to": "assets-samples",
+        "filter": [
+          "**/*",
+          "!**/.samples-installed"
+        ]
       }
     ],
     "win": {

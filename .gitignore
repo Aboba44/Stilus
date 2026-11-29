@@ -11,6 +11,9 @@ dist/
 *.7z
 *.tar.gz
 
+# готовая папка для раздачи (архивы, контрольные суммы, инструкция)
+release/
+
 # генерируется при сборке установщика (scripts/make-installer.js)
 scripts/installer/BuildInfo.g.cs
 
