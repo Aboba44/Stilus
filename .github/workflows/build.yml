@@ -96,7 +96,7 @@ jobs:
         run: npm ci
 
       - name: Установщик и переносимая сборка (NSIS + portable)
-        run: npm run dist:installer
+        run: npm run dist:installer -- --publish never
 
       - name: Забрать артефакты
         uses: actions/upload-artifact@v4
@@ -125,7 +125,7 @@ jobs:
         run: npm ci
 
       - name: AppImage и deb
-        run: npm run dist:linux
+        run: npm run dist:linux -- --publish never
 
       - name: Забрать артефакты
         uses: actions/upload-artifact@v4
