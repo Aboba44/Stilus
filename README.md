@@ -1,11 +1,50 @@
 # Stilus
 
-Редактор фэнтези-карт в духе **Wonderdraft**: рисуете сушу и воду кистью, а программа
-сама дорисовывает береговую линию, отмель и тень у побережья. Плюс штампы символов
-(горы, леса, города), надписи на карте, слои, сетка, зум, отмена и экспорт в PNG.
+**Редактор карт** — фэнтезийных и обычных. Рисуете сушу и воду кистью, программа
+сама дорисовывает берег, отмель и тень; генератор строит материки, реки, климат,
+горы и болота; поверх — границы стран, символы, надписи и слои. Бесплатно, MIT,
+Windows и Linux.
 
-Это первая рабочая версия (0.1): ядро редактора, оформление, вода, надписи и слои.
-Дальше наращиваем дороги и векторный берег.
+*Fantasy and ordinary map editor: brushes with automatic coastline, procedural
+world generation (plates, climate, rivers, mountains), country borders, symbols,
+labels and layers. Free, MIT-licensed; Windows and Linux.*
+
+[![release](https://img.shields.io/github/v/release/Aboba44/Stilus?label=release&color=f0c96a)](https://github.com/Aboba44/Stilus/releases/latest)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational)](https://github.com/Aboba44/Stilus/releases/latest)
+
+**[Скачать](https://github.com/Aboba44/Stilus/releases/latest)**: Windows —
+`Stilus-Setup-2.0.0.exe` (установщик) или portable exe; Linux — `.AppImage` или
+`.deb`. Версия 2.0.0 — alpha: карты сохраняет, интерфейс ещё меняется.
+
+![Мир, сгенерированный в Stilus: климат, реки, горы](docs/screenshots/02-world.jpg)
+
+## Как это выглядит
+
+**Стартовый экран** — лист, тип мира и что сгенерировать:
+
+![Стартовый экран Stilus](docs/screenshots/01-start.jpg)
+
+**Крупный план** — биомы, реки с шириной по водосбору, течения и экватор:
+
+![Крупный план берега](docs/screenshots/04-detail.jpg)
+
+**Классическая палитра** без климата: пергамент, горы треугольниками, отмель у берега:
+
+![Классическая карта](docs/screenshots/03-classic.jpg)
+
+## Скачать и установить
+
+| Платформа | Файл | Как ставить |
+| --- | --- | --- |
+| Windows 10/11 x64 | `Stilus-Setup-2.0.0.exe` | установщик: ярлыки, «Программы и компоненты», ассоциация `.wmap`. SmartScreen скажет «неизвестный издатель» — «Подробнее» → «Выполнить всё равно» |
+| Windows 10/11 x64 | `Stilus-2.0.0-portable.exe` | без установки, один файл |
+| Linux x64 | `Stilus-2.0.0-linux-x86_64.AppImage` | `chmod +x` и запуск; на Ubuntu 23.10+ может понадобиться `--no-sandbox` |
+| Linux x64 | `Stilus-2.0.0-linux-amd64.deb` | `sudo apt install ./Stilus-2.0.0-linux-amd64.deb` |
+
+Все файлы — в [релизах](https://github.com/Aboba44/Stilus/releases). Карты,
+настройки и шрифты лежат отдельно: `%APPDATA%\Stilus` (Linux: `~/.config/Stilus`),
+установка и удаление их не трогают.
 
 > **Замысел проекта и правила работы над ним — в [`AGENTS.md`](AGENTS.md).** Там две
 > главные цели, ядро идеи (чанки + регионы) и журнал идей. Этот README описывает
