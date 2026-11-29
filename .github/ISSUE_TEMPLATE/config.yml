@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Download / releases
+    url: https://github.com/Aboba44/Stilus/releases
+    about: Builds for Windows and Linux, and the first-run instructions.
+  - name: Full documentation (Russian)
+    url: https://github.com/Aboba44/Stilus/blob/master/docs/MANUAL.ru.md
+    about: Every tool, panel and hotkey.

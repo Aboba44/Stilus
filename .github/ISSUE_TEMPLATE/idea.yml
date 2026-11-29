@@ -1,0 +1,30 @@
+name: Idea or feature request
+description: Something the editor should be able to do
+title: "[idea] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The project has a fixed list of goals (see `AGENTS.md`), so not every idea
+        will be taken — but every idea is read and kept in the journal.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve
+      description: Describe the situation on the map, not the UI you have in mind.
+      placeholder: "When I draw a long river by hand, the width stays constant..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you suggest
+      description: Optional — a rough idea is enough.
+
+  - type: input
+    id: version
+    attributes:
+      label: Stilus version
+      placeholder: "2.0.0"

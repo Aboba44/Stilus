@@ -1,0 +1,73 @@
+name: Bug report
+description: Something works wrong or crashes
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The more precise it is, the faster it gets fixed.
+        Please write in English or Russian — both are fine.
+
+  - type: input
+    id: version
+    attributes:
+      label: Stilus version
+      description: Visible in the title bar or in the release page you downloaded.
+      placeholder: "2.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux, AppImage
+        - Linux, .deb
+        - Linux, tar.gz
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is it installed
+      options:
+        - Windows installer (Stilus-Setup)
+        - Windows portable exe
+        - Linux AppImage
+        - Linux .deb
+        - Linux tar.gz
+        - Running from source (npm start)
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected and what you got instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. New map, 3:2, Standard, "Two continents"
+        2. Draw a river from the north coast
+        3. ...
+      render: markdown
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshot or the map file
+      description: |
+        Settings folder: `%APPDATA%\Stilus` on Windows, `~/.config/Stilus` on Linux.
+        A `.wmap` file that reproduces the problem helps a lot — attach it if you can.
+      render: markdown

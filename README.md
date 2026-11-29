@@ -6,6 +6,7 @@ geography-based generator builds continents, climate, rivers, mountains and
 marshes; on top of that — country borders, symbols, labels and layers.
 
 [![release](https://img.shields.io/github/v/release/Aboba44/Stilus?label=release&color=f0c96a)](https://github.com/Aboba44/Stilus/releases/latest)
+[![build](https://github.com/Aboba44/Stilus/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/Aboba44/Stilus/actions/workflows/build.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational)](https://github.com/Aboba44/Stilus/releases/latest)
 
@@ -80,6 +81,7 @@ ships 4 demo symbols — connect your own asset folders for more.
 - [docs/GENERATOR.md](docs/GENERATOR.md) — world generator internals
 - [docs/CLIMATE.md](docs/CLIMATE.md) — climate model
 - [docs/PERF.md](docs/PERF.md) — performance measurements
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to report a bug and change the code
 
 ## License
 
