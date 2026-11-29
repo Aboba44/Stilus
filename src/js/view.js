@@ -501,7 +501,7 @@
       // Слой хранит видимость, замок и прозрачность, порядок задаёт стопку.
       const layers = state.layers && state.layers.length
         ? state.layers
-        : [{ id: 'layer-main', name: 'Основной', visible: true, locked: false, opacity: 1 }];
+        : [{ id: 'layer-main', name: (window.AF.I18n ? window.AF.I18n.t('Основной') : 'Основной'), visible: true, locked: false, opacity: 1 }];
       const baseLayer = layers[0].id;
       const labels = state.labels || [];
       // Видимость символов: общий выключатель и категории по папкам ассетов.
@@ -511,7 +511,7 @@
       const hiddenGroups = new Set(state.hiddenGroups || []);
       const stampGroup = (s) => {
         const rel = String(s.rel || '').replace(/\\/g, '/');
-        return rel.split('/')[0] || 'Без группы';
+        return rel.split('/')[0] || (window.AF.I18n ? window.AF.I18n.t('Без группы') : 'Без группы');
       };
       const visibleStamps = showSymbols
         ? state.stamps.filter((s) => !hiddenGroups.has(stampGroup(s)))

@@ -12,63 +12,63 @@
     <div class="brand">
       <img class="brand-mark" src="assets/stilus-mark.webp" alt="" width="30" height="30" />
       <span class="brand-name">STILUS</span>
-      <span class="brand-sub" id="doc-name">Новая карта</span>
+      <span class="brand-sub" id="doc-name" data-i18n="Новая карта">Новая карта</span>
     </div>
 
-    <div class="top-actions" role="group" aria-label="Файл">
-      <button class="btn-bar" data-action="new" title="Новая карта (Ctrl+N)">Новая</button>
-      <button class="btn-bar" data-action="open" title="Открыть (Ctrl+O)">Открыть</button>
+    <div class="top-actions" role="group" aria-label="Файл" data-i18n-aria="Файл">
+      <button class="btn-bar" data-action="new" title="Новая карта (Ctrl+N)" data-i18n-title="Новая карта (Ctrl+N)" data-i18n="Новая">Новая</button>
+      <button class="btn-bar" data-action="open" title="Открыть (Ctrl+O)" data-i18n-title="Открыть (Ctrl+O)" data-i18n="Открыть">Открыть</button>
       <span class="bar-sep" aria-hidden="true"></span>
-      <button class="btn-bar" data-action="save" title="Сохранить (Ctrl+S)">Сохранить</button>
-      <button class="btn-bar btn-bar-quiet" data-action="save-as" title="Сохранить как… (Ctrl+Shift+S)">Сохранить как…</button>
-      <button class="btn-bar btn-bar-accent" data-action="export" title="Экспорт PNG (Ctrl+E)">Экспорт PNG</button>
+      <button class="btn-bar" data-action="save" title="Сохранить (Ctrl+S)" data-i18n-title="Сохранить (Ctrl+S)" data-i18n="Сохранить">Сохранить</button>
+      <button class="btn-bar btn-bar-quiet" data-action="save-as" title="Сохранить как… (Ctrl+Shift+S)" data-i18n-title="Сохранить как… (Ctrl+Shift+S)" data-i18n="Сохранить как…">Сохранить как…</button>
+      <button class="btn-bar btn-bar-accent" data-action="export" title="Экспорт PNG (Ctrl+E)" data-i18n-title="Экспорт PNG (Ctrl+E)" data-i18n="Экспорт PNG">Экспорт PNG</button>
     </div>
 
-    <button class="top-utility" data-action="open-customize" title="Оформление карты и интерфейса (Ctrl+,)">
+    <button class="top-utility" data-action="open-customize" title="Оформление карты и интерфейса (Ctrl+,)" data-i18n-title="Оформление карты и интерфейса (Ctrl+,)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.1c-4.9 0-8.8 3.7-8.8 8.2 0 4.1 3.1 6.9 6.3 6.9 1.6 0 2.4-.9 2.4-2 0-.7-.3-1.1-.3-1.8 0-1 .8-1.8 1.9-1.8h1.3c2.7 0 4.9-1.9 4.9-4.6 0-2.8-3.1-4.9-7.7-4.9zM7.2 10.5a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm3.2-3a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm4.3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6zm2.4 3.1a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6z"/></svg>
-      <span>Оформление</span>
+      <span data-i18n="Оформление">Оформление</span>
     </button>
 
-    <button class="top-utility" id="settings-btn" data-action="open-settings" title="Настройки программы: горячие клавиши">
+    <button class="top-utility" id="settings-btn" data-action="open-settings" title="Настройки программы: горячие клавиши" data-i18n-title="Настройки программы: горячие клавиши">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4zm8.5 4.9v-2.4l-2.1-.5a6.6 6.6 0 0 0-.7-1.6l1.2-1.8-1.7-1.7-1.8 1.2a6.6 6.6 0 0 0-1.6-.7L13.3 3h-2.4l-.5 2.1a6.6 6.6 0 0 0-1.6.7L7 4.6 5.3 6.3l1.2 1.8a6.6 6.6 0 0 0-.7 1.6l-2.1.5v2.4l2.1.5a6.6 6.6 0 0 0 .7 1.6L5.3 16.5 7 18.2l1.8-1.2a6.6 6.6 0 0 0 1.6.7l.5 2.1h2.4l.5-2.1a6.6 6.6 0 0 0 1.6-.7l1.8 1.2 1.7-1.7-1.2-1.8a6.6 6.6 0 0 0 .7-1.6z"/></svg>
-      <span>Настройки</span>
+      <span data-i18n="Настройки">Настройки</span>
     </button>
 
     <div class="top-right">
-      <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)" aria-label="Отменить">
+      <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)" data-i18n-title="Отменить (Ctrl+Z)" aria-label="Отменить" data-i18n-aria="Отменить">
         <svg viewBox="0 0 24 24"><path d="M9.2 7.4h6.3a4.6 4.6 0 0 1 0 9.2H8.4"/><path d="m11.8 4.6-2.9 2.8 2.9 2.8"/></svg>
       </button>
-      <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)" aria-label="Повторить">
+      <button class="icon-btn" data-action="redo" title="Повторить (Ctrl+Y)" data-i18n-title="Повторить (Ctrl+Y)" aria-label="Повторить" data-i18n-aria="Повторить">
         <svg viewBox="0 0 24 24"><path d="M14.8 7.4H8.5a4.6 4.6 0 0 0 0 9.2h7.1"/><path d="m12.2 4.6 2.9 2.8-2.9 2.8"/></svg>
       </button>
       <span class="divider" aria-hidden="true"></span>
-      <button class="icon-btn" data-action="toggle-grid" title="Сетка (Ctrl+G)" id="grid-toggle" aria-pressed="true" aria-label="Сетка">
+      <button class="icon-btn" data-action="toggle-grid" title="Сетка (Ctrl+G)" data-i18n-title="Сетка (Ctrl+G)" id="grid-toggle" aria-pressed="true" aria-label="Сетка" data-i18n-aria="Сетка">
         <svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
       </button>
-      <button class="btn-plates" data-action="toggle-plates" title="Показывать литосферные плиты (P)" id="plates-toggle" aria-pressed="false">
+      <button class="btn-plates" data-action="toggle-plates" title="Показывать литосферные плиты (P)" data-i18n-title="Показывать литосферные плиты (P)" id="plates-toggle" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 20.6 12 12 20.6 3.4 12z"/></svg>
-        <span>Плиты</span>
+        <span data-i18n="Плиты">Плиты</span>
       </button>
-      <button class="icon-btn" data-action="edit-plates" title="Редактор плит" id="plates-edit" aria-label="Редактор плит">
+      <button class="icon-btn" data-action="edit-plates" title="Редактор плит" data-i18n-title="Редактор плит" id="plates-edit" aria-label="Редактор плит" data-i18n-aria="Редактор плит">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8z"/><path d="m12.9 6.9 4.2 4.2"/></svg>
       </button>
-      <button class="icon-btn" data-action="edit-climate" title="Климат: экватор, тепло, влажность" id="climate-toggle" aria-label="Климат" aria-pressed="false" disabled>
+      <button class="icon-btn" data-action="edit-climate" title="Климат: экватор, тепло, влажность" data-i18n-title="Климат: экватор, тепло, влажность" id="climate-toggle" aria-label="Климат" data-i18n-aria="Климат" aria-pressed="false" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"/></svg>
       </button>
-      <button class="btn-plates" data-action="toggle-mountains" title="Показывать горы" id="mountains-toggle" aria-pressed="false" disabled>
+      <button class="btn-plates" data-action="toggle-mountains" title="Показывать горы" data-i18n-title="Показывать горы" id="mountains-toggle" aria-pressed="false" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 9 6.5 13 14 15 10.5 21 19z"/></svg>
-        <span>Горы</span>
+        <span data-i18n="Горы">Горы</span>
       </button>
       <span class="divider" aria-hidden="true"></span>
       <div class="win-controls">
-        <button class="win-btn" data-win="minimize" title="Свернуть" aria-label="Свернуть">
+        <button class="win-btn" data-win="minimize" title="Свернуть" data-i18n-title="Свернуть" aria-label="Свернуть" data-i18n-aria="Свернуть">
           <svg viewBox="0 0 12 12"><path d="M2.5 6.5h7"/></svg>
         </button>
-        <button class="win-btn" data-win="maximize" id="win-maximize" title="Развернуть" aria-label="Развернуть">
+        <button class="win-btn" data-win="maximize" id="win-maximize" title="Развернуть" data-i18n-title="Развернуть" aria-label="Развернуть" data-i18n-aria="Развернуть">
           <svg class="ico-max" viewBox="0 0 12 12"><rect x="2.7" y="2.7" width="6.6" height="6.6" rx="1"/></svg>
           <svg class="ico-restore" viewBox="0 0 12 12"><rect x="2.2" y="3.8" width="6" height="6" rx="1"/><path d="M4.2 3.8V2.6a.9.9 0 0 1 .9-.9h4.3a.9.9 0 0 1 .9.9v4.3a.9.9 0 0 1-.9.9H8.2"/></svg>
         </button>
-        <button class="win-btn win-close" data-win="close" title="Закрыть" aria-label="Закрыть">
+        <button class="win-btn win-close" data-win="close" title="Закрыть" data-i18n-title="Закрыть" aria-label="Закрыть" data-i18n-aria="Закрыть">
           <svg viewBox="0 0 12 12"><path d="m2.9 2.9 6.2 6.2M9.1 2.9 2.9 9.1"/></svg>
         </button>
       </div>
@@ -78,11 +78,11 @@
   <main class="workspace">
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
-      <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text">Строим карту…</span></div>
+      <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text" data-i18n="Строим карту…">Строим карту…</span></div>
     </section>
 
     <div class="side" id="side">
-      <button class="tools-toggle" id="tools-toggle" type="button" title="Инструменты" aria-expanded="false" aria-controls="tools-drawer">
+      <button class="tools-toggle" id="tools-toggle" type="button" title="Инструменты" data-i18n-title="Инструменты" aria-expanded="false" aria-controls="tools-drawer">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 7h8M16 7h4M4 12h4M12 12h8M4 17h10M18 17h2"/>
           <circle cx="14" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>
@@ -90,420 +90,429 @@
       </button>
 
       <div class="tools-drawer" id="tools-drawer" aria-hidden="true">
-        <button class="tool" data-tool="land" title="Кисть суши (B)">
+        <button class="tool" data-tool="land" title="Кисть суши (B)" data-i18n-title="Кисть суши (B)">
           <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
-          <span>Суша</span>
+          <span data-i18n="Суша">Суша</span>
         </button>
 
         <div class="tool-group">
-          <button class="tool tool-parent" data-tool="water" id="water-tool" title="Кисть воды (E)" aria-expanded="false" aria-controls="water-flyout">
+          <button class="tool tool-parent" data-tool="water" id="water-tool" title="Кисть воды (E)" data-i18n-title="Кисть воды (E)" aria-expanded="false" aria-controls="water-flyout">
             <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
-            <span>Вода</span>
+            <span data-i18n="Вода">Вода</span>
             <span class="tool-caret" aria-hidden="true"></span>
           </button>
           <div class="tools-flyout" id="water-flyout">
-            <button class="fly-tool" data-tool="river" title="Провести реку (R)">
+            <button class="fly-tool" data-tool="river" title="Провести реку (R)" data-i18n-title="Провести реку (R)">
               <svg viewBox="0 0 24 24"><path d="M4 5.5c3.1 0 3.1 3.4 6.2 3.4S13.3 5.5 16.4 5.5s3.1 3.4 3.1 3.4M3.8 12c2.6 0 2.6 3 5.2 3s2.6-3 5.2-3 2.6 3 5.2 3M4.4 18.4c2 0 2 2.2 4 2.2s2-2.2 4-2.2 2 2.2 4 2.2 2-2.2 4-2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-              <span>Река</span>
+              <span data-i18n="Река">Река</span>
               <kbd>R</kbd>
             </button>
-            <button class="fly-tool" data-tool="lake" title="Вырезать озеро кистью (L)">
+            <button class="fly-tool" data-tool="lake" title="Вырезать озеро кистью (L)" data-i18n-title="Вырезать озеро кистью (L)">
               <svg viewBox="0 0 24 24"><path d="M12 3.4c-4.4 0-7.4 3.5-7.4 7.8 0 5.1 4.3 9.4 7.4 9.4s7.4-4.3 7.4-9.4c0-4.3-3-7.8-7.4-7.8z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.6 11.2c.7-1.2 1.9-1.9 3.4-1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".6"/></svg>
-              <span>Озеро</span>
+              <span data-i18n="Озеро">Озеро</span>
               <kbd>L</kbd>
             </button>
-            <button class="fly-tool" data-tool="marsh" title="Обвести болото (M)">
+            <button class="fly-tool" data-tool="marsh" title="Обвести болото (M)" data-i18n-title="Обвести болото (M)">
               <svg viewBox="0 0 24 24"><path d="M3 8.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 13c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 17.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5v6M13.8 4.8l2.7 1.7M19.2 4.8l-2.7 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-              <span>Болото</span>
+              <span data-i18n="Болото">Болото</span>
               <kbd>M</kbd>
             </button>
           </div>
         </div>
 
-        <button class="tool" data-tool="country" title="Границы стран (C)">
+        <button class="tool" data-tool="country" title="Границы стран (C)" data-i18n-title="Границы стран (C)">
           <svg viewBox="0 0 24 24"><path d="M4.4 3.4v17.2M19.6 3.4v17.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.4 6.6c3.6 0 3.6 2.8 7.6 2.8s4-2.8 7.6-2.8M4.4 12.2c3.2 0 3.2 2.8 7.6 2.8s4.4-2.8 7.6-2.8M4.4 17.4c2.6 0 2.6 2.2 6 2.2s3.4-2.2 6-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="2 2.4"/></svg>
-          <span>Страны</span>
+          <span data-i18n="Страны">Страны</span>
         </button>
 
-        <button class="tool" data-tool="stamp" title="Штамп символа (S)">
+        <button class="tool" data-tool="stamp" title="Штамп символа (S)" data-i18n-title="Штамп символа (S)">
           <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
-          <span>Символ</span>
+          <span data-i18n="Символ">Символ</span>
         </button>
-        <button class="tool" data-tool="select" title="Правка символов и надписей (V)">
+        <button class="tool" data-tool="select" title="Правка символов и надписей (V)" data-i18n-title="Правка символов и надписей (V)">
           <svg viewBox="0 0 24 24"><path d="M5.4 2.8 5.4 18.4 9.5 14.4 12.1 20.4 14.8 19.2 12.2 13.3 17.8 13.3z"/></svg>
-          <span>Правка</span>
+          <span data-i18n="Правка">Правка</span>
         </button>
-        <button class="tool" data-tool="text" title="Поставить надпись (T)">
+        <button class="tool" data-tool="text" title="Поставить надпись (T)" data-i18n-title="Поставить надпись (T)">
           <svg viewBox="0 0 24 24"><path d="M4 5.2h16M12 5.2v14.6M8.4 19.8h7.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <span>Надпись</span>
+          <span data-i18n="Надпись">Надпись</span>
         </button>
-        <button class="tool" data-tool="pan" title="Перемещение (H / пробел)">
+        <button class="tool" data-tool="pan" title="Перемещение (H / пробел)" data-i18n-title="Перемещение (H / пробел)">
           <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
-          <span>Сдвиг</span>
+          <span data-i18n="Сдвиг">Сдвиг</span>
         </button>
       </div>
 
       <aside class="panel">
       <section class="panel-block" id="plate-block" hidden>
         <h3>
-          <span>Плиты</span>
+          <span data-i18n="Плиты">Плиты</span>
           <span class="hint" id="plate-count">—</span>
         </h3>
-        <p class="panel-note">Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.</p>
+        <p class="panel-note" data-i18n="Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.">Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.</p>
         <div class="plate-list" id="plate-list"></div>
         <div class="plate-tools">
-          <button class="btn btn-ghost" data-plate-act="add" title="Добавить океаническую плиту">+ Плита</button>
-          <button class="btn btn-ghost" data-plate-act="delete" id="plate-delete" title="Удалить выбранную плиту">Удалить</button>
+          <button class="btn btn-ghost" data-plate-act="add" title="Добавить океаническую плиту" data-i18n-title="Добавить океаническую плиту" data-i18n="+ Плита">+ Плита</button>
+          <button class="btn btn-ghost" data-plate-act="delete" id="plate-delete" title="Удалить выбранную плиту" data-i18n-title="Удалить выбранную плиту" data-i18n="Удалить">Удалить</button>
         </div>
         <label class="check">
           <input type="checkbox" id="plate-continental" />
-          <span>Континентальная плита</span>
+          <span data-i18n="Континентальная плита">Континентальная плита</span>
         </label>
         <label class="field">
-          <span>Скорость <b id="plate-speed-val">—</b></span>
+          <span data-i18n-label="Скорость">Скорость <b id="plate-speed-val">—</b></span>
           <input type="range" id="plate-speed" min="0.05" max="2.5" step="0.05" value="1" />
         </label>
         <label class="field">
-          <span>Направление <b id="plate-angle-val">—</b></span>
+          <span data-i18n-label="Направление">Направление <b id="plate-angle-val">—</b></span>
           <input type="range" id="plate-angle" min="-180" max="180" step="1" value="0" />
         </label>
         <div class="plate-preview">
-          <canvas id="plate-preview-canvas" width="236" height="96" aria-label="Предпросмотр суши по черновику плит"></canvas>
-          <button class="btn btn-ghost" id="plate-preview">Предпросмотр суши</button>
+          <canvas id="plate-preview-canvas" width="236" height="96" aria-label="Предпросмотр суши по черновику плит" data-i18n-aria="Предпросмотр суши по черновику плит"></canvas>
+          <button class="btn btn-ghost" id="plate-preview" data-i18n="Предпросмотр суши">Предпросмотр суши</button>
         </div>
         <div class="plate-actions">
-          <button class="btn btn-ghost" id="plate-cancel">Отмена</button>
-          <button class="btn btn-accent" id="plate-apply">Пересобрать мир</button>
+          <button class="btn btn-ghost" id="plate-cancel" data-i18n="Отмена">Отмена</button>
+          <button class="btn btn-accent" id="plate-apply" data-i18n="Пересобрать мир">Пересобрать мир</button>
         </div>
-        <p class="panel-note" id="plate-note">Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.</p>
+        <p class="panel-note" id="plate-note" data-i18n="Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.">Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.</p>
       </section>
 
       <section class="panel-block" id="brush-block">
-        <h3>Кисть</h3>
+        <h3 data-i18n="Кисть">Кисть</h3>
         <label class="field">
-          <span>Размер <b id="size-val">120</b></span>
+          <span data-i18n-label="Размер">Размер <b id="size-val">120</b></span>
           <input type="range" id="brush-size" min="10" max="700" step="2" value="120" />
         </label>
         <label class="field">
-          <span>Сила <b id="strength-val">70%</b></span>
+          <span data-i18n-label="Сила">Сила <b id="strength-val">70%</b></span>
           <input type="range" id="brush-strength" min="5" max="100" step="1" value="70" />
         </label>
         <label class="field">
-          <span>Мягкость <b id="soft-val">60%</b></span>
+          <span data-i18n-label="Мягкость">Мягкость <b id="soft-val">60%</b></span>
           <input type="range" id="brush-soft" min="0" max="100" step="1" value="60" />
         </label>
       </section>
 
       <section class="panel-block" id="lake-block">
         <h3>
-          <span>Кисть озера</span>
+          <span data-i18n="Кисть озера">Кисть озера</span>
           <span class="hint" id="lake-count">—</span>
         </h3>
         <label class="field">
-          <span>Размер <b id="lake-size-val">180</b></span>
+          <span data-i18n-label="Размер">Размер <b id="lake-size-val">180</b></span>
           <input type="range" id="lake-size" min="10" max="700" step="2" value="180" />
         </label>
         <label class="field">
-          <span>Шероховатость <b id="lake-rough-val">50%</b></span>
+          <span data-i18n-label="Шероховатость">Шероховатость <b id="lake-rough-val">50%</b></span>
           <input type="range" id="lake-rough" min="0" max="100" step="1" value="50" />
         </label>
         <label class="field">
-          <span>Детализация <b id="lake-detail-val">4</b></span>
+          <span data-i18n-label="Детализация">Детализация <b id="lake-detail-val">4</b></span>
           <input type="range" id="lake-detail" min="1" max="8" step="1" value="4" />
         </label>
         <label class="field">
-          <span>Сила <b id="lake-strength-val">80%</b></span>
+          <span data-i18n-label="Сила">Сила <b id="lake-strength-val">80%</b></span>
           <input type="range" id="lake-strength" min="5" max="100" step="1" value="80" />
         </label>
         <label class="field">
-          <span>Мягкость <b id="lake-soft-val">60%</b></span>
+          <span data-i18n-label="Мягкость">Мягкость <b id="lake-soft-val">60%</b></span>
           <input type="range" id="lake-soft" min="0" max="100" step="1" value="60" />
         </label>
-        <p class="panel-note">Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.</p>
+        <p class="panel-note" data-i18n="Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.">Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.</p>
       </section>
 
       <section class="panel-block" id="water-block">
         <h3>
-          <span>Вода</span>
+          <span data-i18n="Вода">Вода</span>
           <span class="hint" id="water-count">—</span>
         </h3>
         <label class="field">
-          <span>Ширина реки <b id="water-width-val">4 px</b></span>
+          <span data-i18n-label="Ширина реки">Ширина реки <b id="water-width-val">4 px</b></span>
           <input type="range" id="water-width" min="1" max="48" step="1" value="4" />
         </label>
         <label class="check">
           <input type="checkbox" id="water-snap" checked />
-          <span>Доводить реку до воды</span>
+          <span data-i18n="Доводить реку до воды">Доводить реку до воды</span>
         </label>
         <label class="check">
           <input type="checkbox" id="water-physics" />
-          <span>Проверять физику</span>
+          <span data-i18n="Проверять физику">Проверять физику</span>
         </label>
-        <div class="water-selected" id="water-selected">Ничего не выбрано</div>
+        <div class="water-selected" id="water-selected" data-i18n="Ничего не выбрано">Ничего не выбрано</div>
         <label class="field" id="water-name-row" hidden>
-          <span>Название</span>
-          <input class="text-input" id="water-name" type="text" placeholder="Безымянная" autocomplete="off" spellcheck="false" />
+          <span data-i18n="Название">Название</span>
+          <input class="text-input" id="water-name" type="text" placeholder="Безымянная" data-i18n-ph="Безымянная" autocomplete="off" spellcheck="false" />
         </label>
-        <button class="btn btn-ghost btn-wide" id="water-split" disabled>Разделить в узле</button>
-        <button class="btn btn-ghost btn-wide" id="water-reverse" disabled>Развернуть</button>
+        <button class="btn btn-ghost btn-wide" id="water-split" disabled data-i18n="Разделить в узле">Разделить в узле</button>
+        <button class="btn btn-ghost btn-wide" id="water-reverse" disabled data-i18n="Развернуть">Развернуть</button>
         <p class="panel-note" id="water-physics-note" hidden></p>
-        <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled>Удалить выбранное</button>
-        <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу">↻ Пересчитать реки</button>
-        <p class="panel-note" id="water-note">Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.</p>
+        <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled data-i18n="Удалить выбранное">Удалить выбранное</button>
+        <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу" data-i18n-title="Пересчитать реки и озёра по текущему берегу" data-i18n="↻ Пересчитать реки">↻ Пересчитать реки</button>
+        <p class="panel-note" id="water-note" data-i18n="Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.">Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.</p>
       </section>
 
       <section class="panel-block" id="marsh-block" hidden>
         <h3>
-          <span>Болото</span>
+          <span data-i18n="Болото">Болото</span>
           <span class="hint" id="marsh-count">—</span>
         </h3>
         <label class="field">
-          <span>Плотность <b id="marsh-density-val">55%</b></span>
+          <span data-i18n-label="Плотность">Плотность <b id="marsh-density-val">55%</b></span>
           <input type="range" id="marsh-density" min="5" max="100" step="1" value="55" />
         </label>
-        <div class="water-selected" id="marsh-selected">Ничего не выбрано</div>
-        <p class="panel-note">Клики или протяжка задают контур; замыкание — у первой точки, двойной клик или Enter; Backspace убирает точку. У выбранного болота двойной клик по кромке вставляет узел, Alt+клик удаляет, V тянет целиком или за узел.</p>
-        <button class="btn btn-ghost btn-wide" id="marsh-delete" disabled>Удалить болото</button>
+        <div class="water-selected" id="marsh-selected" data-i18n="Ничего не выбрано">Ничего не выбрано</div>
+        <p class="panel-note" data-i18n="Клики или протяжка задают контур; замыкание — у первой точки, двойной клик или Enter; Backspace убирает точку. У выбранного болота двойной клик по кромке вставляет узел, Alt+клик удаляет, V тянет целиком или за узел.">Клики или протяжка задают контур; замыкание — у первой точки, двойной клик или Enter; Backspace убирает точку. У выбранного болота двойной клик по кромке вставляет узел, Alt+клик удаляет, V тянет целиком или за узел.</p>
+        <button class="btn btn-ghost btn-wide" id="marsh-delete" disabled data-i18n="Удалить болото">Удалить болото</button>
       </section>
 
       <section class="panel-block" id="climate-block" hidden>
         <h3>
-          <span>Климат</span>
+          <span data-i18n="Климат">Климат</span>
           <span class="hint" id="climate-hint">—</span>
         </h3>
         <label class="field">
-          <span>Экватор <b id="climate-equator-val">50%</b></span>
+          <span data-i18n-label="Экватор">Экватор <b id="climate-equator-val">50%</b></span>
           <input type="range" id="climate-equator" min="15" max="85" step="1" value="50" />
         </label>
         <label class="field">
-          <span>Ширина пояса <b id="climate-band-val">100%</b></span>
+          <span data-i18n-label="Ширина пояса">Ширина пояса <b id="climate-band-val">100%</b></span>
           <input type="range" id="climate-band" min="40" max="220" step="5" value="100" />
         </label>
         <label class="field">
-          <span>Тепло <b id="climate-heat-val">0 °C</b></span>
+          <span data-i18n-label="Тепло">Тепло <b id="climate-heat-val">0 °C</b></span>
           <input type="range" id="climate-heat" min="-10" max="10" step="1" value="0" />
         </label>
         <label class="field">
-          <span>Влажность <b id="climate-wet-val">100%</b></span>
+          <span data-i18n-label="Влажность">Влажность <b id="climate-wet-val">100%</b></span>
           <input type="range" id="climate-wet" min="40" max="180" step="5" value="100" />
         </label>
         <label class="field">
-          <span>Сила цвета <b id="climate-strength-val">50%</b></span>
+          <span data-i18n-label="Сила цвета">Сила цвета <b id="climate-strength-val">50%</b></span>
           <input type="range" id="climate-strength" min="0" max="100" step="1" value="50" />
         </label>
-        <button class="btn btn-accent btn-wide" id="climate-apply">Пересобрать климат и реки</button>
-        <button class="btn btn-ghost btn-wide" id="climate-close">Готово</button>
-        <p class="panel-note">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
+        <button class="btn btn-accent btn-wide" id="climate-apply" data-i18n="Пересобрать климат и реки">Пересобрать климат и реки</button>
+        <button class="btn btn-ghost btn-wide" id="climate-close" data-i18n="Готово">Готово</button>
+        <p class="panel-note" data-i18n="Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
       </section>
 
       <section class="panel-block" id="country-block" hidden>
         <h3>
-          <span>Страны</span>
+          <span data-i18n="Страны">Страны</span>
           <span class="hint" id="country-count">—</span>
         </h3>
+        <div class="hint" data-i18n="Выше — старше: при сшивании границ ранняя страна сохраняет территорию, поздняя подстраивается">Выше — старше: при сшивании границ ранняя страна сохраняет территорию, поздняя подстраивается</div>
+        <div class="country-list" id="country-list"></div>
         <label class="field">
-          <span>Название</span>
-          <input class="text-input" id="country-name" type="text" placeholder="Безымянная" autocomplete="off" spellcheck="false" />
+          <span data-i18n="Название">Название</span>
+          <input class="text-input" id="country-name" type="text" placeholder="Безымянная" data-i18n-ph="Безымянная" autocomplete="off" spellcheck="false" />
         </label>
         <div class="label-colors">
           <label class="label-color">
-            <span>Цвет границы</span>
+            <span data-i18n="Цвет границы">Цвет границы</span>
             <input type="color" id="country-color" value="#8a4b2a" />
           </label>
         </div>
         <label class="field">
-          <span>Толщина <b id="country-width-val">2</b></span>
+          <span data-i18n-label="Толщина">Толщина <b id="country-width-val">2</b></span>
           <input type="range" id="country-width" min="1" max="12" step="0.5" value="2" />
         </label>
         <label class="field">
-          <span>Шероховатость <b id="country-rough-val">0%</b></span>
+          <span data-i18n-label="Шероховатость">Шероховатость <b id="country-rough-val">0%</b></span>
           <input type="range" id="country-rough" min="0" max="100" step="1" value="0" />
         </label>
         <label class="field">
-          <span>Сглаживание <b id="country-smooth-val">60%</b></span>
+          <span data-i18n-label="Сглаживание">Сглаживание <b id="country-smooth-val">60%</b></span>
           <input type="range" id="country-smooth" min="0" max="100" step="1" value="60" />
         </label>
         <label class="check">
           <input type="checkbox" id="country-dash" />
-          <span>Пунктир (спорная граница)</span>
+          <span data-i18n="Пунктир (спорная граница)">Пунктир (спорная граница)</span>
         </label>
         <label class="check">
           <input type="checkbox" id="country-coast" checked />
-          <span>Обхватывать берег: страна ложится только на сушу</span>
+          <span data-i18n="Обхватывать берег: страна ложится только на сушу">Обхватывать берег: страна ложится только на сушу</span>
         </label>
-        <div class="water-selected" id="country-selected">Ничего не выбрано</div>
-        <button class="btn btn-ghost btn-wide" id="country-coast-snap" disabled>Обхватить берег заново</button>
-        <p class="panel-note">Зажмите и ведите по кромке — контур тянется за рукой; отпустите у начала, и страна замкнётся. Клики тоже работают: точка за точкой, замыкание у первой. Толщина — толщина границы (без выбранной страны — для новой), шероховатость добавляет дрожание «от руки», сглаживание убирает лишние изгибы. Галочка «Обхватывать берег» сажает страну на сушу: залез в море — граница пойдёт по берегу, а архипелаг станет несколькими частями; «Обхватить берег заново» переснимает контур выбранной страны после правки берега. В «Правке» (V) страна берётся за кромку: тяните целиком или за узел, двойной клик по кромке вставляет узел, Alt+клик удаляет.</p>
-        <button class="btn btn-ghost btn-wide" id="country-delete" disabled>Удалить страну</button>
+        <label class="check">
+          <input type="checkbox" id="country-snap" checked />
+          <span data-i18n="Прилипать к границам соседей: зазор закрывается, граница становится общей">Прилипать к границам соседей: зазор закрывается, граница становится общей</span>
+        </label>
+        <div class="water-selected" id="country-selected" data-i18n="Ничего не выбрано">Ничего не выбрано</div>
+        <button class="btn btn-ghost btn-wide" id="country-coast-snap" disabled data-i18n="Обхватить берег заново">Обхватить берег заново</button>
+        <button class="btn btn-ghost btn-wide" id="country-stitch" disabled data-i18n="Сшить границы">Сшить границы</button>
+        <button class="btn btn-ghost btn-wide" id="country-check" disabled data-i18n="Проверить границы">Проверить границы</button>
+        <div class="country-issues" id="country-issues" hidden></div>
+        <p class="panel-note" data-i18n="Зажмите и ведите по кромке — контур тянется за рукой; отпустите у начала, и страна замкнётся. Клики тоже работают: точка за точкой, замыкание у первой. Толщина — толщина границы (без выбранной страны — для новой), шероховатость добавляет дрожание «от руки», сглаживание убирает лишние изгибы. Галочка «Обхватывать берег» сажает страну на сушу: залез в море — граница пойдёт по берегу, а архипелаг станет несколькими частями; «Обхватить берег заново» переснимает контур выбранной страны после правки берега. В «Правке» (V) страна берётся за кромку: тяните целиком или за узел, двойной клик по кромке вставляет узел, Alt+клик удаляет.">Зажмите и ведите по кромке — контур тянется за рукой; отпустите у начала, и страна замкнётся. Клики тоже работают: точка за точкой, замыкание у первой. Толщина — толщина границы (без выбранной страны — для новой), шероховатость добавляет дрожание «от руки», сглаживание убирает лишние изгибы. Галочка «Обхватывать берег» сажает страну на сушу: залез в море — граница пойдёт по берегу, а архипелаг станет несколькими частями; «Обхватить берег заново» переснимает контур выбранной страны после правки берега. В «Правке» (V) страна берётся за кромку: тяните целиком или за узел, двойной клик по кромке вставляет узел, Alt+клик удаляет.</p>
+        <button class="btn btn-ghost btn-wide" id="country-delete" disabled data-i18n="Удалить страну">Удалить страну</button>
       </section>
 
       <section class="panel-block" id="label-block">
         <h3>
-          <span>Надписи</span>
+          <span data-i18n="Надписи">Надписи</span>
           <span class="hint" id="label-count">—</span>
         </h3>
-        <textarea class="text-input label-text" id="label-text" rows="2" placeholder="Текст надписи: названия стран, морей, городов" spellcheck="false" disabled></textarea>
+        <textarea class="text-input label-text" id="label-text" rows="2" placeholder="Текст надписи: названия стран, морей, городов" data-i18n-ph="Текст надписи: названия стран, морей, городов" spellcheck="false" disabled></textarea>
         <label class="field">
-          <span>Шрифт</span>
+          <span data-i18n="Шрифт">Шрифт</span>
           <select class="select-input" id="label-font" disabled></select>
         </label>
         <div class="font-tools">
-          <button class="btn btn-ghost" id="font-add" title="Добавить свой шрифт: TTF, OTF, WOFF или WOFF2">＋ Добавить шрифт</button>
-          <button class="btn btn-ghost btn-icon-only" id="font-folder" title="Открыть папку со своими шрифтами">↗</button>
+          <button class="btn btn-ghost" id="font-add" title="Добавить свой шрифт: TTF, OTF, WOFF или WOFF2" data-i18n-title="Добавить свой шрифт: TTF, OTF, WOFF или WOFF2" data-i18n="＋ Добавить шрифт">＋ Добавить шрифт</button>
+          <button class="btn btn-ghost btn-icon-only" id="font-folder" title="Открыть папку со своими шрифтами" data-i18n-title="Открыть папку со своими шрифтами">↗</button>
         </div>
         <div class="user-fonts" id="user-fonts-list" hidden></div>
         <label class="field">
-          <span>Размер <b id="label-size-val">—</b></span>
+          <span data-i18n-label="Размер">Размер <b id="label-size-val">—</b></span>
           <input type="range" id="label-size" min="8" max="400" step="1" value="48" disabled />
         </label>
         <label class="field">
-          <span>Поворот <b id="label-rot-val">—</b></span>
+          <span data-i18n-label="Поворот">Поворот <b id="label-rot-val">—</b></span>
           <input type="range" id="label-rot" min="-180" max="180" step="1" value="0" disabled />
         </label>
         <label class="field">
-          <span>Изгиб середины <b id="label-bend-val">—</b></span>
+          <span data-i18n-label="Изгиб середины">Изгиб середины <b id="label-bend-val">—</b></span>
           <input type="range" id="label-bend" min="-500" max="500" step="1" value="0" disabled />
         </label>
         <label class="check">
           <input type="checkbox" id="label-bones-on" />
-          <span>Кости: тянуть середину и края прямо на карте</span>
+          <span data-i18n="Кости: тянуть середину и края прямо на карте">Кости: тянуть середину и края прямо на карте</span>
         </label>
-        <button class="btn btn-ghost btn-wide" id="label-straighten" disabled>Выпрямить надпись</button>
+        <button class="btn btn-ghost btn-wide" id="label-straighten" disabled data-i18n="Выпрямить надпись">Выпрямить надпись</button>
         <div class="label-colors">
           <label class="label-color">
-            <span>Цвет</span>
+            <span data-i18n="Цвет">Цвет</span>
             <input type="color" id="label-color" value="#3a2a18" disabled />
           </label>
           <label class="label-color">
-            <span>Ободок</span>
+            <span data-i18n="Ободок">Ободок</span>
             <input type="color" id="label-halo-color" value="#f4ecd8" disabled />
           </label>
         </div>
         <label class="check">
           <input type="checkbox" id="label-halo" disabled />
-          <span>Светлый ободок вокруг букв</span>
+          <span data-i18n="Светлый ободок вокруг букв">Светлый ободок вокруг букв</span>
         </label>
         <div class="label-styles">
           <label class="check check-inline">
             <input type="checkbox" id="label-bold" disabled />
-            <span>Жирный</span>
+            <span data-i18n="Жирный">Жирный</span>
           </label>
           <label class="check check-inline">
             <input type="checkbox" id="label-italic" disabled />
-            <span>Курсив</span>
+            <span data-i18n="Курсив">Курсив</span>
           </label>
         </div>
         <label class="field">
-          <span>Слой</span>
+          <span data-i18n="Слой">Слой</span>
           <select class="select-input" id="label-layer" disabled></select>
         </label>
-        <button class="btn btn-ghost btn-wide" id="label-delete" disabled>Удалить надпись</button>
-        <p class="panel-note" id="label-note">Надпись не выбрана. Поставьте её инструментом «Надпись» (T).</p>
+        <button class="btn btn-ghost btn-wide" id="label-delete" disabled data-i18n="Удалить надпись">Удалить надпись</button>
+        <p class="panel-note" id="label-note" data-i18n="Надпись не выбрана. Поставьте её инструментом «Надпись» (T).">Надпись не выбрана. Поставьте её инструментом «Надпись» (T).</p>
       </section>
 
       <section class="panel-block" id="layers-block">
         <h3>
-          <span>Слои</span>
+          <span data-i18n="Слои">Слои</span>
           <span class="hint" id="layer-active-name">—</span>
         </h3>
         <div class="layer-list" id="layer-list"></div>
         <div class="layer-tools">
-          <button class="btn btn-ghost" data-layer-act="add" title="Новый слой выше активного">+ Слой</button>
-          <button class="btn btn-ghost" data-layer-act="up" title="Поднять слой выше">↑</button>
-          <button class="btn btn-ghost" data-layer-act="down" title="Опустить слой ниже">↓</button>
-          <button class="btn btn-ghost" data-layer-act="rename" title="Переименовать слой">Имя</button>
-          <button class="btn btn-ghost" data-layer-act="delete" title="Удалить слой">×</button>
+          <button class="btn btn-ghost" data-layer-act="add" title="Новый слой выше активного" data-i18n-title="Новый слой выше активного" data-i18n="+ Слой">+ Слой</button>
+          <button class="btn btn-ghost" data-layer-act="up" title="Поднять слой выше" data-i18n-title="Поднять слой выше">↑</button>
+          <button class="btn btn-ghost" data-layer-act="down" title="Опустить слой ниже" data-i18n-title="Опустить слой ниже">↓</button>
+          <button class="btn btn-ghost" data-layer-act="rename" title="Переименовать слой" data-i18n-title="Переименовать слой" data-i18n="Имя">Имя</button>
+          <button class="btn btn-ghost" data-layer-act="delete" title="Удалить слой" data-i18n-title="Удалить слой">×</button>
         </div>
         <label class="field">
-          <span>Прозрачность слоя <b id="layer-opacity-val">100%</b></span>
+          <span data-i18n-label="Прозрачность слоя">Прозрачность слоя <b id="layer-opacity-val">100%</b></span>
           <input type="range" id="layer-opacity" min="0" max="100" step="1" value="100" />
         </label>
-        <button class="btn btn-ghost btn-wide" data-layer-act="move-selection">Выделенное → активный слой</button>
-        <p class="panel-note">Слои задают стопку, видимость и замок для символов и надписей. Карта, вода и реки лежат под всеми слоями.</p>
+        <button class="btn btn-ghost btn-wide" data-layer-act="move-selection" data-i18n="Выделенное → активный слой">Выделенное → активный слой</button>
+        <p class="panel-note" data-i18n="Слои задают стопку, видимость и замок для символов и надписей. Карта, вода и реки лежат под всеми слоями.">Слои задают стопку, видимость и замок для символов и надписей. Карта, вода и реки лежат под всеми слоями.</p>
       </section>
 
       <section class="panel-block" id="assets-block">
         <h3>
-          <span>Символы</span>
+          <span data-i18n="Символы">Символы</span>
           <span class="hint" id="assets-count">—</span>
         </h3>
-        <button class="folder-link" data-action="reveal-assets" title="Открыть папку с символами">
-          <span id="assets-dir">папка символов</span>
+        <button class="folder-link" data-action="reveal-assets" title="Открыть папку с символами" data-i18n-title="Открыть папку с символами">
+          <span id="assets-dir" data-i18n="папка символов">папка символов</span>
           <span class="folder-glyph" aria-hidden="true">↗</span>
         </button>
-        <input class="asset-search" id="asset-search" type="search" placeholder="Поиск символа…" autocomplete="off" spellcheck="false" />
+        <input class="asset-search" id="asset-search" type="search" placeholder="Поиск символа…" data-i18n-ph="Поиск символа…" autocomplete="off" spellcheck="false" />
         <div class="asset-groups" id="asset-groups"></div>
         <div class="asset-grid" id="asset-grid"></div>
-        <button class="btn btn-ghost btn-wide btn-browser" data-action="open-browser" title="Открыть большую библиотеку символов (Y)">
-          <span>Библиотека символов</span>
+        <button class="btn btn-ghost btn-wide btn-browser" data-action="open-browser" title="Открыть большую библиотеку символов (Y)" data-i18n-title="Открыть большую библиотеку символов (Y)">
+          <span data-i18n="Библиотека символов">Библиотека символов</span>
           <kbd>Y</kbd>
         </button>
         <label class="field">
-          <span>Размер символа <b id="stamp-size-val">120</b></span>
+          <span data-i18n-label="Размер символа">Размер символа <b id="stamp-size-val">120</b></span>
           <input type="range" id="stamp-size" min="20" max="600" step="2" value="120" />
         </label>
         <label class="check">
           <input type="checkbox" id="stamp-jitter" />
-          <span>Разброс поворота и размера при штампе</span>
+          <span data-i18n="Разброс поворота и размера при штампе">Разброс поворота и размера при штампе</span>
         </label>
         <div class="asset-actions">
-          <button class="btn btn-ghost" data-action="choose-assets" title="Выбрать другую папку с символами">Сменить папку</button>
-          <button class="btn btn-ghost btn-refresh" data-action="refresh-assets" title="Перечитать папку">↻</button>
+          <button class="btn btn-ghost" data-action="choose-assets" title="Выбрать другую папку с символами" data-i18n-title="Выбрать другую папку с символами" data-i18n="Сменить папку">Сменить папку</button>
+          <button class="btn btn-ghost btn-refresh" data-action="refresh-assets" title="Перечитать папку" data-i18n-title="Перечитать папку">↻</button>
         </div>
       </section>
 
       <section class="panel-block panel-meta" id="map-block">
-        <h3>Карта</h3>
+        <h3 data-i18n="Карта">Карта</h3>
         <dl>
-          <div><dt>Размер</dt><dd id="meta-size">—</dd></div>
-          <div><dt>Мир</dt><dd id="meta-world">вручную</dd></div>
+          <div><dt data-i18n="Размер">Размер</dt><dd id="meta-size">—</dd></div>
+          <div><dt data-i18n="Мир">Мир</dt><dd id="meta-world" data-i18n="вручную">вручную</dd></div>
           <div><dt>Seed</dt><dd id="meta-seed">—</dd></div>
-          <div><dt>Символов</dt><dd id="meta-stamps">0</dd></div>
-        <div><dt>Надписей</dt><dd id="meta-labels">0</dd></div>
-          <div><dt>Реки</dt><dd id="meta-hydro">—</dd></div>
-          <div><dt>История</dt><dd id="meta-history">0</dd></div>
+          <div><dt data-i18n="Символов">Символов</dt><dd id="meta-stamps">0</dd></div>
+        <div><dt data-i18n="Надписей">Надписей</dt><dd id="meta-labels">0</dd></div>
+          <div><dt data-i18n="Реки">Реки</dt><dd id="meta-hydro">—</dd></div>
+          <div><dt data-i18n="История">История</dt><dd id="meta-history">0</dd></div>
         </dl>
-        <p class="panel-note">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
+        <p class="panel-note" data-i18n="Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
       </section>
       </aside>
     </div>
   </main>
 
   <footer class="statusbar">
-    <span id="status-tool">Кисть суши</span>
+    <span id="status-tool" data-i18n="Кисть суши">Кисть суши</span>
     <span class="dot"></span>
     <span id="status-coords">0, 0</span>
     <span class="dot"></span>
-    <span class="status-hint" id="status-hint">ЛКМ — суша · ПКМ — вода · Пробел — сдвиг</span>
-    <button class="status-vis" id="visibility-toggle" data-action="toggle-visibility" title="Видимость слоёв" aria-pressed="false">
+    <span class="status-hint" id="status-hint" data-i18n="ЛКМ — суша · ПКМ — вода · Пробел — сдвиг">ЛКМ — суша · ПКМ — вода · Пробел — сдвиг</span>
+    <button class="status-vis" id="visibility-toggle" data-action="toggle-visibility" title="Видимость слоёв" data-i18n-title="Видимость слоёв" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12s3.5-6 9.4-6 9.4 6 9.4 6-3.5 6-9.4 6-9.4-6-9.4-6z"/><circle cx="12" cy="12" r="2.7"/></svg>
-      <span>Видимость</span>
+      <span data-i18n="Видимость">Видимость</span>
     </button>
     <span class="zoom-group">
-      <button class="icon-btn" data-action="zoom-out" title="Отдалить">−</button>
-      <button class="zoom-value" data-action="zoom-fit" title="Вписать карту (0)" id="zoom-label">100%</button>
-      <button class="icon-btn" data-action="zoom-in" title="Приблизить">+</button>
+      <button class="icon-btn" data-action="zoom-out" title="Отдалить" data-i18n-title="Отдалить">−</button>
+      <button class="zoom-value" data-action="zoom-fit" title="Вписать карту (0)" data-i18n-title="Вписать карту (0)" id="zoom-label">100%</button>
+      <button class="icon-btn" data-action="zoom-in" title="Приблизить" data-i18n-title="Приблизить">+</button>
     </span>
     <span class="dot"></span>
-    <span id="status-dirty" class="saved">Сохранено</span>
+    <span id="status-dirty" class="saved" data-i18n="Сохранено">Сохранено</span>
   </footer>
 
   <div class="browser" id="symbols-browser" hidden>
-    <div class="browser-card" role="dialog" aria-modal="true" aria-label="Библиотека символов">
+    <div class="browser-card" role="dialog" aria-modal="true" aria-label="Библиотека символов" data-i18n-aria="Библиотека символов">
       <header class="browser-head">
         <div class="browser-title">
           <span class="browser-title-row">
-            <span class="disclosure-title">Библиотека символов</span>
+            <span class="disclosure-title" data-i18n="Библиотека символов">Библиотека символов</span>
             <span class="hint" id="browser-count">—</span>
           </span>
-          <span class="browser-sub">Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть</span>
+          <span class="browser-sub" data-i18n="Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть">Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть</span>
         </div>
-        <input class="asset-search browser-search" id="browser-search" type="search" placeholder="Поиск по имени и папке…" autocomplete="off" spellcheck="false" />
-        <div class="browser-current" id="browser-current">Выбрано: —</div>
-        <button class="icon-btn" id="browser-close" title="Закрыть (Esc)">✕</button>
+        <input class="asset-search browser-search" id="browser-search" type="search" placeholder="Поиск по имени и папке…" data-i18n-ph="Поиск по имени и папке…" autocomplete="off" spellcheck="false" />
+        <div class="browser-current" id="browser-current" data-i18n="Выбрано: —">Выбрано: —</div>
+        <button class="icon-btn" id="browser-close" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
       </header>
       <div class="browser-body">
-        <nav class="browser-groups" id="browser-groups" aria-label="Группы символов"></nav>
+        <nav class="browser-groups" id="browser-groups" aria-label="Группы символов" data-i18n-aria="Группы символов"></nav>
         <div class="browser-grid" id="browser-grid"></div>
       </div>
       <footer class="browser-foot">
@@ -514,37 +523,37 @@
   </div>
 
   <div class="customize" id="customize-modal" hidden>
-    <div class="cust-card" role="dialog" aria-modal="true" aria-label="Оформление">
+    <div class="cust-card" role="dialog" aria-modal="true" aria-label="Оформление" data-i18n-aria="Оформление">
       <header class="browser-head cust-head">
         <div class="browser-title cust-title">
           <span class="browser-title-row">
-            <span class="disclosure-title">Оформление</span>
-            <span class="hint">ателье Stilus</span>
+            <span class="disclosure-title" data-i18n="Оформление">Оформление</span>
+            <span class="hint" data-i18n="ателье Stilus">ателье Stilus</span>
           </span>
-          <span class="browser-sub">Карта и интерфейс настраиваются отдельно: стиль карты хранится в файле карты, оформление программы — в приложении.</span>
+          <span class="browser-sub" data-i18n="Карта и интерфейс настраиваются отдельно: стиль карты хранится в файле карты, оформление программы — в приложении.">Карта и интерфейс настраиваются отдельно: стиль карты хранится в файле карты, оформление программы — в приложении.</span>
         </div>
-        <div class="cust-head-badge" id="cust-head-badge">Карта</div>
-        <button class="icon-btn" data-action="close-customize" title="Закрыть (Esc)">✕</button>
+        <div class="cust-head-badge" id="cust-head-badge" data-i18n="Карта">Карта</div>
+        <button class="icon-btn" data-action="close-customize" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
       </header>
       <div class="cust-body">
         <aside class="cust-nav" id="cust-nav">
-          <div class="cust-nav-caption">Оформление</div>
+          <div class="cust-nav-caption" data-i18n="Оформление">Оформление</div>
           <button class="cust-nav-item active" data-cust-tab="map">
             <span class="cust-nav-icon" aria-hidden="true">◈</span>
-            <span class="cust-nav-text"><b>Карта</b><small>Текстуры, цвета, атмосфера</small></span>
+            <span class="cust-nav-text"><b data-i18n="Карта">Карта</b><small data-i18n="Текстуры, цвета, атмосфера">Текстуры, цвета, атмосфера</small></span>
           </button>
           <button class="cust-nav-item" data-cust-tab="ui">
             <span class="cust-nav-icon" aria-hidden="true">▤</span>
-            <span class="cust-nav-text"><b>Интерфейс</b><small>Цвета и текстура меню</small></span>
+            <span class="cust-nav-text"><b data-i18n="Интерфейс">Интерфейс</b><small data-i18n="Цвета и текстура меню">Цвета и текстура меню</small></span>
           </button>
           <button class="cust-nav-item" data-cust-tab="library">
             <span class="cust-nav-icon" aria-hidden="true">▦</span>
-            <span class="cust-nav-text"><b>Библиотека</b><small>Мои текстуры</small></span>
+            <span class="cust-nav-text"><b data-i18n="Библиотека">Библиотека</b><small data-i18n="Мои текстуры">Мои текстуры</small></span>
           </button>
-          <div class="cust-nav-caption">Сброс</div>
-          <button class="cust-reset" data-cust-reset="map">Сбросить карту</button>
-          <button class="cust-reset" data-cust-reset="ui">Сбросить интерфейс</button>
-          <p class="cust-note">Текстуры карты и текстура меню — разные вещи. Первые едут вместе с картой, вторая — с настройками программы.</p>
+          <div class="cust-nav-caption" data-i18n="Сброс">Сброс</div>
+          <button class="cust-reset" data-cust-reset="map" data-i18n="Сбросить карту">Сбросить карту</button>
+          <button class="cust-reset" data-cust-reset="ui" data-i18n="Сбросить интерфейс">Сбросить интерфейс</button>
+          <p class="cust-note" data-i18n="Текстуры карты и текстура меню — разные вещи. Первые едут вместе с картой, вторая — с настройками программы.">Текстуры карты и текстура меню — разные вещи. Первые едут вместе с картой, вторая — с настройками программы.</p>
         </aside>
         <div class="cust-content">
           <section class="cust-panel" data-cust-panel="map">
@@ -565,39 +574,47 @@
         </div>
       </div>
       <footer class="browser-foot cust-foot">
-        <span id="cust-status">Изменения применяются сразу</span>
+        <span id="cust-status" data-i18n="Изменения применяются сразу">Изменения применяются сразу</span>
         <span class="cust-foot-actions">
-          <span class="cust-foot-hint">Карта: в файле карты · Интерфейс: в приложении</span>
-          <button class="btn btn-accent" id="cust-done" data-action="close-customize">Готово</button>
+          <span class="cust-foot-hint" data-i18n="Карта: в файле карты · Интерфейс: в приложении">Карта: в файле карты · Интерфейс: в приложении</span>
+          <button class="btn btn-accent" id="cust-done" data-action="close-customize" data-i18n="Готово">Готово</button>
         </span>
       </footer>
     </div>
   </div>
 
   <div class="customize settings" id="settings-modal" hidden>
-    <div class="cust-card settings-card" role="dialog" aria-modal="true" aria-label="Настройки">
+    <div class="cust-card settings-card" role="dialog" aria-modal="true" aria-label="Настройки" data-i18n-aria="Настройки">
       <header class="browser-head cust-head">
         <div class="browser-title cust-title">
           <span class="browser-title-row">
-            <span class="disclosure-title">Настройки</span>
-            <span class="hint">программа</span>
+            <span class="disclosure-title" data-i18n="Настройки">Настройки</span>
+            <span class="hint" data-i18n="программа">программа</span>
           </span>
-          <span class="browser-sub">Управление действует во всей программе. Нажмите на клавишу, чтобы назначить другую; Esc — отмена, Backspace — снять.</span>
+          <span class="browser-sub" data-i18n="Управление действует во всей программе. Нажмите на клавишу, чтобы назначить другую; Esc — отмена, Backspace — снять.">Управление действует во всей программе. Нажмите на клавишу, чтобы назначить другую; Esc — отмена, Backspace — снять.</span>
         </div>
-        <div class="cust-head-badge">Управление</div>
-        <button class="icon-btn" data-action="close-settings" title="Закрыть (Esc)">✕</button>
+        <div class="cust-head-badge" data-i18n="Управление">Управление</div>
+        <button class="icon-btn" data-action="close-settings" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
       </header>
       <div class="settings-body">
+        <div class="settings-bar settings-lang">
+          <span class="settings-note" data-i18n="Язык интерфейса">Язык интерфейса</span>
+          <div class="chips" id="lang-chips" role="radiogroup" aria-label="Язык интерфейса" data-i18n-aria="Язык интерфейса">
+            <button type="button" class="chip" data-lang="auto" role="radio" aria-checked="true" data-i18n="Как в системе">Как в системе</button>
+            <button type="button" class="chip" data-lang="ru" role="radio" aria-checked="false" data-i18n="Русский">Русский</button>
+            <button type="button" class="chip" data-lang="en" role="radio" aria-checked="false">English</button>
+          </div>
+        </div>
         <div class="settings-bar">
-          <span class="settings-note">Клавиши хранятся в настройках приложения, а не в файле карты.</span>
-          <button class="btn btn-ghost" id="settings-reset">Сбросить всё</button>
+          <span class="settings-note" data-i18n="Клавиши хранятся в настройках приложения, а не в файле карты.">Клавиши хранятся в настройках приложения, а не в файле карты.</span>
+          <button class="btn btn-ghost" id="settings-reset" data-i18n="Сбросить всё">Сбросить всё</button>
         </div>
         <div class="settings-list" id="settings-list"></div>
       </div>
       <footer class="browser-foot cust-foot">
-        <span id="settings-status">Изменения сохраняются сразу</span>
+        <span id="settings-status" data-i18n="Изменения сохраняются сразу">Изменения сохраняются сразу</span>
         <span class="cust-foot-actions">
-          <button class="btn btn-accent" data-action="close-settings">Готово</button>
+          <button class="btn btn-accent" data-action="close-settings" data-i18n="Готово">Готово</button>
         </span>
       </footer>
     </div>
@@ -605,12 +622,12 @@
 
   <div class="vis-panel" id="visibility-panel" hidden>
     <header class="vis-head">
-      <span class="vis-title">Видимость</span>
-      <button class="icon-btn vis-close" data-action="close-visibility" title="Закрыть (Esc)">✕</button>
+      <span class="vis-title" data-i18n="Видимость">Видимость</span>
+      <button class="icon-btn vis-close" data-action="close-visibility" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
     </header>
-    <div class="vis-list" id="visibility-list" role="group" aria-label="Видимые слои"></div>
+    <div class="vis-list" id="visibility-list" role="group" aria-label="Видимые слои" data-i18n-aria="Видимые слои"></div>
     <footer class="vis-foot">
-      <button class="btn btn-ghost" id="visibility-all">Показать всё</button>
+      <button class="btn btn-ghost" id="visibility-all" data-i18n="Показать всё">Показать всё</button>
     </footer>
   </div>
 
@@ -620,79 +637,79 @@
         <img class="brand-mark big" src="assets/stilus-logo.webp" alt="" width="52" height="52" />
         <div class="start-title">
           <h1>STILUS</h1>
-          <p class="start-sub">Лист, мир и слои. Мир создаётся здесь и только здесь — в редакторе его потом не пересоздать.</p>
+          <p class="start-sub" data-i18n="Лист, мир и слои. Мир создаётся здесь и только здесь — в редакторе его потом не пересоздать.">Лист, мир и слои. Мир создаётся здесь и только здесь — в редакторе его потом не пересоздать.</p>
         </div>
       </header>
 
       <div class="start-body">
         <section class="start-col start-sheet">
-          <h3>Лист</h3>
+          <h3 data-i18n="Лист">Лист</h3>
           <div class="sheet-preview" id="sheet-preview"><div class="sheet-rect" id="sheet-rect"></div></div>
 
-          <div class="start-caption">Пропорции</div>
+          <div class="start-caption" data-i18n="Пропорции">Пропорции</div>
           <div class="chips" id="start-aspects"></div>
 
-          <div class="start-caption">Размер</div>
+          <div class="start-caption" data-i18n="Размер">Размер</div>
           <div class="chips" id="start-sizes"></div>
 
           <div class="sheet-dims">
-            <label class="sheet-dim"><span>Ширина</span>
+            <label class="sheet-dim"><span data-i18n="Ширина">Ширина</span>
               <input class="num-input" id="sheet-w" type="number" min="320" max="16384" step="2" inputmode="numeric" spellcheck="false" />
             </label>
             <span class="sheet-times">×</span>
-            <label class="sheet-dim"><span>Высота</span>
+            <label class="sheet-dim"><span data-i18n="Высота">Высота</span>
               <input class="num-input" id="sheet-h" type="number" min="320" max="16384" step="2" inputmode="numeric" spellcheck="false" />
             </label>
-            <button class="icon-btn sheet-swap" id="sheet-swap" title="Поменять стороны: альбом ↔ портрет">⇄</button>
+            <button class="icon-btn sheet-swap" id="sheet-swap" title="Поменять стороны: альбом ↔ портрет" data-i18n-title="Поменять стороны: альбом ↔ портрет">⇄</button>
           </div>
           <label class="check check-lock">
             <input type="checkbox" id="sheet-lock" />
-            <span>Держать пропорцию при вводе</span>
+            <span data-i18n="Держать пропорцию при вводе">Держать пропорцию при вводе</span>
           </label>
 
           <p class="start-note" id="sheet-note"></p>
 
           <details class="start-fold" id="start-legacy-fold">
-            <summary><span>Готовые размеры</span><span class="chevron" aria-hidden="true"></span></summary>
+            <summary><span data-i18n="Готовые размеры">Готовые размеры</span><span class="chevron" aria-hidden="true"></span></summary>
             <div class="chips chips-legacy" id="start-legacy"></div>
           </details>
         </section>
 
         <section class="start-col start-world">
-          <h3>Мир</h3>
+          <h3 data-i18n="Мир">Мир</h3>
           <label class="check start-empty">
             <input type="checkbox" id="start-empty" />
-            <span>Пустой лист — без генерации</span>
+            <span data-i18n="Пустой лист — без генерации">Пустой лист — без генерации</span>
           </label>
 
           <div id="world-fields">
             <div class="type-grid" id="world-types"></div>
             <p class="start-note" id="world-type-note"></p>
 
-            <div class="start-caption">Что в карте</div>
+            <div class="start-caption" data-i18n="Что в карте">Что в карте</div>
             <div class="start-layers" id="start-layers"></div>
 
             <div class="seed-row">
               <label class="sheet-dim seed-field"><span>Seed</span>
                 <input class="num-input" id="seed-input" type="number" min="1" max="2147483646" step="1" inputmode="numeric" spellcheck="false" />
               </label>
-              <button class="icon-btn seed-roll" id="seed-roll" title="Случайный seed">⚂</button>
+              <button class="icon-btn seed-roll" id="seed-roll" title="Случайный seed" data-i18n-title="Случайный seed">⚂</button>
             </div>
 
             <details class="start-fold" id="start-advanced">
-              <summary><span>Расширенные параметры</span><span class="chevron" aria-hidden="true"></span></summary>
+              <summary><span data-i18n="Расширенные параметры">Расширенные параметры</span><span class="chevron" aria-hidden="true"></span></summary>
               <div class="start-fold-body">
-                <label class="field"><span>Суша <b data-gen-val="land">25%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="25" /></label>
-                <label class="field"><span>Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
-                <label class="field"><span>Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
-                <label class="field"><span>Литосферные плиты <b data-gen-val="plates">12</b></span><input type="range" data-gen="plates" min="3" max="32" step="1" value="12" /></label>
-                <label class="field" data-gen-row="islands"><span>Острова <b data-gen-val="islands">55%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="55" /></label>
-                <label class="field" data-gen-row="islands"><span>Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
-                <label class="field" data-gen-row="islands"><span>Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
-                <label class="field" data-gen-row="coast"><span>Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
-                <label class="field" data-gen-row="rivers"><span>Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
-                <p class="panel-note">Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.</p>
-                <p class="panel-note">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
+                <label class="field"><span data-i18n-label="Суша">Суша <b data-gen-val="land">25%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="25" /></label>
+                <label class="field"><span data-i18n-label="Скопления">Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
+                <label class="field"><span data-i18n-label="Материков в скоплении">Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
+                <label class="field"><span data-i18n-label="Литосферные плиты">Литосферные плиты <b data-gen-val="plates">12</b></span><input type="range" data-gen="plates" min="3" max="32" step="1" value="12" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Острова">Острова <b data-gen-val="islands">55%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Дробность островов">Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Вытянутость островов">Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="coast"><span data-i18n-label="Изрезанность">Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
+                <label class="field" data-gen-row="rivers"><span data-i18n-label="Реки">Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
+                <p class="panel-note" data-i18n="Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.">Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.</p>
+                <p class="panel-note" data-i18n="Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
               </div>
             </details>
           </div>
@@ -700,10 +717,10 @@
       </div>
 
       <footer class="start-actions">
-        <button class="btn btn-ghost" id="start-cancel" hidden>← К карте</button>
+        <button class="btn btn-ghost" id="start-cancel" hidden data-i18n="← К карте">← К карте</button>
         <span class="grow"></span>
-        <button class="btn btn-ghost" id="start-open">Открыть карту</button>
-        <button class="btn btn-accent" id="start-create">Создать мир</button>
+        <button class="btn btn-ghost" id="start-open" data-i18n="Открыть карту">Открыть карту</button>
+        <button class="btn btn-accent" id="start-create" data-i18n="Создать мир">Создать мир</button>
       </footer>
     </div>
   </div>
@@ -715,26 +732,28 @@
           <svg viewBox="0 0 24 24"><path d="M5 3.8h10.2L20 8.6v11.6H5z"/><path d="M8.4 3.8v5h6.2v-5M8.4 20.2v-6h7.2v6"/></svg>
         </span>
         <div class="exit-copy">
-          <span class="exit-kicker">Несохранённые изменения</span>
-          <h2 class="exit-title" id="exit-title">Сохранить карту перед выходом?</h2>
-          <p class="exit-sub" id="exit-sub">В карте есть правки, которых ещё нет в файле. Если закрыть сейчас, они пропадут.</p>
+          <span class="exit-kicker" data-i18n="Несохранённые изменения">Несохранённые изменения</span>
+          <h2 class="exit-title" id="exit-title" data-i18n="Сохранить карту перед выходом?">Сохранить карту перед выходом?</h2>
+          <p class="exit-sub" id="exit-sub" data-i18n="В карте есть правки, которых ещё нет в файле. Если закрыть сейчас, они пропадут.">В карте есть правки, которых ещё нет в файле. Если закрыть сейчас, они пропадут.</p>
         </div>
       </header>
       <div class="exit-body">
         <div class="exit-doc">
-          <span class="exit-doc-name" id="exit-doc-name">Новая карта</span>
-          <span class="exit-doc-state">есть правки</span>
+          <span class="exit-doc-name" id="exit-doc-name" data-i18n="Новая карта">Новая карта</span>
+          <span class="exit-doc-state" data-i18n="есть правки">есть правки</span>
         </div>
       </div>
       <footer class="exit-actions">
-        <button class="btn btn-ghost" data-exit-choice="cancel">Отмена</button>
+        <button class="btn btn-ghost" data-exit-choice="cancel" data-i18n="Отмена">Отмена</button>
         <span class="grow"></span>
-        <button class="btn btn-ghost exit-discard" data-exit-choice="discard">Не сохранять</button>
-        <button class="btn btn-accent" data-exit-choice="save">Сохранить</button>
+        <button class="btn btn-ghost exit-discard" data-exit-choice="discard" data-i18n="Не сохранять">Не сохранять</button>
+        <button class="btn btn-accent" data-exit-choice="save" data-i18n="Сохранить">Сохранить</button>
       </footer>
     </div>
   </div>
 
+  <script src="locales/en.js"></script>
+  <script src="js/i18n.js"></script>
   <script src="js/appearance.js"></script>
   <script src="js/mapdoc.js"></script>
   <script src="js/worldgen.js"></script>
