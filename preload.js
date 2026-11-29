@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('api', {
   getHotkeys: () => ipcRenderer.invoke('settings:hotkeys'),
   setHotkeys: (map) => ipcRenderer.invoke('settings:hotkeys:set', map),
 
+  // Язык интерфейса — настройка программы, как и клавиши: 'auto' | 'ru' | 'en'.
+  getLang: () => ipcRenderer.invoke('settings:lang'),
+  setLang: (value) => ipcRenderer.invoke('settings:lang:set', value),
+
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));
   },

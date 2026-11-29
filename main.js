@@ -6,6 +6,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const zlib = require('zlib');
 const crypto = require('crypto');
+const LOCALE_EN = require('./src/locales/en.js');
 
 const APP_NAME = 'Stilus';
 const MAP_EXT = 'wmap';
@@ -90,7 +91,7 @@ async function openFromShell(file) {
     dialog.showMessageBox(win || undefined, {
       type: 'error',
       title: APP_NAME,
-      message: 'Не удалось открыть карту',
+      message: t('Не удалось открыть карту'),
       detail: String((err && err.message) || err)
     });
   }
@@ -134,6 +135,33 @@ function readSettings() {
   } catch {
     return {};
   }
+}
+
+/**
+ * Язык интерфейса. Хранится в settings.json (`lang`: 'auto' | 'ru' | 'en'),
+ * как и горячие клавиши: это свойство программы, а не карты.
+ * `auto` следует языку системы; всё не русское считаем английским.
+ */
+let uiLang = 'ru';
+
+function detectUiLang() {
+  let locale = '';
+  try {
+    locale = String(app.getLocale() || '');
+  } catch {
+    locale = '';
+  }
+  return locale.toLowerCase().indexOf('ru') === 0 ? 'ru' : 'en';
+}
+
+function resolveUiLang(value) {
+  return value === 'ru' || value === 'en' ? value : detectUiLang();
+}
+
+/** Перевод строки меню и диалогов; ключ — русский текст, как в renderer. */
+function t(ru) {
+  if (uiLang === 'ru') return ru;
+  return LOCALE_EN[ru] !== undefined ? LOCALE_EN[ru] : ru;
 }
 
 function readTheme() {
@@ -379,40 +407,40 @@ function send(action, payload) {
 function buildMenu() {
   const template = [
     {
-      label: 'Файл',
+      label: t('Файл'),
       submenu: [
-        { label: 'Новая карта…', accelerator: 'CmdOrCtrl+N', click: () => send('menu:action', 'new') },
-        { label: 'Открыть…', accelerator: 'CmdOrCtrl+O', click: () => send('menu:action', 'open') },
+        { label: t('Новая карта…'), accelerator: 'CmdOrCtrl+N', click: () => send('menu:action', 'new') },
+        { label: t('Открыть…'), accelerator: 'CmdOrCtrl+O', click: () => send('menu:action', 'open') },
         { type: 'separator' },
-        { label: 'Сохранить', accelerator: 'CmdOrCtrl+S', click: () => send('menu:action', 'save') },
-        { label: 'Сохранить как…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('menu:action', 'save-as') },
+        { label: t('Сохранить'), accelerator: 'CmdOrCtrl+S', click: () => send('menu:action', 'save') },
+        { label: t('Сохранить как…'), accelerator: 'CmdOrCtrl+Shift+S', click: () => send('menu:action', 'save-as') },
         { type: 'separator' },
-        { label: 'Экспорт PNG…', accelerator: 'CmdOrCtrl+E', click: () => send('menu:action', 'export') },
+        { label: t('Экспорт PNG…'), accelerator: 'CmdOrCtrl+E', click: () => send('menu:action', 'export') },
         { type: 'separator' },
-        { label: 'Папка ассетов', click: () => shell.openPath(ensureDir(assetsDir())) },
+        { label: t('Папка ассетов'), click: () => shell.openPath(ensureDir(assetsDir())) },
         { type: 'separator' },
-        { label: 'Выход', role: 'quit' }
+        { label: t('Выход'), role: 'quit' }
       ]
     },
     {
-      label: 'Правка',
+      label: t('Правка'),
       submenu: [
-        { label: 'Отменить', accelerator: 'CmdOrCtrl+Z', click: () => send('menu:action', 'undo') },
-        { label: 'Повторить', accelerator: 'CmdOrCtrl+Y', click: () => send('menu:action', 'redo') }
+        { label: t('Отменить'), accelerator: 'CmdOrCtrl+Z', click: () => send('menu:action', 'undo') },
+        { label: t('Повторить'), accelerator: 'CmdOrCtrl+Y', click: () => send('menu:action', 'redo') }
       ]
     },
     {
-      label: 'Вид',
+      label: t('Вид'),
       submenu: [
-        { label: 'Приблизить', accelerator: 'CmdOrCtrl+=', click: () => send('menu:action', 'zoom-in') },
-        { label: 'Отдалить', accelerator: 'CmdOrCtrl+-', click: () => send('menu:action', 'zoom-out') },
-        { label: 'Вписать карту', accelerator: 'CmdOrCtrl+0', click: () => send('menu:action', 'zoom-fit') },
+        { label: t('Приблизить'), accelerator: 'CmdOrCtrl+=', click: () => send('menu:action', 'zoom-in') },
+        { label: t('Отдалить'), accelerator: 'CmdOrCtrl+-', click: () => send('menu:action', 'zoom-out') },
+        { label: t('Вписать карту'), accelerator: 'CmdOrCtrl+0', click: () => send('menu:action', 'zoom-fit') },
         { type: 'separator' },
-        { label: 'Сетка', accelerator: 'CmdOrCtrl+G', click: () => send('menu:action', 'toggle-grid') },
+        { label: t('Сетка'), accelerator: 'CmdOrCtrl+G', click: () => send('menu:action', 'toggle-grid') },
         { type: 'separator' },
-        { label: 'Оформление…', accelerator: 'CmdOrCtrl+,', click: () => send('menu:action', 'open-customize') },
+        { label: t('Оформление…'), accelerator: 'CmdOrCtrl+,', click: () => send('menu:action', 'open-customize') },
         { type: 'separator' },
-        { label: 'Инструменты разработчика', accelerator: 'F12', role: 'toggleDevTools' }
+        { label: t('Инструменты разработчика'), accelerator: 'F12', role: 'toggleDevTools' }
       ]
     }
   ];
@@ -422,7 +450,7 @@ function buildMenu() {
 // ---------------------------------------------------------------- IPC: файлы
 
 function pickFilters() {
-  return [{ name: 'Карта Stilus', extensions: [MAP_EXT] }];
+  return [{ name: t('Карта Stilus'), extensions: [MAP_EXT] }];
 }
 
 /**
@@ -445,8 +473,8 @@ ipcMain.handle('map:save', async (_e, payload) => {
       target = fixed;
     } else {
       const res = await dialog.showSaveDialog(win, {
-        title: 'Сохранить карту',
-        defaultPath: target || path.join(app.getPath('documents'), `Карта.${MAP_EXT}`),
+        title: t('Сохранить карту'),
+        defaultPath: target || path.join(app.getPath('documents'), `Map.${MAP_EXT}`),
         filters: pickFilters()
       });
       if (res.canceled || !res.filePath) return { ok: false, canceled: true };
@@ -466,7 +494,7 @@ ipcMain.handle('map:open', async () => {
     file = fixed;
   } else {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Открыть карту',
+      title: t('Открыть карту'),
       filters: pickFilters(),
       properties: ['openFile']
     });
@@ -567,8 +595,8 @@ ipcMain.handle('png:export', async (_e, payload) => {
     target = fixed;
   } else {
     const res = await dialog.showSaveDialog(win, {
-      title: 'Экспорт карты в PNG',
-      defaultPath: path.join(app.getPath('pictures'), payload.defaultName || 'Карта.png'),
+      title: t('Экспорт карты в PNG'),
+      defaultPath: path.join(app.getPath('pictures'), payload.defaultName || 'Map.png'),
       filters: [{ name: 'PNG', extensions: ['png'] }]
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
@@ -626,7 +654,7 @@ ipcMain.handle('assets:reveal', async () => {
 
 ipcMain.handle('assets:choose', async () => {
   const res = await dialog.showOpenDialog(win, {
-    title: 'Папка с символами карты',
+    title: t('Папка с символами карты'),
     properties: ['openDirectory']
   });
   if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
@@ -637,7 +665,7 @@ ipcMain.handle('assets:choose', async () => {
 ipcMain.handle('assets:read', async (_e, file) => {
   const dir = path.resolve(assetsDir());
   const full = path.resolve(file);
-  if (!full.startsWith(dir)) return { ok: false, error: 'Файл вне папки ассетов' };
+  if (!full.startsWith(dir)) return { ok: false, error: t('Файл вне папки ассетов') };
   const data = await fsp.readFile(full);
   const ext = path.extname(full).slice(1).toLowerCase();
   const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -654,8 +682,8 @@ ipcMain.handle('texture:choose', async () => {
     file = fixed;
   } else {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Текстура для карты или интерфейса',
-      filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      title: t('Текстура для карты или интерфейса'),
+      filters: [{ name: t('Изображения'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
       properties: ['openFile']
     });
     if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
@@ -664,7 +692,7 @@ ipcMain.handle('texture:choose', async () => {
   try {
     const stat = await fsp.stat(file);
     if (stat.size > 20 * 1024 * 1024) {
-      return { ok: false, error: 'Файл больше 20 МБ — выберите текстуру поменьше' };
+      return { ok: false, error: t('Файл больше 20 МБ — выберите текстуру поменьше') };
     }
     const data = await fsp.readFile(file);
     const ext = path.extname(file).slice(1).toLowerCase();
@@ -711,7 +739,7 @@ ipcMain.handle('textures:list', () => {
     try {
       items.push({
         id: item.id,
-        name: String(item.name || 'Текстура'),
+        name: String(item.name || t('Текстура')),
         file: path.basename(item.file),
         width: Number(item.width) || 512,
         height: Number(item.height) || 512,
@@ -729,17 +757,17 @@ ipcMain.handle('textures:list', () => {
 });
 
 ipcMain.handle('textures:save', (_e, payload) => {
-  if (!payload || typeof payload.dataUrl !== 'string') return { ok: false, error: 'Нет текстуры' };
+  if (!payload || typeof payload.dataUrl !== 'string') return { ok: false, error: t('Нет текстуры') };
   const match = /^data:image\/(png|jpe?g|webp);base64,([a-z0-9+/=\s]+)$/i.exec(payload.dataUrl);
-  if (!match) return { ok: false, error: 'Неподдерживаемый формат' };
+  if (!match) return { ok: false, error: t('Неподдерживаемый формат') };
   let buf;
   try {
     buf = Buffer.from(match[2], 'base64');
   } catch {
-    return { ok: false, error: 'Не удалось прочитать текстуру' };
+    return { ok: false, error: t('Не удалось прочитать текстуру') };
   }
   if (!buf.length || buf.length > 4 * 1024 * 1024) {
-    return { ok: false, error: 'Текстура пустая или больше 4 МБ' };
+    return { ok: false, error: t('Текстура пустая или больше 4 МБ') };
   }
 
   const id = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
@@ -754,7 +782,7 @@ ipcMain.handle('textures:save', (_e, payload) => {
         duplicate: true,
         item: {
           id,
-          name: String(existing.name || 'Текстура'),
+          name: String(existing.name || t('Текстура')),
           width: Number(existing.width) || 512,
           height: Number(existing.height) || 512,
           addedAt: existing.addedAt || null,
@@ -767,10 +795,10 @@ ipcMain.handle('textures:save', (_e, payload) => {
   const ext = match[1].toLowerCase() === 'png' ? 'png'
     : match[1].toLowerCase() === 'webp' ? 'webp' : 'jpg';
   const file = `${id}.${ext}`;
-  const name = String(payload.name || 'Текстура')
+  const name = String(payload.name || t('Текстура'))
     .replace(/[\\/:*?"<>|]/g, ' ')
     .trim()
-    .slice(0, 80) || 'Текстура';
+    .slice(0, 80) || t('Текстура');
   try {
     fs.writeFileSync(path.join(dir, file), buf);
   } catch (err) {
@@ -840,9 +868,9 @@ ipcMain.handle('fonts:add', async () => {
   if (!files.length) {
     const parent = BrowserWindow.getFocusedWindow() || win;
     const options = {
-      title: 'Добавить шрифты',
+      title: t('Добавить шрифты'),
       defaultPath: path.join(app.getPath('downloads') || app.getPath('documents')),
-      filters: [{ name: 'Шрифты', extensions: ['ttf', 'otf', 'woff', 'woff2'] }],
+      filters: [{ name: t('Шрифты'), extensions: ['ttf', 'otf', 'woff', 'woff2'] }],
       properties: ['openFile', 'multiSelections']
     };
     const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
@@ -856,7 +884,7 @@ ipcMain.handle('fonts:add', async () => {
   for (const src of files) {
     const base = path.basename(src).replace(/[\\/:*?"<>|]/g, ' ').trim();
     if (!FONT_EXT.test(base)) {
-      errors.push(`${path.basename(src)} — не шрифт`);
+      errors.push(`${path.basename(src)} — ${t('не шрифт')}`);
       continue;
     }
     let target = base;
@@ -868,7 +896,7 @@ ipcMain.handle('fonts:add', async () => {
     try {
       const stat = fs.statSync(src);
       if (!stat.isFile() || stat.size > 24 * 1024 * 1024) {
-        errors.push(`${base} — слишком большой или не файл`);
+        errors.push(`${base} — ${t('слишком большой или не файл')}`);
         continue;
       }
       fs.copyFileSync(src, path.join(dir, target));
@@ -969,6 +997,21 @@ ipcMain.handle('settings:hotkeys:set', (_e, map) => {
   }
 });
 
+// Язык интерфейса: 'auto' | 'ru' | 'en'. Смена сразу перестраивает меню (macOS;
+// на Windows меню нет, подписи в окне меняет renderer сам).
+ipcMain.handle('settings:lang', () => {
+  const saved = readSettings().lang;
+  return saved === 'ru' || saved === 'en' ? saved : 'auto';
+});
+
+ipcMain.handle('settings:lang:set', (_e, value) => {
+  const next = value === 'ru' || value === 'en' ? value : 'auto';
+  writeSettings({ lang: next });
+  uiLang = resolveUiLang(next);
+  if (process.platform === 'darwin') buildMenu();
+  return next;
+});
+
 // ---------------------------------------------------------------- lifecycle
 
 app.whenReady().then(() => {
@@ -976,6 +1019,7 @@ app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
   // На Windows меню убрано: его команды живут в шапке и в горячих клавишах.
   // На macOS меню обязательно — там в нём живут стандартные роли приложения.
+  uiLang = resolveUiLang(readSettings().lang);
   if (process.platform === 'darwin') buildMenu();
   else Menu.setApplicationMenu(null);
   installSamples();
