@@ -19,7 +19,11 @@
     "dist:dir": "electron-builder --win --dir -c.electronDist=node_modules/electron/dist",
     "dist:zip": "node scripts/make-zip.js",
     "dist:setup": "node scripts/make-installer.js",
-    "dist:installer": "electron-builder --win nsis portable -c.electronDist=node_modules/electron/dist"
+    "dist:win": "electron-builder --win -c.electronDist=node_modules/electron/dist",
+    "dist:installer": "electron-builder --win nsis portable -c.electronDist=node_modules/electron/dist",
+    "dist:linux": "electron-builder --linux",
+    "dist:linux:dir": "electron-builder --linux --dir",
+    "dist:all": "npm run dist:win && npm run dist:linux"
   },
   "author": "",
   "license": "MIT",
@@ -76,6 +80,35 @@
     },
     "portable": {
       "artifactName": "Stilus-${version}-portable.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Graphics",
+      "synopsis": "Редактор фэнтези-карт",
+      "description": "Stilus — редактор карт: кисти суши и воды, генератор мира, реки, болота, горы, климат, страны, надписи и символы.",
+      "maintainer": "Stilus Project <stilus@users.noreply.github.com>",
+      "executableName": "stilus",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "stilus",
+          "Comment": "Редактор фэнтези-карт"
+        }
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
     }
   }
 }

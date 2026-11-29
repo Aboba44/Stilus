@@ -1,0 +1,164 @@
+name: build
+
+# Сборка Stilus на «чистой» машине.
+#
+# Зачем это здесь: на машине владельца NSIS падает (`Internal compiler error`
+# на блоке ~96 МБ, AGENTS.md §14), а Linux-движок Electron скачать неоткуда —
+# поэтому Windows-установщик и Linux-пакеты собираются на раннерах GitHub.
+# Локальные скрипты (`npm run dist:dir`, `npm run dist:setup`) продолжают
+# работать на Windows как раньше.
+#
+# Тег `v*` → черновик релиза с готовыми файлами:
+#   Stilus-Setup-<версия>.exe      установщик Windows (NSIS)
+#   Stilus-<версия>-portable.exe   Windows без установки
+#   Stilus-<версия>-linux-x64.AppImage
+#   Stilus-<версия>-linux-x64.deb
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# один прогон на ветку: новый пуш отменяет предыдущий
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # electron-builder не должен лезть в настройки публикации
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  # ------------------------------------------------------------------ тесты
+  # Быстрые headless-проверки. Они не открывают окно и не требуют экрана:
+  # это чистый Node, который генерирует мир и рендерит тайлы в память.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # тестам Electron не нужен: это чистый Node. Без этого флага npm ci
+      # тянет 100 МБ движка на каждый прогон.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Рендер карты (быстрый смоук)
+        run: npm run render-test
+
+      - name: Генератор мира
+        run: node scripts/gen-test.js
+
+      - name: Реки и озёра
+        run: node scripts/tests/river-geography.js 1600 1000
+
+      - name: Шов чанков
+        run: node scripts/tests/seam-chunks.js
+
+      - name: WorldDoc
+        run: node scripts/tests/worlddoc.js
+
+      - name: Тектоника и горы
+        run: node scripts/tests/tectonics.js --no-big
+
+      - name: Климат
+        run: node scripts/tests/climate.js
+
+      - name: Страны
+        run: node scripts/tests/countries.js
+
+  # ---------------------------------------------------------------- windows
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Установщик и переносимая сборка (NSIS + portable)
+        run: npm run dist:installer
+
+      - name: Забрать артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: stilus-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # ------------------------------------------------------------------ linux
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: AppImage и deb
+        run: npm run dist:linux
+
+      - name: Забрать артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: stilus-linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------- релиз
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [windows, linux]
+    permissions:
+      contents: write
+    steps:
+      - name: Скачать собранное
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Черновик релиза с файлами
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l artifacts
+          gh release create "$TAG" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Stilus $TAG" \
+            --draft \
+            --generate-notes

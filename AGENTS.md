@@ -366,10 +366,19 @@ Stilus — редактор карт: фэнтезийных и обычных. 
   с `Internal compiler error #12345: error creating mmap` на блоке ~96 МБ — и в
   проекте, и на пустом тестовом скрипте, и вне песочницы агента, при 340 ГБ
   свободного места и 8 ГБ ОЗУ. `rcedit` (правка ресурсов exe) ломается так же.
-  Поэтому установщик свой: `scripts/installer/Setup.cs` + `scripts/make-installer.js`
-  (`npm run dist:setup`), копиляция `csc.exe` из .NET Framework. Цель
-  `npm run dist:installer` остаётся в `package.json` для машины или CI, где NSIS
-  работает.
+  Поэтому локально установщик свой: `scripts/installer/Setup.cs` +
+  `scripts/make-installer.js` (`npm run dist:setup`), компиляция `csc.exe` из
+  .NET Framework. Настоящий NSIS собирает CI (`.github/workflows/build.yml`,
+  цель `npm run dist:win`), там же AppImage и `.deb` для Linux: Windows-машине
+  недоступен Linux-движок Electron.
+- **Сеть и песочница на машине разработки ведут себя непредсказуемо.** Проверено
+  2026-11-29: из PowerShell любой HTTPS рвётся (`Базовое соединение закрыто`), из
+  Node GitHub доступен, а registry.npmjs.org — нет; при этом `electron-builder`
+  успешно скачал Linux-движок с GitHub. Отдельно, в песочнице агента упаковка
+  падает на шаге сбора `node_modules` (`spawn EPERM` — сборщик запускает npm с
+  перехватом вывода), поэтому AppImage/`.deb` здесь **не проверить**: их собирает
+  CI, а локальная команда `npm run dist:linux` остаётся непроверенной гипотезой.
+  Не выдавать «конфиг поправлен» за «сборка проверена».
 
 ---
 

@@ -1,0 +1,40 @@
+# Нормализация переводов строк.
+#
+# Зачем: на Windows у разработчика включён core.autocrlf, и без этого файла
+# git отдаёт закоммиченный текст с CRLF. Тогда на Linux `start.sh` приедет с
+# CRLF и не запустится («bad interpreter»), а скрипты Node с CRLF работают,
+# но diff'ы между машинами шумят. Точное правило: в репозитории всегда LF,
+# кроме файлов, где CRLF обязателен по формату.
+
+* text=auto eol=lf
+
+# cmd.exe не понимает Unix-переводы строк — эти файлы обязаны быть CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Напротив, эти файлы должны остаться LF, иначе ломаются на Unix.
+*.sh text eol=lf
+*.command text eol=lf
+Dockerfile text eol=lf
+makefile text eol=lf
+
+# Бинарные файлы: git не должен ни менять в них переводы строк, ни пытаться
+# показывать diff. Иконки, шрифты, карты и архивы.
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wmap binary
+*.zip binary
+*.7z binary
+*.exe binary
+*.msi binary
+
+# Готовые сборки и снимки экрана не показываются в diff.
+dist/** -diff
+shots/** -diff
