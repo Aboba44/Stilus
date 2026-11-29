@@ -949,6 +949,26 @@ ipcMain.handle('settings:newmap:set', (_e, options) => {
   }
 });
 
+// Привязки горячих клавиш: настройка программы, а не карты. Храним только
+// отличия от значений по умолчанию (это решает renderer), поэтому файл маленький.
+ipcMain.handle('settings:hotkeys', () => {
+  const saved = readSettings().hotkeys;
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:hotkeys:set', (_e, map) => {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+  try {
+    const json = JSON.stringify(map);
+    if (json.length > 20000) return false;
+    writeSettings({ hotkeys: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить горячие клавиши:', err.message);
+    return false;
+  }
+});
+
 // ---------------------------------------------------------------- lifecycle
 
 app.whenReady().then(() => {

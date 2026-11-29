@@ -124,6 +124,7 @@
   out.applied = {
     plates: doc.world.plates.length,
     paramPlates: doc.world.params.plates,
+    tectonics: doc.world.params.tectonics,
     maskChanged: checksum(doc.mask) !== before.mask,
     edit: state.plateEdit,
     panelHidden: document.getElementById('plate-block').hidden,
@@ -133,6 +134,7 @@
   if (out.applied.edit) fail('редактор не закрылся после применения');
   if (out.applied.plates !== before.plates + 1) fail('после применения не та плита: ' + out.applied.plates);
   if (out.applied.paramPlates !== out.applied.plates) fail('параметр plates не обновился');
+  if (out.applied.tectonics !== 1) fail('пересборка потеряла tectonics=1: ' + out.applied.tectonics);
   if (!out.applied.maskChanged) fail('маска не изменилась после пересборки');
   if (!out.applied.firstMoved) fail('сдвиг плиты не применился');
   if (out.applied.dirty !== 'Не сохранено') fail('карта не помечена грязной');

@@ -143,6 +143,39 @@
     return amount >= 0 ? mixRgb(rgb, [255, 255, 255], amount) : mixRgb(rgb, [0, 0, 0], -amount);
   }
 
+  /** Размытие сетки RGB на грубой сетке (два прохода, только суша не важна). */
+  function blurRgb(data, gw, gh, passes) {
+    if (!(passes > 0)) return;
+    const n = gw * gh;
+    const tmp = new Uint8Array(n * 3);
+    for (let pass = 0; pass < passes; pass++) {
+      for (let y = 0; y < gh; y++) {
+        const row = y * gw;
+        for (let x = 0; x < gw; x++) {
+          const i = (row + x) * 3;
+          const l = (row + (x > 0 ? x - 1 : x)) * 3;
+          const r = (row + (x + 1 < gw ? x + 1 : x)) * 3;
+          for (let c = 0; c < 3; c++) {
+            tmp[i + c] = (data[l + c] + data[i + c] * 2 + data[r + c]) >> 2;
+          }
+        }
+      }
+      for (let y = 0; y < gh; y++) {
+        const row = y * gw;
+        const up = (y > 0 ? y - 1 : y) * gw;
+        const dn = (y + 1 < gh ? y + 1 : y) * gw;
+        for (let x = 0; x < gw; x++) {
+          const i = (row + x) * 3;
+          const u = (up + x) * 3;
+          const d = (dn + x) * 3;
+          for (let c = 0; c < 3; c++) {
+            data[i + c] = (tmp[u + c] + tmp[i + c] * 2 + tmp[d + c]) >> 2;
+          }
+        }
+      }
+    }
+  }
+
   // ------------------------------------------------------------------ MapDoc
 
   class MapDoc {
@@ -165,11 +198,33 @@
       this.hydro = null;
       this._hLayer = null;
       this._hCov = null;
+      // Болото — отдельный слой: оно лежит поверх суши, но под реками.
+      this._mLayer = null;
+      this._mCov = null;
+      // Горы — векторный слой из треугольников (см. mountains.js). Лежит
+      // поверх суши и болота, но под реками: вода остаётся читаемой.
+      this.mountains = null;
+      this._mtnLayer = null;
+      // Страны — векторный слой замкнутых контуров (см. countries.js).
+      // Границы отдельным объектом не живут: граница — это кромка страны,
+      // поэтому общая граница двух стран рисуется по одним и тем же точкам.
+      this.countries = null;
+      this._cLayer = null;
+
+      // Климат: поля на грубой сетке гидросети (температура, осадки, биом).
+      // Цвета биомов собираются в такую же грубую сетку и сэмплируются
+      // билинейно — поэтому на стыке тайлов нет ни шва, ни квадратов сетки.
+      this.climate = null;
+      this._climColors = null;
 
       // Оформление: текстуры и атмосфера. Цвета живут в palette.
       const A = window.AF && window.AF.Appearance;
       this.style = A ? A.normalizeMapStyle() : { textureScale: 512, textureStrength: 0.65, textureBlend: 'multiply', ragged: 0, grain: 0, vignette: 0 };
       this.textures = { land: null, water: null };
+
+      // Видимость базовых слоёв — это вид, а не данные. Флаги живут только
+      // в документе сессии и намеренно не попадают ни в `.wmap`, ни в историю.
+      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: true, ice: true, equator: true };
 
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
@@ -214,14 +269,196 @@
         // Реки по умолчанию того же цвета, что и море: вода есть вода.
         // Явно заданный в палитре цвет реки по-прежнему уважается.
         river: pick('river', sea),
+        // Пересыхающее русло (вади): та же вода, но выцветшая к земле.
+        riverDry: pick('riverDry', mixRgb(pick('river', sea), land, 0.45)),
+        // Солёное озеро: молочный зеленовато-серый — заметно светлее воды,
+        // иначе подсветка сливается с морем и её не видно.
+        salt: pick('salt', mixRgb(mixRgb(sea, land, 0.4), [226, 226, 205], 0.55)),
+        // Течения: тёплое — к красному, холодное — к синему.
+        currentWarm: pick('currentWarm', [196, 92, 62]),
+        currentCold: pick('currentCold', [62, 104, 148]),
+        // Реки по климату: горная мутная (лёд/ил), болотная тёмная (таннин).
+        riverMud: pick('riverMud', mixRgb(pick('river', sea), [226, 232, 232], 0.45)),
+        riverDeep: pick('riverDeep', mixRgb(pick('river', sea), [30, 44, 48], 0.42)),
+        // Линия экватора: тёплый оранжевый пунктир, виден и на воде, и на суше.
+        equatorLine: pick('equatorLine', mixRgb([224, 138, 74], land, 0.2)),
+        // Море по климату: тёплая вода — бирюза, холодная — свинец, лёд — белый.
+        seaWarm: pick('seaWarm', mixRgb(sea, [58, 168, 158], 0.5)),
+        seaCold: pick('seaCold', mixRgb(sea, [18, 34, 62], 0.5)),
+        ice: pick('ice', mixRgb([214, 227, 238], land, 0.1)),
         coast,
         shadow: pick('shadow', shade(land, -0.45))
       };
+      // Оттенки биомов — производные от палитры, поэтому пересобираются вместе
+      // с цветами, а не хранятся отдельно.
+      if (this.climate) this.buildClimateColors();
     }
 
     setPalette(palette) {
       this.palette = Object.assign({}, palette);
       this.rebuildColors();
+    }
+
+    /** Климат из гидросети: поля на грубой сетке (см. `climate.js`). */
+    setClimate(climate) {
+      this.climate = climate || null;
+      this._climColors = null;
+      this._sstSmooth = null;
+      this.buildClimateColors();
+    }
+
+    /**
+     * Где проходит экватор: доля высоты листа (0…1) или null, если климата
+     * нет. Берём живое значение из параметров карты — так линия едет под
+     * курсором ещё до пересборки климата; если параметров нет, падаем на
+     * посчитанные поля.
+     */
+    equatorAt() {
+      const p = this.world && this.world.params && this.world.params.climate;
+      if (p && Number.isFinite(Number(p.equator))) return clamp(Number(p.equator), 0.1, 0.9);
+      const cl = this.climate;
+      if (cl && Number.isFinite(cl.equator)) return clamp(cl.equator, 0.1, 0.9);
+      return null;
+    }
+
+    /**
+     * Сглаженная температура воды для вида. Поле SST переносится течением
+     * шагами по 10 клеток и потому ступенчатое; на карте это дало бы квадраты
+     * вдоль кромки льда. Размываем копию (не трогая данные климата), чтобы
+     * физика осталась побитово прежней, а цвет и лёд были гладкими.
+     */
+    smoothedSst() {
+      if (this._sstSmooth !== null) return this._sstSmooth;
+      const cl = this.climate;
+      if (!cl || !cl.sst || !cl.gw || !cl.gh) {
+        this._sstSmooth = false;
+        return null;
+      }
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const n = gw * gh;
+      let a = new Float32Array(cl.sst);
+      let b = new Float32Array(n);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let y = 0; y < gh; y++) {
+          const y0 = y > 0 ? y - 1 : 0;
+          const y1 = y + 1 < gh ? y + 1 : gh - 1;
+          for (let x = 0; x < gw; x++) {
+            const x0 = x > 0 ? x - 1 : 0;
+            const x1 = x + 1 < gw ? x + 1 : gw - 1;
+            const s = a[y0 * gw + x0] + a[y0 * gw + x] + a[y0 * gw + x1] +
+              a[y * gw + x0] + a[y * gw + x] + a[y * gw + x1] +
+              a[y1 * gw + x0] + a[y1 * gw + x] + a[y1 * gw + x1];
+            b[y * gw + x] = s / 9;
+          }
+        }
+        const t = a;
+        a = b;
+        b = t;
+      }
+      this._sstSmooth = a;
+      return a;
+    }
+
+    /**
+     * Цвета биомов на сетке климата. В пиксельном цикле остаётся одна
+     * билинейная выборка: пересчитывать «биом → оттенок» на каждый пиксель
+     * дорого, а сетка климата и так мельче любого пятна на карте.
+     *
+     * Порядок оттенков обязан совпадать с `Climate.BIOME` (climate.js):
+     * ледник, тундра, тайга, холодная степь, умеренный лес, степь, холодная
+     * пустыня, саванна, сухой тропик, пустыня, тропический лес, высокогорье.
+     */
+    buildClimateColors() {
+      const cl = this.climate;
+      if (!cl || !cl.biome || !cl.temp) {
+        this._climColors = null;
+        return;
+      }
+      const c = this.colors;
+      const land = c.landMid;
+      const n = cl.gw * cl.gh;
+      const out = new Uint8Array(n * 3);
+
+      const sand = [232, 213, 166];
+      const snow = [238, 243, 248];
+      const rock = [150, 142, 132];
+      const jungle = [86, 120, 74];
+      const taiga = [110, 133, 116];
+      const tundra = [181, 190, 176];
+      const steppe = [201, 193, 140];
+      const coldSteppe = [196, 190, 148];
+      const savanna = [186, 180, 105];
+      const dryTropic = [150, 158, 95];
+      const forest = [128, 152, 96];
+      const coldDesert = [214, 199, 166];
+      // Порядок — как в `Climate.BIOME`: ледник, тундра, тайга, холодная степь,
+      // умеренный лес, степь, холодная пустыня, саванна, сухой тропик, пустыня,
+      // тропический лес, высокогорье.
+      const tints = [snow, tundra, taiga, coldSteppe, forest, steppe, coldDesert, savanna, dryTropic, sand, jungle, rock];
+
+      // Сила цвета: у пергамента и туши своя — иначе физическая карта
+      // перекрашивает стиль. Значение из параметров карты важнее.
+      const byStyle = { parchment: 0.5, emerald: 0.62, ash: 0.38, ink: 0.22 };
+      const pal = this.palette || {};
+      let strength = cl.strength;
+      if (!Number.isFinite(strength)) {
+        strength = byStyle[pal.id] != null ? byStyle[pal.id] : 0.4;
+      }
+      strength = clamp(strength, 0, 1);
+
+      for (let i = 0; i < n; i++) {
+        let r = land[0];
+        let g = land[1];
+        let b = land[2];
+        // Вода биома не имеет: заливка нейтральная, иначе вдоль всего берега
+        // появилась бы белая кайма от «ледника» по умолчанию.
+        if (cl.land && cl.land[i]) {
+          const t = tints[cl.biome[i]] || tints[0];
+          // Мягкая кромка: у самого порога цвет берётся как среднее между
+          // «этим» биомом и тем, что был бы при сдвиге температуры и осадков.
+          // Так граница пояса — градиент, а не ступенька; дальше от порога
+          // поправка нулевая, и цвет остаётся чистым.
+          const F = window.AF && window.AF.Climate;
+          let tr = t[0];
+          let tg = t[1];
+          let tb = t[2];
+          if (F && F.classify) {
+            const T = cl.temp[i];
+            const P = cl.precip[i];
+            const A = cl.alt ? cl.alt[i] : 0;
+            const nT = tints[F.classify(T + 3, P, A)] || t;
+            const nP = tints[F.classify(T, P * 1.3 + 25, A)] || t;
+            tr = (t[0] * 2 + nT[0] + nP[0]) * 0.25;
+            tg = (t[1] * 2 + nT[1] + nP[1]) * 0.25;
+            tb = (t[2] * 2 + nT[2] + nP[2]) * 0.25;
+          }
+          r = land[0] + (tr - land[0]) * strength;
+          g = land[1] + (tg - land[1]) * strength;
+          b = land[2] + (tb - land[2]) * strength;
+          // снег от температуры: высокий хребет белый даже у экватора. Порог
+          // −6 °C, а не 0: рельеф генератора — купол, и при мягком пороге
+          // белым становился бы весь центр каждого материка.
+          const icy = clamp((-cl.temp[i] - 6) / 10, 0, 1);
+          if (icy > 0) {
+            r += (snow[0] - r) * icy;
+            g += (snow[1] - g) * icy;
+            b += (snow[2] - b) * icy;
+          }
+        }
+        out[i * 3] = r;
+        out[i * 3 + 1] = g;
+        out[i * 3 + 2] = b;
+      }
+      // Ступенчатая функция «биом → цвет» на мелкой сетке даёт камуфляж:
+      // у порога осадков соседние клетки попадают в разные классы. Размываем
+      // сетку ЦВЕТОВ (а не классов): кромки становятся мягкими, а где именно
+      // проходит граница пояса — не меняется.
+      blurRgb(out, cl.gw, cl.gh, 4);
+      this._climColors = out;
+      this._climCell = cl.cell;
+      this._climGw = cl.gw;
+      this._climGh = cl.gh;
     }
 
     /** Атмосфера и параметры текстур. Не трогает SDF и мир. */
@@ -425,10 +662,71 @@
 
     setHydro(hydro) {
       this.hydro = hydro || null;
+      // Маска солёных озёр — производная от гидросети, пересобирается лениво.
+      this._saltMask = undefined;
+    }
+
+    /**
+     * Маска солёных озёр на сетке гидросети (1 — солёная клетка). Считается
+     * один раз на гидросеть: клеток в солёных озёрах немного.
+     */
+    saltMask() {
+      if (this._saltMask !== undefined) return this._saltMask;
+      const h = this.hydro;
+      if (!h || !Array.isArray(h.salt) || !h.salt.length) {
+        this._saltMask = null;
+        return null;
+      }
+      const gw = h.gw | 0;
+      const gh = h.gh | 0;
+      const n = gw * gh;
+      const m = new Uint8Array(n);
+      for (const c of h.salt) if (c >= 0 && c < n) m[c] = 1;
+      this._saltMask = m;
+      return m;
     }
 
     clearHydro() {
       this.hydro = null;
+      this._saltMask = undefined;
+    }
+
+    /**
+     * Слой гор. `visible` — состояние просмотра, как у воды: в файл не пишется.
+     * Треугольники лежат в мировых координатах, поэтому тайл и монолит дают
+     * один и тот же пиксель на стыке.
+     */
+    setMountains(mountains) {
+      this.mountains = mountains || null;
+    }
+
+    clearMountains() {
+      this.mountains = null;
+    }
+
+    /**
+     * Страны: список контуров в мировых координатах. `visible` здесь живёт
+     * в общих флагах видимости (`visibility.countries`), а не в самих данных:
+     * скрыть границы — это просмотр, а не правка карты.
+     */
+    setCountries(countries) {
+      this.countries = Array.isArray(countries) ? countries : null;
+    }
+
+    clearCountries() {
+      this.countries = null;
+    }
+
+    /**
+     * Флаги видимости базовых слоёв. Меняются только на время просмотра:
+     * сюда приходят «скрыть сушу/воду/реки/болота» из панели «Видимость».
+     */
+    setVisibility(flags) {
+      if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
+      if (!flags) return;
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator']) {
+        if (flags[key] !== undefined) this.visibility[key] = flags[key] !== false;
+      }
     }
 
     /**
@@ -436,6 +734,97 @@
      * вода в маске (вырез в суше), её рисует то же поле расстояний, что и море.
      * Возвращает готовый RGBA-слой и прямоугольник, где он не пуст.
      */
+    /**
+     * Слой течений: редкие стрелки по воде, тёплые к красному, холодные к
+     * синему. Данные — поля `climate.currents` и `climate.sst` на клетках
+     * климата; рисуется в мировых координатах, поэтому шва на стыке тайлов нет.
+     * Слой чисто видовой: в `.wmap` ничего не добавляется.
+     */
+    #buildCurrentLayer(outW, outH, wx0, wy0, stride) {
+      const cl = this.climate;
+      const cur = cl && cl.currents;
+      const sst = cl && cl.sst;
+      const F = window.AF && window.AF.Climate;
+      const n = outW * outH;
+      if (!this._curLayer || this._curLayer.length !== n * 4) this._curLayer = new Uint8ClampedArray(n * 4);
+      const layer = this._curLayer;
+      layer.fill(0);
+      if (!cur || !sst || !F || !F.seaTempAt) return { layer, bb: null };
+      const c = this.colors;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const cell = cl.cell;
+      // Шаг стрелок в экранных пикселях: при сильном отдалении реже, чтобы
+      // море не превращалось в частокол.
+      const stepOut = stride > 6 ? 56 : stride > 2 ? 48 : 40;
+      const step = stepOut * stride;
+      const gx0 = Math.floor(wx0 / step) * step;
+      const gy0 = Math.floor(wy0 / step) * step;
+      const endX = wx0 + outW * stride;
+      const endY = wy0 + outH * stride;
+      let bb = null;
+      const plot = (px, py, r0, g0, b0, a) => {
+        if (px < 0 || py < 0 || px >= outW || py >= outH) return;
+        const idx = (py * outW + px) << 2;
+        const na = a * 255;
+        if (na <= layer[idx + 3]) return;
+        layer[idx] = r0;
+        layer[idx + 1] = g0;
+        layer[idx + 2] = b0;
+        layer[idx + 3] = na;
+        if (!bb) bb = { x0: px, y0: py, x1: px + 1, y1: py + 1 };
+        else {
+          if (px < bb.x0) bb.x0 = px;
+          if (py < bb.y0) bb.y0 = py;
+          if (px + 1 > bb.x1) bb.x1 = px + 1;
+          if (py + 1 > bb.y1) bb.y1 = py + 1;
+        }
+      };
+      const line = (x1, y1, x2, y2, r0, g0, b0, a) => {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          plot(Math.round(x1 + dx * t), Math.round(y1 + dy * t), r0, g0, b0, a);
+        }
+      };
+      for (let wy = gy0; wy <= endY; wy += step) {
+        for (let wx = gx0; wx <= endX; wx += step) {
+          const gx = Math.floor(wx / cell);
+          const gy = Math.floor(wy / cell);
+          if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
+          const i = gy * gw + gx;
+          if (cl.land[i]) continue;
+          const dx = cur.cx[i];
+          const dy = cur.cy[i];
+          const mag = Math.sqrt(dx * dx + dy * dy);
+          if (!(mag > 0.15)) continue;
+          // под паковым льдом стрелки не рисуем: в атласе их там нет
+          if (sst[i] < -3.2) continue;
+          const lat = F.latitudeAt(gy, gh, cl.equator);
+          const anom = sst[i] - F.seaTempAt(lat);
+          const col = anom >= 0 ? c.currentWarm : c.currentCold;
+          const alpha = 0.5;
+          const px = Math.round((wx - wx0) / stride);
+          const py = Math.round((wy - wy0) / stride);
+          const len = Math.max(9, Math.min(22, Math.round(9 + mag * 10)));
+          const ux = dx / mag;
+          const uy = dy / mag;
+          const ax = px - ux * len * 0.5;
+          const ay = py - uy * len * 0.5;
+          const bx = px + ux * len * 0.5;
+          const by = py + uy * len * 0.5;
+          line(ax, ay, bx, by, col[0], col[1], col[2], alpha);
+          // Голова: два коротких пера назад-в стороны от кончика.
+          const hl = Math.max(3, len * 0.32);
+          line(bx, by, bx - ux * hl - uy * hl * 0.6, by - uy * hl + ux * hl * 0.6, col[0], col[1], col[2], alpha);
+          line(bx, by, bx - ux * hl + uy * hl * 0.6, by - uy * hl - ux * hl * 0.6, col[0], col[1], col[2], alpha);
+        }
+      }
+      return { layer, bb };
+    }
+
     #buildHydroLayer(outW, outH, wx0, wy0, stride) {
       const hydro = this.hydro;
       const n = outW * outH;
@@ -448,11 +837,343 @@
       // реки; на отдалённой камере ручьи не рисуем — иначе на общем плане
       // получается чаща из одинаковых ниток. Чем дальше камера, тем меньше
       // подробностей; минимум на экране — тонкая нитка, а не полоса.
+      // Замёрзшая река в холодном климате рисуется льдом, а не водой:
+      // цвет воды здесь перекрывает основную заливку, и без этого реки в
+      // тундре оставались синими.
+      const cl = this.climate;
+      const tempF = cl && cl.temp ? cl.temp : null;
+      const tCell = cl ? cl.cell : 1;
+      const tGw = cl ? cl.gw : 0;
+      const tGh = cl ? cl.gh : 0;
+      const iceRiverCol = c.ice || c.river;
+      const iceOn2 = !this.visibility || this.visibility.ice !== false;
+      const isFrozen = (river) => {
+        if (!tempF || !iceOn2) return false;
+        const p = river.pts[(river.pts.length / 2) | 0];
+        if (!p) return false;
+        const gx = Math.floor(p[0] / tCell);
+        const gy = Math.floor(p[1] / tCell);
+        if (gx < 0 || gy < 0 || gx >= tGw || gy >= tGh) return false;
+        return tempF[gy * tGw + gx] < -6;
+      };
+      // Цвет воды в русле по климату: в горах река мутная (лёд и ил), в сырой
+      // низине — тёмная от таннинов. Высота и биом берутся в середине русла.
+      const clAlt = cl && cl.alt ? cl.alt : null;
+      const clBiome = cl && cl.biome ? cl.biome : null;
+      const riverTint = (river) => {
+        if (!clAlt) return c.river;
+        const p = river.pts[(river.pts.length / 2) | 0];
+        if (!p) return c.river;
+        const gx = Math.floor(p[0] / tCell);
+        const gy = Math.floor(p[1] / tCell);
+        if (gx < 0 || gy < 0 || gx >= tGw || gy >= tGh) return c.river;
+        const k = gy * tGw + gx;
+        const alt = clAlt[k] || 0;
+        const bm = clBiome ? clBiome[k] : 0;
+        if (alt > 1200) return c.riverMud;
+        // 2 — тундра, 3 — тайга, 4 — умеренный лес, 10 — тропический лес
+        if (bm === 2 || bm === 3 || bm === 4 || bm === 10) {
+          const wet = cl && cl.precip ? cl.precip[k] : 0;
+          if (wet > 700) return c.riverDeep;
+        }
+        return c.river;
+      };
       const lod = stride > 8 ? 5 : stride > 4 ? 3 : stride > 2 ? 1 : 0;
       for (const river of hydro.rivers) {
         if (!river.pts || river.pts.length < 2) continue;
         if ((river.order || 1) <= lod) continue;
-        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w, layer, outW, outH, wx0, wy0, stride, 0.7, false, c.river, true));
+        // Пересыхающее русло (кончается в степи, не дойдя до воды) рисуется
+        // выцветшим: это по-прежнему вода, но её почти нет.
+        const col = river.mouth && river.mouth.type === 'basin' ? c.riverDry : isFrozen(river) ? iceRiverCol : riverTint(river);
+        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true));
+      }
+      return { layer, bb: bb || HYDRO_EMPTY };
+    }
+
+    /**
+     * Слой болот для региона. Болото — заболоченная суша, поэтому:
+     *   • оно рисуется под реками (реки строятся позже, в отдельном слое);
+     *   • заливка полигона считается в МИРОВЫХ координатах, поэтому тайл и
+     *     монолит дают один и тот же пиксель на стыке;
+     *   • цвет и шум выводятся из палитры карты, без отдельного поля в файле;
+     *   • density задаёт плотность/непрозрачность, край мягкий (2×2 подвыборка).
+     * Полигон может заходить в воду — при композите он режется по суше (d > 0).
+     */
+    #buildMarshLayer(outW, outH, wx0, wy0, stride) {
+      const hydro = this.hydro;
+      const n = outW * outH;
+      if (!this._mLayer || this._mLayer.length !== n * 4) this._mLayer = new Uint8ClampedArray(n * 4);
+      const layer = this._mLayer;
+      layer.fill(0);
+      if (!this._mCov || this._mCov.length !== n) this._mCov = new Float32Array(n);
+      const cov = this._mCov;
+      const c = this.colors;
+      // Зелёно-бурый: берём цвет растительности и сдвигаем его в болото —
+      // меньше красного и синего, больше зелёного. Так болото читается на
+      // любой палитре и не требует нового поля в оформлении.
+      const base = [c.veg[0] * 0.72, c.veg[1] * 0.86, c.veg[2] * 0.62];
+      const dark = mixRgb(base, c.shadow, 0.35);
+      const light = mixRgb(base, c.landHi, 0.18);
+      const seed = this.seed;
+      let bb = null;
+      const marshes = hydro.marshes || [];
+      for (const m of marshes) {
+        const pts = m.pts;
+        if (!pts || pts.length < 3) continue;
+        const density = clamp(Number(m.density) || 0, 0, 1);
+        if (density <= 0.01) continue;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const p of pts) {
+          if (p[0] < minX) minX = p[0];
+          if (p[0] > maxX) maxX = p[0];
+          if (p[1] < minY) minY = p[1];
+          if (p[1] > maxY) maxY = p[1];
+        }
+        let x0 = Math.floor((minX - wx0) / stride) - 1;
+        let x1 = Math.ceil((maxX - wx0) / stride) + 1;
+        let y0 = Math.floor((minY - wy0) / stride) - 1;
+        let y1 = Math.ceil((maxY - wy0) / stride) + 1;
+        if (x1 <= 0 || y1 <= 0 || x0 >= outW || y0 >= outH) continue;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > outW) x1 = outW;
+        if (y1 > outH) y1 = outH;
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        for (let py = y0; py < y1; py++) cov.fill(0, py * outW + x0, py * outW + x1);
+
+        // Заливка: две подстроки на пиксель по вертикали + точная доля
+        // перекрытия по горизонтали. Это и есть мягкий край без размытия,
+        // которое зависело бы от локального прямоугольника.
+        const xs = [];
+        for (let py = y0; py < y1; py++) {
+          const row = py * outW;
+          for (let sub = 0; sub < 2; sub++) {
+            const wy = wy0 + (py + 0.25 + sub * 0.5) * stride;
+            xs.length = 0;
+            for (let i = 0; i < pts.length; i++) {
+              const a = pts[i];
+              const b = pts[(i + 1) % pts.length];
+              if ((a[1] <= wy) === (b[1] <= wy)) continue;
+              const t = (wy - a[1]) / (b[1] - a[1] || 1e-9);
+              xs.push(a[0] + (b[0] - a[0]) * t);
+            }
+            if (xs.length < 2) continue;
+            xs.sort((a, b) => a - b);
+            for (let k = 0; k + 1 < xs.length; k += 2) {
+              const ua = (xs[k] - wx0) / stride;
+              const ub = (xs[k + 1] - wx0) / stride;
+              if (ub <= ua) continue;
+              let pa = Math.floor(ua);
+              let pb = Math.floor(ub);
+              if (pa < x0) pa = x0;
+              if (pb >= x1) pb = x1 - 1;
+              for (let px = pa; px <= pb; px++) {
+                const ov = Math.min(ub, px + 1) - Math.max(ua, px);
+                if (ov > 0) cov[row + px] += ov * 0.5;
+              }
+            }
+          }
+        }
+
+        const amp = 0.20 + 0.62 * density;
+        for (let py = y0; py < y1; py++) {
+          const row = py * outW;
+          const wy = wy0 + (py + 0.5) * stride;
+          for (let px = x0; px < x1; px++) {
+            let a = cov[row + px];
+            if (a <= 0.004) continue;
+            if (a > 1) a = 1;
+            const wx = wx0 + (px + 0.5) * stride;
+            // Камыш/кочки: крупные пятна и мелкое зерно в мировых координатах.
+            const clump = fbm2(wx / 13, wy / 13, seed + 701);
+            const fine = noise2(wx / 3.2, wy / 3.2, seed + 733);
+            const tex = 0.50 + 0.35 * clump + 0.15 * fine;
+            const alpha = a * amp * tex;
+            if (alpha <= 0.004) continue;
+            const t = clamp(clump * 0.65 + fine * 0.35, 0, 1);
+            const col = mixRgb(light, dark, t);
+            const idx = (row + px) << 2;
+            layer[idx] = col[0];
+            layer[idx + 1] = col[1];
+            layer[idx + 2] = col[2];
+            layer[idx + 3] = alpha * 255;
+          }
+        }
+        bb = hydroUnion(bb, x0, y0, x1, y1);
+      }
+      return { layer, bb: bb || HYDRO_EMPTY };
+    }
+
+    /**
+     * Слой гор: цепочки контурных треугольников в мировых координатах.
+     *
+     * Контур считается по мировой геометрии, а не по canvas: тайл и монолит
+     * для одного и того же пикселя берут одни и те же точки треугольника,
+     * поэтому на стыке нет шва. Перекрытие контуров берётся по максимуму,
+     * иначе стык двух знаков чернеет. Заливки нет — только три ребра.
+     *
+     * Дальность камеры (stride) влияет только на размер знака: на общем плане
+     * треугольник растягивается до минимального экранного размера, а линия —
+     * до одного пикселя, иначе цепь превращается в пыль. Это правило одинаково
+     * для всех тайлов.
+     */
+    #buildMountainLayer(outW, outH, wx0, wy0, stride) {
+      const m = this.mountains;
+      const tris = m && m.visible !== false ? m.triangles : null;
+      const n = outW * outH;
+      if (!this._mtnLayer || this._mtnLayer.length !== n * 4) this._mtnLayer = new Uint8ClampedArray(n * 4);
+      const layer = this._mtnLayer;
+      layer.fill(0);
+      if (!tris || !tris.length) return { layer, bb: HYDRO_EMPTY };
+      const strokeCol = this.colors.coast;
+      const alpha = 0.92;
+      const minScreen = 2.2;
+      const ss = stride <= 1.5 ? 3 : 2;
+      const ssInv = 1 / (ss * ss);
+      let bb = null;
+      // Квадрат расстояния от точки до отрезка: контур треугольника — три
+      // отрезка, заливки нет. Так знак читается как линия, а не как пятно.
+      const segDist2 = (px, py, ax, ay, bx, by) => {
+        const vx = bx - ax;
+        const vy = by - ay;
+        const wx = px - ax;
+        const wy = py - ay;
+        const t = clamp((wx * vx + wy * vy) / (vx * vx + vy * vy || 1e-9), 0, 1);
+        const dx = wx - vx * t;
+        const dy = wy - vy * t;
+        return dx * dx + dy * dy;
+      };
+
+      for (const t of tris) {
+        // LOD: на очень дальнем плане мелкие цепи только мешают, крупные
+        // остаются. Порог считается от stride, а не от камеры — тайл и
+        // монолит решают одинаково.
+        if (stride >= 12 && t.rank < 0.35) continue;
+        if (stride >= 6 && t.rank < 0.18) continue;
+
+        // минимальный экранный размер: не даём знаку растаять в пиксель
+        let scale = 1;
+        if (stride > 1) {
+          const need = minScreen * stride;
+          if (t.w < need) scale = Math.min(2.5, need / t.w);
+        }
+        const tw = t.w * scale;
+        const th = t.h * scale;
+        const cx = t.x;
+        const cy = t.y;
+        const cos = Math.cos(t.rot || 0);
+        const sin = Math.sin(t.rot || 0);
+        const hw = tw * 0.5;
+        const top = -th * 0.55;
+        const bot = th * 0.45;
+        const vx0 = cx + (0 * cos - top * sin);
+        const vy0 = cy + (0 * sin + top * cos);
+        const vx1 = cx + (-hw * cos - bot * sin);
+        const vy1 = cy + (-hw * sin + bot * cos);
+        const vx2 = cx + (hw * cos - bot * sin);
+        const vy2 = cy + (hw * sin + bot * cos);
+
+        // Толщина линии в мировых px: примерно 9 % ширины знака, но не тоньше
+        // одного экранного пикселя — иначе на общем плане цепь исчезает.
+        const stroke = Math.max(tw * 0.09, stride * 1.05);
+        const half = stroke * 0.5;
+        const half2 = half * half;
+
+        const minX = Math.min(vx0, vx1, vx2) - half;
+        const maxX = Math.max(vx0, vx1, vx2) + half;
+        const minY = Math.min(vy0, vy1, vy2) - half;
+        const maxY = Math.max(vy0, vy1, vy2) + half;
+        let x0 = Math.floor((minX - wx0) / stride);
+        let x1 = Math.ceil((maxX - wx0) / stride) + 1;
+        let y0 = Math.floor((minY - wy0) / stride);
+        let y1 = Math.ceil((maxY - wy0) / stride) + 1;
+        if (x1 <= 0 || y1 <= 0 || x0 >= outW || y0 >= outH) continue;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > outW) x1 = outW;
+        if (y1 > outH) y1 = outH;
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        for (let py = y0; py < y1; py++) {
+          const row = py * outW;
+          for (let px = x0; px < x1; px++) {
+            let cover = 0;
+            for (let sy = 0; sy < ss; sy++) {
+              const wy = wy0 + (py + (sy + 0.5) / ss) * stride;
+              for (let sx = 0; sx < ss; sx++) {
+                const wx = wx0 + (px + (sx + 0.5) / ss) * stride;
+                const d0 = segDist2(wx, wy, vx0, vy0, vx1, vy1);
+                if (d0 <= half2) {
+                  cover++;
+                  continue;
+                }
+                const d1 = segDist2(wx, wy, vx1, vy1, vx2, vy2);
+                if (d1 <= half2) {
+                  cover++;
+                  continue;
+                }
+                const d2 = segDist2(wx, wy, vx2, vy2, vx0, vy0);
+                if (d2 <= half2) cover++;
+              }
+            }
+            if (!cover) continue;
+            const idx = (row + px) << 2;
+            const a = Math.round(cover * ssInv * alpha * 255);
+            if (a <= layer[idx + 3]) continue;
+            layer[idx] = strokeCol[0];
+            layer[idx + 1] = strokeCol[1];
+            layer[idx + 2] = strokeCol[2];
+            layer[idx + 3] = a;
+          }
+        }
+        bb = hydroUnion(bb, x0, y0, x1, y1);
+      }
+      return { layer, bb: bb || HYDRO_EMPTY };
+    }
+
+    /**
+     * Слой стран: кромки контуров в мировых координатах.
+     *
+     * Толщина задаётся в мировых пикселях, но не тоньше 1.2 экранного: на
+     * общем плане граница должна читаться линией, а не исчезать. Пунктир
+     * режется по мировой длине контура, поэтому рисунок одинаков у тайла и
+     * у экспорта и не «плывёт» на стыке.
+     *
+     * Сложение по максимуму альфы, а не поверх: две страны, нарисованные по
+     * одной границе, дают одну линию, а не двойную тёмную.
+     */
+    #buildCountryLayer(outW, outH, wx0, wy0, stride) {
+      const n = outW * outH;
+      if (!this._cLayer || this._cLayer.length !== n * 4) this._cLayer = new Uint8ClampedArray(n * 4);
+      const layer = this._cLayer;
+      layer.fill(0);
+      const list = this.countries;
+      if (!list || !list.length) return { layer, bb: HYDRO_EMPTY };
+      const C = window.AF && window.AF.Countries;
+      let bb = null;
+      for (const country of list) {
+        if (!country) continue;
+        const color = hexToRgb(country.color || '#8a4b2a') || [138, 75, 42];
+        const width = clamp(Number(country.width) || 2, 0.5, 12);
+        const parts = Array.isArray(country.parts) ? country.parts : [];
+        for (const part of parts) {
+          if (!Array.isArray(part) || part.length < 3) continue;
+          // на дальнем плане контур упрощается по stride, а не по зуму камеры:
+          // тайл и монолит решают одинаково
+          const pts = stride > 1.5 && C ? C.simplifyClosed(part, stride * 0.75) : part;
+          if (pts.length < 3) continue;
+          const dashed = country.dash && stride <= 3;
+          const runs = dashed && C ? C.dashRuns(pts, 9, 7) : [pts];
+          for (const run of runs) {
+            if (run.length < 2) continue;
+            const rect = hydroStroke(run, [width], layer, outW, outH, wx0, wy0, stride, 1.2, !dashed, color, true);
+            if (rect) bb = hydroUnion(bb, rect.x0, rect.y0, rect.x1, rect.y1);
+          }
+        }
       }
       return { layer, bb: bb || HYDRO_EMPTY };
     }
@@ -472,6 +1193,7 @@
     #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW) {
       const W = this.w;
       const H = this.h;
+      const mask = this.mask;
       const data = img.data;
       const c = this.colors;
       const seed = this.seed;
@@ -509,14 +1231,74 @@
       const sShadow = c.seaShadow;
       const coast = c.coast;
       const shadow = c.shadow;
+      // Море по климату: температура воды (SST) и морской лёд. Поля уже
+      // посчитаны климатом, слой чисто видовой; без климата всё как раньше.
+      const sstArr = this.climate && this.climate.sst ? this.smoothedSst() : null;
+      const tempArr = this.climate && this.climate.temp ? this.climate.temp : null;
+      // Лёд — отдельный вид: галочка «Лёд» в панели «Видимость».
+      const iceOn = !this.visibility || this.visibility.ice !== false;
+      // Линия экватора — подсказка редактора мира, а не данные карты.
+      const eqP = this.equatorAt();
+      const eqY = eqP == null ? -1 : eqP * mapH;
+      const eqCol = c.equatorLine || c.currentWarm;
+      const eqDash = Math.max(10, mapW * 0.012);
+      const eqOn = eqY >= 0 && (!this.visibility || this.visibility.equator !== false);
+      const sstCell = this.climate ? this.climate.cell : 1;
+      const sstGw = this.climate ? this.climate.gw : 0;
+      const sstGh = this.climate ? this.climate.gh : 0;
+      const sstMaxX = Math.max(0, sstGw - 1.002);
+      const sstMaxY = Math.max(0, sstGh - 1.002);
+      const seaWarm = c.seaWarm;
+      const seaCold = c.seaCold;
+      const iceCol = c.ice;
+
       const riverCol = c.river;
+
+      // Видимость базовых слоёв: суша, вода, реки и болота скрываются
+      // независимо. Это только просмотр — маска и гидросеть не меняются.
+      const vis = this.visibility || {};
+      const showLand = vis.land !== false;
+      const showWater = vis.water !== false;
+      const showRivers = vis.rivers !== false;
+      const showMarshes = vis.marshes !== false;
+      // Биомы и снег: цвет суши по климату. Слой вида, а не данных.
+      const climCols = vis.climate !== false ? this._climColors : null;
+      const climCell = this._climCell || 1;
+      const climGw = this._climGw || 0;
+      const climGh = this._climGh || 0;
+      const climMaxX = Math.max(0, climGw - 1.002);
+      const climMaxY = Math.max(0, climGh - 1.002);
+      // Солёные озёра: маска на сетке гидросети (мелкая, мягкая подсветка).
+      const saltMask = showWater ? this.saltMask() : null;
+      const saltCell = (this.hydro && this.hydro.cell) || 1;
+      const saltGw = (this.hydro && this.hydro.gw) || 0;
+      const saltGh = (this.hydro && this.hydro.gh) || 0;
+      const saltMaxX = Math.max(0, saltGw - 1.002);
+      const saltMaxY = Math.max(0, saltGh - 1.002);
+      const saltCol = c.salt || c.seaShallow;
 
       // Вода — векторный слой: строим его один раз на регион. Для тайла и для
       // экспорта геометрия переводится в пиксели одной формулой, поэтому шва
       // на стыке тайлов нет.
       const hydro = this.hydro;
-      const hasHydro = !!(hydro && hydro.visible !== false && ((hydro.rivers && hydro.rivers.length) || (hydro.lakes && hydro.lakes.length)));
+      const hasHydro = !!(showRivers && hydro && hydro.visible !== false &&
+        ((hydro.rivers && hydro.rivers.length) || (hydro.lakes && hydro.lakes.length)));
       const hydroData = hasHydro ? this.#buildHydroLayer(outW, outH, wx0, wy0, stride) : null;
+      const curData = vis.currents !== false && this.climate && this.climate.currents
+        ? this.#buildCurrentLayer(outW, outH, wx0, wy0, stride)
+        : null;
+      // Болото строится даже если рек на карте нет: это отдельный слой.
+      const marshList = showMarshes && hydro && hydro.visible !== false && Array.isArray(hydro.marshes) ? hydro.marshes : null;
+      const marshData = marshList && marshList.length ? this.#buildMarshLayer(outW, outH, wx0, wy0, stride) : null;
+      // Горы — свой векторный слой: он не зависит от воды и слоёв символов.
+      const mtnList = this.mountains && this.mountains.visible !== false ? this.mountains.triangles : null;
+      const mtnData = mtnList && mtnList.length ? this.#buildMountainLayer(outW, outH, wx0, wy0, stride) : null;
+      // Страны — свой векторный слой: кромки контуров, ничего больше.
+      const showCountries = vis.countries !== false;
+      const countryList = showCountries && Array.isArray(this.countries) ? this.countries : null;
+      const countryData = countryList && countryList.length
+        ? this.#buildCountryLayer(outW, outH, wx0, wy0, stride)
+        : null;
 
       const shoreInv = 1 / shoreW;
       const maxHx = sw - 1.002;
@@ -586,8 +1368,14 @@
 
           // --- вода: море, озёра, реки — одна вода, потому что озеро в маске
           // это такое же отсутствие суши, как и море
+          // Мелкая вода не должна быть чёрной: у пруда глубины 5 px цвет
+          // должен читаться как отмель, а не как глубина моря. Степень 1.5
+          // растягивает светлую часть градиента, не трогая глубину.
+          // шум ряби (шаг 4 px) переиспользуется кромкой льда ниже
+          let rippleN = 0;
           let depth = -d * shoreInv;
           depth = depth < 0 ? 0 : depth > 1 ? 1 : depth;
+          depth = depth * Math.sqrt(depth);
           const dw = depth * depth * (3 - 2 * depth);
           const shelf = 1 - dw;
           const shallowW = shelf * shelf;
@@ -614,9 +1402,10 @@
             b += (sFoam[2] - b) * foam;
           }
 
-          if (d < 0 && d > -9 * Math.max(1, stride * 0.5)) {
-            const w = 9 * Math.max(1, stride * 0.5);
-            const t = (1 + d / w) * 0.55;
+          const zoomK = Math.max(1, stride * 0.5);
+          if (d < 0 && d > -7 * zoomK) {
+            const w = 7 * zoomK;
+            const t = (1 + d / w) * 0.28;
             r += (sShadow[0] - r) * t;
             g += (sShadow[1] - g) * t;
             b += (sShadow[2] - b) * t;
@@ -639,10 +1428,105 @@
             const nk2 = nk + nGw;
             const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
               (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;
+            rippleN = wn;
             const ws = wn * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
             r += ws;
             g += ws;
             b += ws;
+          }
+
+          // --- море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов
+          if (sstArr && d < 0) {
+            let tx = x / sstCell - 0.5;
+            let ty = y / sstCell - 0.5;
+            if (tx < 0) tx = 0;
+            else if (tx > sstMaxX) tx = sstMaxX;
+            if (ty < 0) ty = 0;
+            else if (ty > sstMaxY) ty = sstMaxY;
+            const ix0 = tx | 0;
+            const iy0 = ty | 0;
+            const ux = tx - ix0;
+            const uy = ty - iy0;
+            const b0 = iy0 * sstGw + ix0;
+            const t00 = sstArr[b0];
+            const t10 = sstArr[b0 + 1];
+            const t01 = sstArr[b0 + sstGw];
+            const t11 = sstArr[b0 + sstGw + 1];
+            const tv = (t00 + (t10 - t00) * ux) * (1 - uy) + (t01 + (t11 - t01) * ux) * uy;
+            // Температура воздуха в этой же точке: по ней замерзают озёра и
+            // реки (у моря свой порог — солёность). Берём холоднее из двух:
+            // так лёд появляется и на континентальной воде.
+            let iceT = tv;
+            if (tempArr) {
+              const q00 = tempArr[b0];
+              const q10 = tempArr[b0 + 1];
+              const q01 = tempArr[b0 + sstGw];
+              const q11 = tempArr[b0 + sstGw + 1];
+              const airT = (q00 + (q10 - q00) * ux) * (1 - uy) + (q01 + (q11 - q01) * ux) * uy;
+              if (airT < iceT) iceT = airT;
+            }
+            // 12 °C — середина шкалы: там цвет остаётся палитровым.
+            const warmK = clamp((tv - 12) / 16, 0, 1) * 0.5;
+            if (warmK > 0) {
+              r += (seaWarm[0] - r) * warmK;
+              g += (seaWarm[1] - g) * warmK;
+              b += (seaWarm[2] - b) * warmK;
+            }
+            const coldK = clamp((12 - tv) / 22, 0, 1) * 0.55;
+            if (coldK > 0) {
+              r += (seaCold[0] - r) * coldK;
+              g += (seaCold[1] - g) * coldK;
+              b += (seaCold[2] - b) * coldK;
+            }
+            // лёд: от −1.6 °C (около 72° широты) до −8 °C (около 84°) — сплошной.
+            // Кромка берёт готовый шум ряби (сетка 4 px), поэтому она рваная,
+            // но мелкая: своей решётки не заводим — на крупном зуме она давала
+            // квадраты.
+            let iceK = iceOn ? (-1.6 - iceT) / 6.4 : 0;
+            if (iceK > 0) {
+              if (iceK > 1) iceK = 1;
+              let nv = rippleN / 26 + 0.5;
+              if (nv < 0) nv = 0;
+              else if (nv > 1) nv = 1;
+              let edge = clamp((iceK - 0.25) * 2 + (nv - 0.5) * 1.5, 0, 1);
+              // Паковый лёд — плита, а не туман: у порога 0.5 кромка
+              // стягивается в узкую полосу, поэтому лёд сплошной, а граница
+              // остаётся рваной от шума.
+              edge = clamp((edge - 0.5) * 5 + 0.5, 0, 1);
+              if (edge > 0.01) {
+                const k3 = edge * 0.94;
+                r += (iceCol[0] - r) * k3;
+                g += (iceCol[1] - g) * k3;
+                b += (iceCol[2] - b) * k3;
+              }
+            }
+          }
+          // --- солёное озеро: молочный оттенок по клеткам гидросети.
+          // Маска мелкая (клетки солёных озёр), поэтому выборка билинейная:
+          // кромка получается мягкой, а шва на стыке тайлов нет — координаты
+          // мировые.
+          if (saltMask && d < 0) {
+            let su = x / saltCell - 0.5;
+            let sv = y / saltCell - 0.5;
+            if (su < 0) su = 0;
+            else if (su > saltMaxX) su = saltMaxX;
+            if (sv < 0) sv = 0;
+            else if (sv > saltMaxY) sv = saltMaxY;
+            const sx0 = su | 0;
+            const sy0 = sv | 0;
+            const uf = su - sx0;
+            const vf = sv - sy0;
+            const s00 = saltMask[sy0 * saltGw + sx0];
+            const s10 = saltMask[sy0 * saltGw + sx0 + 1];
+            const s01 = saltMask[(sy0 + 1) * saltGw + sx0];
+            const s11 = saltMask[(sy0 + 1) * saltGw + sx0 + 1];
+            const st = (s00 * (1 - uf) + s10 * uf) * (1 - vf) + (s01 * (1 - uf) + s11 * uf) * vf;
+            if (st > 0.02) {
+              const k2 = Math.min(1, st) * 0.8;
+              r += (saltCol[0] - r) * k2;
+              g += (saltCol[1] - g) * k2;
+              b += (saltCol[2] - b) * k2;
+            }
           }
 
           // --- суша
@@ -658,9 +1542,39 @@
               // на стыке видно шов. Рельеф мира (world.shade) входит множителем;
               // пока генератор держит его ровным, это просто 1.
               const wShade = world && world.shade ? world.shade[i] / 128 : 1;
-              lr0 = lMid[0] * wShade;
-              lg0 = lMid[1] * wShade;
-              lb0 = lMid[2] * wShade;
+              if (climCols) {
+                // Цвет биома билинейно по сетке климата: шаг сетки мельче любого
+                // пятна, поэтому границы биомов — плавные, без квадратов и без
+                // шва на стыке тайлов (координаты мировые).
+                let u = x / climCell - 0.5;
+                let v = y / climCell - 0.5;
+                if (u < 0) u = 0;
+                else if (u > climMaxX) u = climMaxX;
+                if (v < 0) v = 0;
+                else if (v > climMaxY) v = climMaxY;
+                const x0 = u | 0;
+                const y0 = v | 0;
+                const uf = u - x0;
+                const vf = v - y0;
+                const i00 = (y0 * climGw + x0) * 3;
+                const i10 = i00 + 3;
+                const i01 = i00 + climGw * 3;
+                const i11 = i01 + 3;
+                const w00 = (1 - uf) * (1 - vf);
+                const w10 = uf * (1 - vf);
+                const w01 = (1 - uf) * vf;
+                const w11 = uf * vf;
+                lr0 = (climCols[i00] * w00 + climCols[i10] * w10 +
+                  climCols[i01] * w01 + climCols[i11] * w11) * wShade;
+                lg0 = (climCols[i00 + 1] * w00 + climCols[i10 + 1] * w10 +
+                  climCols[i01 + 1] * w01 + climCols[i11 + 1] * w11) * wShade;
+                lb0 = (climCols[i00 + 2] * w00 + climCols[i10 + 2] * w10 +
+                  climCols[i01 + 2] * w01 + climCols[i11 + 2] * w11) * wShade;
+              } else {
+                lr0 = lMid[0] * wShade;
+                lg0 = lMid[1] * wShade;
+                lb0 = lMid[2] * wShade;
+              }
 
               // Зерно берётся от пикселя ВСЕЙ карты, а не от пикселя куска:
               // иначе у чанка своё зерно и на стыке видна сетка.
@@ -682,8 +1596,11 @@
                 }
               }
 
-              if (d < 22) {
-                const t = (1 - d / 22) * 0.2;
+              // Тень на суше у берега: 12 px вместо 22 — иначе вокруг пруда
+              // диаметром 15 px получается коричневое кольцо шире самого пруда.
+              const zoomK = Math.max(1, stride * 0.5);
+              if (d < 8 * zoomK) {
+                const t = (1 - d / (8 * zoomK)) * 0.12;
                 lr0 += (shadow[0] - lr0) * t;
                 lg0 += (shadow[1] - lg0) * t;
                 lb0 += (shadow[2] - lb0) * t;
@@ -693,7 +1610,7 @@
               g += (lg0 - g) * aLand;
               b += (lb0 - b) * aLand;
 
-              if (world && world.river && !hasHydro) {
+              if (world && world.river && !hasHydro && showRivers) {
                 const rv = world.river[i];
                 if (rv > 0) {
                   const t = (rv / 255) * 0.9 * aLand;
@@ -701,6 +1618,66 @@
                   g += (riverCol[1] - g) * t;
                   b += (riverCol[2] - b) * t;
                 }
+              }
+            }
+          }
+
+          // --- течения: стрелки поверх воды, под болотом и реками
+          if (curData && curData.bb && d < 0 && mask[i] < 128) {
+            const cb = curData.bb;
+            if (ox >= cb.x0 && ox < cb.x1 && oy >= cb.y0 && oy < cb.y1) {
+              const ca = curData.layer[p + 3];
+              if (ca) {
+                const k = ca * INV;
+                r += (curData.layer[p] - r) * k;
+                g += (curData.layer[p + 1] - g) * k;
+                b += (curData.layer[p + 2] - b) * k;
+              }
+            }
+          }
+
+          // --- болото: поверх суши, под реками и линией берега
+          if (marshData) {
+            const mb = marshData.bb;
+            if (ox >= mb.x0 && ox < mb.x1 && oy >= mb.y0 && oy < mb.y1 && d > 0) {
+              const ma = marshData.layer[p + 3];
+              if (ma) {
+                const k = ma * INV;
+                r += (marshData.layer[p] - r) * k;
+                g += (marshData.layer[p + 1] - g) * k;
+                b += (marshData.layer[p + 2] - b) * k;
+              }
+            }
+          }
+
+          // --- горы: поверх суши и болота, под реками
+          // Режем по маске, а не по полю расстояний: у берега SDF может
+          // оказаться положительным на пикселе воды, и треугольник капнет в море.
+          if (mtnData && mask[i] > 127) {
+            const tb = mtnData.bb;
+            if (ox >= tb.x0 && ox < tb.x1 && oy >= tb.y0 && oy < tb.y1) {
+              const ta = mtnData.layer[p + 3];
+              if (ta) {
+                const k = ta * INV;
+                r += (mtnData.layer[p] - r) * k;
+                g += (mtnData.layer[p + 1] - g) * k;
+                b += (mtnData.layer[p + 2] - b) * k;
+              }
+            }
+          }
+
+          // --- страны: поверх гор и болота, под реками
+          // Граница идёт и по воде (страны на островах, граница вдоль озера),
+          // поэтому маской не режется.
+          if (countryData) {
+            const cb = countryData.bb;
+            if (ox >= cb.x0 && ox < cb.x1 && oy >= cb.y0 && oy < cb.y1) {
+              const ca = countryData.layer[p + 3];
+              if (ca) {
+                const k = ca * INV;
+                r += (countryData.layer[p] - r) * k;
+                g += (countryData.layer[p + 1] - g) * k;
+                b += (countryData.layer[p + 2] - b) * k;
               }
             }
           }
@@ -729,6 +1706,19 @@
             b += (coast[2] - b) * t;
           }
 
+          // --- линия экватора: тёплый пунктир по миру, толщина ~1.5 px.
+          // Шаг пунктира в мировых пикселях, поэтому на стыке тайлов он рвётся
+          // там же, где и на монолите.
+          if (eqOn) {
+            const dE = y - eqY;
+            if (dE > -1.5 && dE < 1.5 && (((x / eqDash) | 0) & 1) === 0) {
+              const kEq = 0.85;
+              r += (eqCol[0] - r) * kEq;
+              g += (eqCol[1] - g) * kEq;
+              b += (eqCol[2] - b) * kEq;
+            }
+          }
+
           // --- виньетка по краям листа
           if (vignette > 0) {
             const ex = Math.max(0, Math.min(x, mapW - 1 - x));
@@ -744,7 +1734,14 @@
           data[p] = r;
           data[p + 1] = g;
           data[p + 2] = b;
-          data[p + 3] = 255;
+          // Скрытая часть листа должна быть прозрачной, иначе тайл зальёт фон
+          // своим цветом. Вода лежит при d < 0, суша — при d > 0.
+          let alpha = 255;
+          if (!showLand || !showWater) {
+            if (!showLand && !showWater) alpha = 0;
+            else if (d > 0 ? !showLand : !showWater) alpha = 0;
+          }
+          data[p + 3] = alpha;
         }
       }
     }
@@ -883,6 +1880,9 @@
     clearWorld() {
       this.world = null;
       this.hydro = null;
+      this.mountains = null;
+      this.countries = null;
+      this.setClimate(null);
     }
 
     setMask(mask) {

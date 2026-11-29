@@ -128,6 +128,10 @@ function analyze(hydro, inputMask) {
     uphillShare: +(uphill / Math.max(1, segs)).toFixed(4),
     maxRise: +maxRise.toFixed(3),
     lakesCarved: hydro.stats.lakesCarved || 0,
+    existingLakes: (hydro._lakes || []).length,
+    marshes: (hydro.marshes || []).length,
+    marshArea: hydro.stats.marshArea || 0,
+    marshMs: hydro.stats.marshMs || 0,
     carvedWater,
     maxW: Math.max(0, ...hydro.rivers.map((r) => widthSpan(r.w))),
     buildMs: hydro.stats.buildMs
@@ -181,12 +185,15 @@ function seamDiff(doc) {
   const lands = world.stats.land;
 
   if (m.rivers < 20) fail(`слишком мало рек: ${m.rivers}`);
+  if (m.marshes < 1) fail('болота не сгенерировались');
   if (m.mouths.basin > m.rivers * 0.02) fail(`реки обрываются в суше: ${m.mouths.basin}`);
   if (m.widthBreaks > 0) fail(`ширина убывает вниз по течению: ${m.widthBreaks} рек`);
   if (m.outside > 0) fail(`точки за пределами листа: ${m.outside}`);
   if (m.uphillShare > 0.02) fail(`реки в гору: ${(m.uphillShare * 100).toFixed(1)} % сегментов`);
-  if (m.lakesCarved < 1) fail('озёра не вырезались: нет впадин');
-  if (m.carvedWater <= 0) fail('маска не изменилась: озёра не стали водой');
+  // Впадин выше порога может не быть: тогда озёра в маске уже есть от
+  // генератора, и вырезать нечего. Отдельно вырезание проверяет lakes-carve.
+  if (m.lakesCarved < 1 && m.existingLakes < 1) fail('озёра не вырезались: нет впадин');
+  if (m.carvedWater <= 0 && m.existingLakes < 1) fail('маска не изменилась: озёра не стали водой');
 
   // ---- рендер и шов
   const doc = new MapDoc(W, H, PRESETS[0]);

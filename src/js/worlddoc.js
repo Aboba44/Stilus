@@ -65,6 +65,12 @@
       this.textures = { land: null, water: null };
       if (opts.textures) this.setTextures(opts.textures);
       this.hydro = null;
+      // Горы — векторный слой в мировых координатах: куску отдаётся тот же
+      // объект, что и монолиту, поэтому цепочки не рвутся на границе чанков.
+      this.mountains = null;
+      // Страны — тоже глобальный векторный слой: кусок рисует пересекающиеся
+      // контуры теми же мировыми координатами, поэтому граница не рвётся.
+      this.countries = null;
 
       this._cache = new Map();
       this._bytes = 0;
@@ -101,6 +107,14 @@
 
     clearHydro() {
       this.hydro = null;
+    }
+
+    setMountains(mountains) {
+      this.mountains = mountains || null;
+    }
+
+    setCountries(countries) {
+      this.countries = Array.isArray(countries) ? countries : null;
     }
 
     // ---------------------------------------------------------------- чанки
@@ -202,6 +216,8 @@
       doc.style = this.style;
       doc.textures = this.textures;
       doc.hydro = this.hydro;
+      doc.mountains = this.mountains;
+      doc.countries = this.countries;
       // растровое поле мира (тень/реки) у куска недоступно: кусок знает только
       // маску. Реки идут векторным слоем, тень сейчас ровная — это не влияет.
       doc.world = null;

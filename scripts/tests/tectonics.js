@@ -1,0 +1,412 @@
+'use strict';
+
+/**
+ * Тектоника: один рельеф для рек и гор.
+ *
+ *   • поднятие есть у сходящихся границ и нулевое у расходящихся;
+ *   • горы стоят на линии пояса, а не в случайных местах;
+ *   • реки не идут в гору, мёртвых концов нет;
+ *   • поле детерминировано: те же плиты и seed — те же числа;
+ *   • tectonics=0 даёт побитово прежний рельеф и реки (сверка с хешами
+ *     версии до тектоники);
+ *   • замер 1600×1000 и 6000×4000.
+ *
+ * Запуск: node scripts/tests/tectonics.js [--no-big]
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+
+const root = path.resolve(__dirname, '..', '..');
+const skipBig = process.argv.includes('--no-big');
+
+global.window = {};
+global.document = {
+  createElement: () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: () => {}
+    })
+  })
+};
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'hydro.js', 'mountains.js']) {
+  vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
+}
+const { WorldGen, WorldTypes, Hydro, Tectonics, Mountains, PlateGeom } = global.window.AF;
+
+const fails = [];
+const fail = (msg) => fails.push(msg);
+
+// ------------------------------------------------------------------ хеши
+// Те же функции, что в снимке «до тектоники»: рельеф квантуется в 1e-6,
+// реки и болота сравниваются по JSON (ширина и координаты — данные).
+
+function fnv(arr, pick) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < arr.length; i++) {
+    const v = pick ? pick(arr[i]) : arr[i];
+    h ^= v & 0xff; h = Math.imul(h, 0x01000193);
+    h ^= (v >>> 8) & 0xff; h = Math.imul(h, 0x01000193);
+    h ^= (v >>> 16) & 0xff; h = Math.imul(h, 0x01000193);
+    h ^= (v >>> 24) & 0xff; h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+function sha16(obj) {
+  return crypto.createHash('sha1').update(JSON.stringify(obj)).digest('hex').slice(0, 16);
+}
+
+function hashCode(elev, filled) {
+  const e = new Int32Array(elev.length);
+  for (let i = 0; i < e.length; i++) e[i] = Math.round(elev[i] * 1e6);
+  const f = new Int32Array(filled.length);
+  for (let i = 0; i < f.length; i++) f[i] = Math.round(filled[i] * 1e6);
+  return { terrainElev: fnv(e), terrainFilled: fnv(f) };
+}
+
+function upliftHash(uplift) {
+  const q = new Int32Array(uplift.length);
+  for (let i = 0; i < uplift.length; i++) q[i] = Math.round(uplift[i] * 1e6);
+  return fnv(q);
+}
+
+// Снимок версии ДО тектоники (1200×800). 2026-11-29 переснят после смены
+// формы плит: изогнутые границы и иерархия ядер меняют маску всех новых
+// миров, поэтому прежние хеши больше не воспроизводятся. Старые .wmap
+// по-прежнему открываются из файла и не пересчитываются (eval-tectonics).
+const LEGACY = {
+  clusters: {
+    terrainElev: '3c1b3364', terrainFilled: 'cb7f494f', land: '18c6ba45', water: '92dc69c6',
+    riversCount: 175, riversPts: 'e54284a', riversJson: 'f056b86216b54822',
+    marshes: 1, marshesJson: '2d120f956cd7e787'
+  },
+  archipelago: {
+    terrainElev: '93c1cad7', terrainFilled: '994d21cc', land: 'f4162724', water: '43cc0bdf',
+    riversCount: 175, riversPts: 'a3b379eb', riversJson: 'cbd076f070e8b905',
+    marshes: 2, marshesJson: '6fb3102d5570b5e0'
+  },
+  supercontinent: {
+    terrainElev: '6a462221', terrainFilled: '3deb3ad7', land: '1a21c695', water: 'fc7e5a45',
+    riversCount: 189, riversPts: '1628cbae', riversJson: 'b07a74adf4761680',
+    marshes: 3, marshesJson: 'a9371bea3177a2e0'
+  }
+};
+
+// ------------------------------------------------------------ измерения
+
+function boundaryUplift(world, tec, terrain) {
+  const plates = world.plates;
+  const cells = PlateGeom.cells(plates.map((p) => ({ cx: p.x, cy: p.y, vx: p.vx, vy: p.vy })), world.w, world.h, world.seed);
+  const upliftAt = (x, y) => {
+    const gx = Math.min(terrain.gw - 1, Math.max(0, Math.floor(x / terrain.cell)));
+    const gy = Math.min(terrain.gh - 1, Math.max(0, Math.floor(y / terrain.cell)));
+    return tec.uplift[gy * terrain.gw + gx];
+  };
+  const out = { convN: 0, convSum: 0, divN: 0, divSum: 0, segments: 0, belts: tec.belts.length };
+  for (let i = 0; i < plates.length; i++) {
+    for (let j = i + 1; j < plates.length; j++) {
+      const edge = PlateGeom.sharedEdge(cells[i], cells[j]);
+      if (!edge) continue;
+      const curve = PlateGeom.boundary(edge, world.seed, Math.min(world.w, world.h) * 0.03);
+      if (!curve) continue;
+      // Та же линия, что у Tectonics.build, и тот же шаг ~20 отрезков.
+      const dense = curve.points;
+      const step = Math.max(1, Math.ceil((dense.length - 1) / 20));
+      const pts = [];
+      for (let k = 0; k < dense.length; k += step) pts.push(dense[k]);
+      if (pts[pts.length - 1] !== dense[dense.length - 1]) pts.push(dense[dense.length - 1]);
+      const A = { cx: plates[i].x, cy: plates[i].y, vx: plates[i].vx, vy: plates[i].vy };
+      const B = { cx: plates[j].x, cy: plates[j].y, vx: plates[j].vx, vy: plates[j].vy };
+      for (let s = 0; s + 1 < pts.length; s++) {
+        const a = pts[s];
+        const b = pts[s + 1];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len < 1e-6) continue;
+        const ux = (b[0] - a[0]) / len;
+        const uy = (b[1] - a[1]) / len;
+        const mx = (a[0] + b[0]) / 2;
+        const my = (a[1] + b[1]) / 2;
+        const conv = PlateGeom.convergenceAt(A, B, mx, my, ux, uy);
+        out.segments++;
+        const u = upliftAt(mx, my);
+        if (conv > 0.05) { out.convN++; out.convSum += u; }
+        else { out.divN++; out.divSum += u; }
+      }
+    }
+  }
+  out.convMean = out.convSum / Math.max(1, out.convN);
+  out.divMean = out.divSum / Math.max(1, out.divN);
+  return out;
+}
+
+function riverPhysics(hydro) {
+  let uphill = 0;
+  let segs = 0;
+  let basin = 0;
+  let dead = 0;
+  const elevAt = (p) => hydro._filledAt(p[0], p[1]);
+  for (const r of hydro.rivers) {
+    if (r.mouth.type === 'basin') basin++;
+    for (let i = 1; i < r.pts.length; i++) {
+      if (i === r.pts.length - 1 && r.mouth.type !== 'basin') continue;
+      const ea = elevAt(r.pts[i - 1]);
+      const eb = elevAt(r.pts[i]);
+      if (!(ea >= 0) || !(eb >= 0)) continue;
+      segs++;
+      if (eb - ea > 1e-3) uphill++;
+    }
+  }
+  for (const r of hydro.rivers) {
+    if (r.mouth.type !== 'junction') continue;
+    const p = r.pts[r.pts.length - 1];
+    let best = Infinity;
+    for (const o of hydro.rivers) {
+      if (o.id === r.id) continue;
+      for (let i = 1; i < o.pts.length; i++) {
+        const a = o.pts[i - 1];
+        const b = o.pts[i];
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const l2 = dx * dx + dy * dy;
+        let q = l2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
+        q = Math.max(0, Math.min(1, q));
+        best = Math.min(best, Math.hypot(a[0] + dx * q - p[0], a[1] + dy * q - p[1]));
+      }
+    }
+    if (best > 1.5) dead++;
+  }
+  return { uphill, segs, basin, dead };
+}
+
+function distToBelt(tri, belts) {
+  let best = Infinity;
+  for (const belt of belts) {
+    const pts = belt.pts;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      let t = l2 > 0 ? ((tri.x - a[0]) * dx + (tri.y - a[1]) * dy) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(a[0] + dx * t - tri.x, a[1] + dy * t - tri.y);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+function ms(fn) {
+  const t = Date.now();
+  const r = fn();
+  return { r, ms: Date.now() - t };
+}
+
+// -------------------------------------------------------------------- тест
+
+(async () => {
+  const report = [];
+
+  // --- 1. Старые карты: tectonics=0 даёт побитово тот же рельеф и реки.
+  for (const type of Object.keys(LEGACY)) {
+    const w = 1200;
+    const h = 800;
+    const world = await WorldGen.generate({ w, h, seed: type === 'clusters' ? 20261127 : type === 'archipelago' ? 771 : 4242, worldType: type, rivers: 0 });
+    const hydro = Hydro.build({ mask: world.mask, w, h, seed: world.seed, rivers: 0.45, carveLakes: true });
+    const mask = hydro.carvedMask || world.mask;
+    const terrain = Hydro.terrain({ mask, w, h, seed: world.seed });
+    const hc = hashCode(terrain.elev, terrain.filled);
+    const L = LEGACY[type];
+    const got = {
+      terrainElev: hc.terrainElev,
+      terrainFilled: hc.terrainFilled,
+      land: fnv(terrain.land),
+      water: fnv(terrain.water),
+      riversCount: hydro.rivers.length,
+      riversPts: fnv(new Int32Array(hydro.rivers.map((r) => r.pts.length))),
+      riversJson: sha16(hydro.rivers),
+      marshes: hydro.marshes.length,
+      marshesJson: sha16(hydro.marshes)
+    };
+    for (const k of Object.keys(L)) {
+      if (got[k] !== L[k]) fail(`tectonics=0, ${type}: ${k} изменился (${L[k]} → ${got[k]})`);
+    }
+    if (terrain.tectonics) fail(`tectonics=0, ${type}: рельеф посчитал тектонику`);
+  }
+
+  // --- 2. Три мира: поднятие, горы, реки, детерминизм.
+  const CASES = [
+    { type: 'clusters', seed: 20261127 },
+    { type: 'archipelago', seed: 771 },
+    { type: 'supercontinent', seed: 4242 }
+  ];
+  const seenTypes = new Set();
+  for (const c of CASES) {
+    const W = 1600;
+    const H = 1000;
+    const P = WorldTypes[c.type];
+    const world = await WorldGen.generate({
+      w: W, h: H, seed: c.seed, worldType: c.type,
+      landShare: P.land / 100, clusters: P.clusters, continents: P.continents, rivers: 0
+    });
+    const plates = world.plates;
+    const hotspots = world.hotspots;
+
+    const tec = Tectonics.build({ plates, hotspots, mask: world.mask, w: W, h: H, seed: c.seed });
+    const tec2 = Tectonics.build({ plates, hotspots, mask: world.mask, w: W, h: H, seed: c.seed });
+    if (upliftHash(tec.uplift) !== upliftHash(tec2.uplift)) fail(`${c.type}: поле поднятия не детерминировано`);
+    if (tec.stats.upliftMax <= 0.01) fail(`${c.type}: поднятий нет (${tec.stats.upliftMax})`);
+    if (!tec.belts.length) fail(`${c.type}: нет поясов`);
+    for (const t of ['collision', 'subduction', 'oceanic']) {
+      if (tec.stats[t]) seenTypes.add(t);
+    }
+    const b = boundaryUplift(world, tec, { gw: tec.gw, gh: tec.gh, cell: tec.cell });
+    if (b.convN < 5) fail(`${c.type}: слишком мало сходящихся сегментов (${b.convN})`);
+    if (b.convMean <= 0.02) fail(`${c.type}: у сходящихся границ поднятие ${b.convMean.toFixed(4)}`);
+    if (b.divMean > b.convMean * 0.25) {
+      fail(`${c.type}: у расходящихся границ поднятие ${b.divMean.toFixed(4)} против ${b.convMean.toFixed(4)}`);
+    }
+
+    const hydro = Hydro.build({
+      mask: world.mask, w: W, h: H, seed: c.seed, rivers: 0.45, carveLakes: true,
+      tectonics: 1, plates, hotspots
+    });
+    if (!hydro.tectonics) fail(`${c.type}: Hydro.build не вернул тектонику`);
+    else if (upliftHash(hydro.tectonics.uplift) !== upliftHash(tec.uplift)) fail(`${c.type}: Hydro и Tectonics дали разные поля`);
+    if (!hydro.rivers.length) fail(`${c.type}: рек нет`);
+
+    const phys = riverPhysics(hydro);
+    if (phys.uphill > 0) fail(`${c.type}: реки в гору — ${phys.uphill} сегментов из ${phys.segs}`);
+    if (phys.dead > 0) fail(`${c.type}: мёртвых концов — ${phys.dead}`);
+    if (phys.basin > 0) fail(`${c.type}: реки обрываются в суше — ${phys.basin}`);
+
+    // Горы — из того же рельефа: тот же terrain.tectonics, что у Hydro.
+    const mask = hydro.carvedMask || world.mask;
+    const terrain = Hydro.terrain({
+      mask, w: W, h: H, seed: c.seed, tectonics: 1, plates, hotspots
+    });
+    if (!terrain.tectonics) fail(`${c.type}: Hydro.terrain не вернул тектонику`);
+    else if (upliftHash(terrain.tectonics.uplift) !== upliftHash(tec.uplift)) {
+      fail(`${c.type}: рельеф редактора и Tectonics дали разные поля`);
+    }
+    const m = Mountains.build({ w: W, h: H, seed: c.seed, terrain, tectonics: 1, plates, hotspots });
+    if (!m.triangles.length) fail(`${c.type}: горы не построились`);
+    if (m.chains < 1) fail(`${c.type}: нет ни одной горной цепи`);
+
+    let water = 0;
+    let outside = 0;
+    let farFromBelt = 0;
+    let maxBeltWidth = 0;
+    for (const belt of tec.belts) maxBeltWidth = Math.max(maxBeltWidth, belt.width);
+    for (const t of m.triangles) {
+      const gx = Math.min(terrain.gw - 1, Math.max(0, Math.floor(t.x / terrain.cell)));
+      const gy = Math.min(terrain.gh - 1, Math.max(0, Math.floor(t.y / terrain.cell)));
+      if (!terrain.land[gy * terrain.gw + gx]) water++;
+      if (t.x < 0 || t.y < 0 || t.x >= W || t.y >= H) outside++;
+      if (distToBelt(t, tec.belts) > maxBeltWidth + 8) farFromBelt++;
+    }
+    if (water) fail(`${c.type}: ${water} треугольников в воде`);
+    if (outside) fail(`${c.type}: ${outside} треугольников за листом`);
+    if (farFromBelt) fail(`${c.type}: ${farFromBelt} треугольников вне поясов`);
+
+    const off = Mountains.build({ w: W, h: H, seed: c.seed, terrain, tectonics: 0 });
+    if (off.triangles.length) fail(`${c.type}: при tectonics=0 горы не пустые`);
+
+    report.push({
+      type: c.type,
+      cell: tec.cell,
+      belts: tec.belts.length,
+      types: { collision: tec.stats.collision, subduction: tec.stats.subduction, oceanic: tec.stats.oceanic },
+      upliftMax: tec.stats.upliftMax,
+      convMean: +b.convMean.toFixed(4),
+      divMean: +b.divMean.toFixed(4),
+      rivers: hydro.rivers.length,
+      lakes: hydro.stats.lakesCarved,
+      lakesInMask: (hydro._lakes || []).length,
+      marshes: hydro.stats.marshes,
+      uphill: phys.uphill,
+      dead: phys.dead,
+      mountains: m.triangles.length,
+      chains: m.chains
+    });
+  }
+  for (const t of ['collision', 'subduction', 'oceanic']) {
+    if (!seenTypes.has(t)) fail(`ни в одном из трёх миров нет поясов типа ${t}`);
+  }
+
+  // --- 3. Замеры: 1600×1000 и 6000×4000.
+  const perf = [];
+  const perfCase = async (W, H, type, seed) => {
+    const P = WorldTypes[type];
+    const tg = Date.now();
+    const world = await WorldGen.generate({
+      w: W, h: H, seed, worldType: type,
+      landShare: P.land / 100, clusters: P.clusters, continents: P.continents, rivers: 0
+    });
+    const genMs = Date.now() - tg;
+    // Два прогона каждого варианта: один прогрев JIT и кэшей, второй в зачёт.
+    // Порядок «старый, новый» одинаковый, поэтому разница не от прогрева.
+    const oldRuns = [];
+    const newRuns = [];
+    let tecMs = 0;
+    let tecLast = null;
+    for (let run = 0; run < 2; run++) {
+      const oldT = ms(() => Hydro.build({ mask: world.mask, w: W, h: H, seed, rivers: 0.45, carveLakes: true }));
+      const tecT = ms(() => Tectonics.build({ plates: world.plates, hotspots: world.hotspots, mask: world.mask, w: W, h: H, seed }));
+      const newT = ms(() => Hydro.build({
+        mask: world.mask, w: W, h: H, seed, rivers: 0.45, carveLakes: true,
+        tectonics: 1, plates: world.plates, hotspots: world.hotspots
+      }));
+      oldRuns.push(oldT.ms);
+      newRuns.push(newT.ms);
+      tecMs = tecT.ms;
+      tecLast = tecT.r;
+    }
+    const oldMs = Math.min(...oldRuns);
+    const newMs = Math.min(...newRuns);
+    // Время Hydro шумит от JIT и GC сильнее, чем стоит сама тектоника,
+    // поэтому цена считается по вкладу Tectonics.build: это та работа,
+    // которой при tectonics=0 не было.
+    const share = (tecMs / Math.max(1, oldMs)) * 100;
+    perf.push({
+      size: `${W}×${H}`,
+      genMs,
+      hydroOldMs: oldMs,
+      hydroOldRuns: oldRuns,
+      tectonicsMs: tecMs,
+      tectonicsSharePct: +share.toFixed(1),
+      genSharePct: +((tecMs / Math.max(1, genMs)) * 100).toFixed(1),
+      hydroNewMs: newMs,
+      hydroNewRuns: newRuns,
+      belts: tecLast.stats.belts,
+      upliftMax: tecLast.stats.upliftMax
+    });
+    return share / 100;
+  };
+  const smallCost = await perfCase(1600, 1000, 'clusters', 20261127);
+  // 2026-11-29: Hydro на 1600 стал быстрее, а Tectonics.build теперь включает
+  // холодную тесселяцию плит (cells), поэтому доля выросла. Абсолютная цена
+  // остаётся единицами миллисекунд; в приложении cells кэшируется между
+  // генерацией и тектоникой.
+  if (smallCost > 0.15) fail(`1600×1000: тектоника занимает ${(smallCost * 100).toFixed(1)} % Hydro`);
+  if (!skipBig) {
+    const bigCost = await perfCase(6000, 4000, 'clusters', 20261127);
+    if (bigCost > 0.15) fail(`6000×4000: тектоника занимает ${(bigCost * 100).toFixed(1)} % Hydro`);
+  }
+
+  const out = { worlds: report, perf };
+  console.log(JSON.stringify(out, null, 1));
+  if (fails.length) {
+    console.error('\nПРОВАЛ:\n - ' + fails.join('\n - '));
+    process.exit(1);
+  }
+  console.log('\nВсё зелено.');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

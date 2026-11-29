@@ -29,6 +29,11 @@
       <span>Оформление</span>
     </button>
 
+    <button class="top-utility" id="settings-btn" data-action="open-settings" title="Настройки программы: горячие клавиши">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4zm8.5 4.9v-2.4l-2.1-.5a6.6 6.6 0 0 0-.7-1.6l1.2-1.8-1.7-1.7-1.8 1.2a6.6 6.6 0 0 0-1.6-.7L13.3 3h-2.4l-.5 2.1a6.6 6.6 0 0 0-1.6.7L7 4.6 5.3 6.3l1.2 1.8a6.6 6.6 0 0 0-.7 1.6l-2.1.5v2.4l2.1.5a6.6 6.6 0 0 0 .7 1.6L5.3 16.5 7 18.2l1.8-1.2a6.6 6.6 0 0 0 1.6.7l.5 2.1h2.4l.5-2.1a6.6 6.6 0 0 0 1.6-.7l1.8 1.2 1.7-1.7-1.2-1.8a6.6 6.6 0 0 0 .7-1.6z"/></svg>
+      <span>Настройки</span>
+    </button>
+
     <div class="top-right">
       <button class="icon-btn" data-action="undo" title="Отменить (Ctrl+Z)" aria-label="Отменить">
         <svg viewBox="0 0 24 24"><path d="M9.2 7.4h6.3a4.6 4.6 0 0 1 0 9.2H8.4"/><path d="m11.8 4.6-2.9 2.8 2.9 2.8"/></svg>
@@ -46,6 +51,13 @@
       </button>
       <button class="icon-btn" data-action="edit-plates" title="Редактор плит" id="plates-edit" aria-label="Редактор плит">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8z"/><path d="m12.9 6.9 4.2 4.2"/></svg>
+      </button>
+      <button class="icon-btn" data-action="edit-climate" title="Климат: экватор, тепло, влажность" id="climate-toggle" aria-label="Климат" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"/></svg>
+      </button>
+      <button class="btn-plates" data-action="toggle-mountains" title="Показывать горы" id="mountains-toggle" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 9 6.5 13 14 15 10.5 21 19z"/></svg>
+        <span>Горы</span>
       </button>
       <span class="divider" aria-hidden="true"></span>
       <div class="win-controls">
@@ -100,8 +112,18 @@
               <span>Озеро</span>
               <kbd>L</kbd>
             </button>
+            <button class="fly-tool" data-tool="marsh" title="Обвести болото (M)">
+              <svg viewBox="0 0 24 24"><path d="M3 8.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 13c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 17.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5v6M13.8 4.8l2.7 1.7M19.2 4.8l-2.7 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span>Болото</span>
+              <kbd>M</kbd>
+            </button>
           </div>
         </div>
+
+        <button class="tool" data-tool="country" title="Границы стран (C)">
+          <svg viewBox="0 0 24 24"><path d="M4.4 3.4v17.2M19.6 3.4v17.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.4 6.6c3.6 0 3.6 2.8 7.6 2.8s4-2.8 7.6-2.8M4.4 12.2c3.2 0 3.2 2.8 7.6 2.8s4.4-2.8 7.6-2.8M4.4 17.4c2.6 0 2.6 2.2 6 2.2s3.4-2.2 6-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="2 2.4"/></svg>
+          <span>Страны</span>
+        </button>
 
         <button class="tool" data-tool="stamp" title="Штамп символа (S)">
           <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
@@ -228,6 +250,91 @@
         <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled>Удалить выбранное</button>
         <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу">↻ Пересчитать реки</button>
         <p class="panel-note" id="water-note">Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.</p>
+      </section>
+
+      <section class="panel-block" id="marsh-block" hidden>
+        <h3>
+          <span>Болото</span>
+          <span class="hint" id="marsh-count">—</span>
+        </h3>
+        <label class="field">
+          <span>Плотность <b id="marsh-density-val">55%</b></span>
+          <input type="range" id="marsh-density" min="5" max="100" step="1" value="55" />
+        </label>
+        <div class="water-selected" id="marsh-selected">Ничего не выбрано</div>
+        <p class="panel-note">Клики или протяжка задают контур; замыкание — у первой точки, двойной клик или Enter; Backspace убирает точку. У выбранного болота двойной клик по кромке вставляет узел, Alt+клик удаляет, V тянет целиком или за узел.</p>
+        <button class="btn btn-ghost btn-wide" id="marsh-delete" disabled>Удалить болото</button>
+      </section>
+
+      <section class="panel-block" id="climate-block" hidden>
+        <h3>
+          <span>Климат</span>
+          <span class="hint" id="climate-hint">—</span>
+        </h3>
+        <label class="field">
+          <span>Экватор <b id="climate-equator-val">50%</b></span>
+          <input type="range" id="climate-equator" min="15" max="85" step="1" value="50" />
+        </label>
+        <label class="field">
+          <span>Ширина пояса <b id="climate-band-val">100%</b></span>
+          <input type="range" id="climate-band" min="40" max="220" step="5" value="100" />
+        </label>
+        <label class="field">
+          <span>Тепло <b id="climate-heat-val">0 °C</b></span>
+          <input type="range" id="climate-heat" min="-10" max="10" step="1" value="0" />
+        </label>
+        <label class="field">
+          <span>Влажность <b id="climate-wet-val">100%</b></span>
+          <input type="range" id="climate-wet" min="40" max="180" step="5" value="100" />
+        </label>
+        <label class="field">
+          <span>Сила цвета <b id="climate-strength-val">50%</b></span>
+          <input type="range" id="climate-strength" min="0" max="100" step="1" value="50" />
+        </label>
+        <button class="btn btn-accent btn-wide" id="climate-apply">Пересобрать климат и реки</button>
+        <button class="btn btn-ghost btn-wide" id="climate-close">Готово</button>
+        <p class="panel-note">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
+      </section>
+
+      <section class="panel-block" id="country-block" hidden>
+        <h3>
+          <span>Страны</span>
+          <span class="hint" id="country-count">—</span>
+        </h3>
+        <label class="field">
+          <span>Название</span>
+          <input class="text-input" id="country-name" type="text" placeholder="Безымянная" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="label-colors">
+          <label class="label-color">
+            <span>Цвет границы</span>
+            <input type="color" id="country-color" value="#8a4b2a" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Толщина <b id="country-width-val">2</b></span>
+          <input type="range" id="country-width" min="1" max="12" step="0.5" value="2" />
+        </label>
+        <label class="field">
+          <span>Шероховатость <b id="country-rough-val">0%</b></span>
+          <input type="range" id="country-rough" min="0" max="100" step="1" value="0" />
+        </label>
+        <label class="field">
+          <span>Сглаживание <b id="country-smooth-val">60%</b></span>
+          <input type="range" id="country-smooth" min="0" max="100" step="1" value="60" />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="country-dash" />
+          <span>Пунктир (спорная граница)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="country-coast" checked />
+          <span>Обхватывать берег: страна ложится только на сушу</span>
+        </label>
+        <div class="water-selected" id="country-selected">Ничего не выбрано</div>
+        <button class="btn btn-ghost btn-wide" id="country-coast-snap" disabled>Обхватить берег заново</button>
+        <p class="panel-note">Зажмите и ведите по кромке — контур тянется за рукой; отпустите у начала, и страна замкнётся. Клики тоже работают: точка за точкой, замыкание у первой. Толщина — толщина границы (без выбранной страны — для новой), шероховатость добавляет дрожание «от руки», сглаживание убирает лишние изгибы. Галочка «Обхватывать берег» сажает страну на сушу: залез в море — граница пойдёт по берегу, а архипелаг станет несколькими частями; «Обхватить берег заново» переснимает контур выбранной страны после правки берега. В «Правке» (V) страна берётся за кромку: тяните целиком или за узел, двойной клик по кромке вставляет узел, Alt+клик удаляет.</p>
+        <button class="btn btn-ghost btn-wide" id="country-delete" disabled>Удалить страну</button>
       </section>
 
       <section class="panel-block" id="label-block">
@@ -368,6 +475,10 @@
     <span id="status-coords">0, 0</span>
     <span class="dot"></span>
     <span class="status-hint" id="status-hint">ЛКМ — суша · ПКМ — вода · Пробел — сдвиг</span>
+    <button class="status-vis" id="visibility-toggle" data-action="toggle-visibility" title="Видимость слоёв" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12s3.5-6 9.4-6 9.4 6 9.4 6-3.5 6-9.4 6-9.4-6-9.4-6z"/><circle cx="12" cy="12" r="2.7"/></svg>
+      <span>Видимость</span>
+    </button>
     <span class="zoom-group">
       <button class="icon-btn" data-action="zoom-out" title="Отдалить">−</button>
       <button class="zoom-value" data-action="zoom-fit" title="Вписать карту (0)" id="zoom-label">100%</button>
@@ -461,6 +572,46 @@
         </span>
       </footer>
     </div>
+  </div>
+
+  <div class="customize settings" id="settings-modal" hidden>
+    <div class="cust-card settings-card" role="dialog" aria-modal="true" aria-label="Настройки">
+      <header class="browser-head cust-head">
+        <div class="browser-title cust-title">
+          <span class="browser-title-row">
+            <span class="disclosure-title">Настройки</span>
+            <span class="hint">программа</span>
+          </span>
+          <span class="browser-sub">Управление действует во всей программе. Нажмите на клавишу, чтобы назначить другую; Esc — отмена, Backspace — снять.</span>
+        </div>
+        <div class="cust-head-badge">Управление</div>
+        <button class="icon-btn" data-action="close-settings" title="Закрыть (Esc)">✕</button>
+      </header>
+      <div class="settings-body">
+        <div class="settings-bar">
+          <span class="settings-note">Клавиши хранятся в настройках приложения, а не в файле карты.</span>
+          <button class="btn btn-ghost" id="settings-reset">Сбросить всё</button>
+        </div>
+        <div class="settings-list" id="settings-list"></div>
+      </div>
+      <footer class="browser-foot cust-foot">
+        <span id="settings-status">Изменения сохраняются сразу</span>
+        <span class="cust-foot-actions">
+          <button class="btn btn-accent" data-action="close-settings">Готово</button>
+        </span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="vis-panel" id="visibility-panel" hidden>
+    <header class="vis-head">
+      <span class="vis-title">Видимость</span>
+      <button class="icon-btn vis-close" data-action="close-visibility" title="Закрыть (Esc)">✕</button>
+    </header>
+    <div class="vis-list" id="visibility-list" role="group" aria-label="Видимые слои"></div>
+    <footer class="vis-foot">
+      <button class="btn btn-ghost" id="visibility-all">Показать всё</button>
+    </footer>
   </div>
 
   <div class="start" id="start-screen" hidden>
@@ -587,9 +738,15 @@
   <script src="js/appearance.js"></script>
   <script src="js/mapdoc.js"></script>
   <script src="js/worldgen.js"></script>
+  <script src="js/tectonics.js"></script>
+  <script src="js/climate.js"></script>
   <script src="js/hydro.js"></script>
+  <script src="js/mountains.js"></script>
+  <script src="js/countries.js"></script>
+  <script src="js/coastsnap.js"></script>
   <script src="js/worlddoc.js"></script>
   <script src="js/fonts.js"></script>
+  <script src="js/hotkeys.js"></script>
   <script src="js/view.js"></script>
   <script src="js/app.js"></script>
 </body>

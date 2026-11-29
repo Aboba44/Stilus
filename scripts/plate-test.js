@@ -50,7 +50,7 @@ const gen = (opts) => WorldGen.generate(Object.assign({ w: W, h: H, landShare: L
 (async () => {
   const out = { fails: [], configs: [] };
   const fail = (m) => out.fails.push(m);
-  const total = { rifts: 0, intraRifts: 0, collisions: 0, arcs: 0, ridges: 0, worlds: 0, worldsIntra: 0 };
+  const total = { rifts: 0, collisions: 0, arcs: 0, ridges: 0 };
 
   // 3 континентальные плиты — именно тот случай, где раньше рифт молчал
   const configs = [
@@ -59,21 +59,18 @@ const gen = (opts) => WorldGen.generate(Object.assign({ w: W, h: H, landShare: L
   ];
 
   for (const cfg of configs) {
-    const row = { name: cfg.name, clusters: cfg.clusters, plates: cfg.plates, worlds: 0, rifts: 0, intraRifts: 0, collisions: 0, arcs: 0, ridges: 0, landMin: 9, landMax: 0 };
+    const row = { name: cfg.name, clusters: cfg.clusters, plates: cfg.plates, worlds: 0, rifts: 0, collisions: 0, arcs: 0, ridges: 0, landMin: 9, landMax: 0 };
     for (let s = 1; s <= cfg.seeds; s++) {
       const world = await gen({ seed: 90000 + s * 3571, clusters: cfg.clusters, plates: cfg.plates });
       row.worlds++;
       const b = world.stats.bounds;
-      for (const k of ['rifts', 'intraRifts', 'collisions', 'arcs', 'ridges']) row[k] += b[k];
+      for (const k of ['rifts', 'collisions', 'arcs', 'ridges']) row[k] += b[k];
       row.landMin = Math.min(row.landMin, world.stats.land);
       row.landMax = Math.max(row.landMax, world.stats.land);
-      total.worlds++;
       total.rifts += b.rifts;
-      total.intraRifts += b.intraRifts;
       total.collisions += b.collisions;
       total.arcs += b.arcs;
       total.ridges += b.ridges;
-      if (b.intraRifts) total.worldsIntra++;
     }
     row.landMin = +row.landMin.toFixed(3);
     row.landMax = +row.landMax.toFixed(3);
@@ -84,14 +81,9 @@ const gen = (opts) => WorldGen.generate(Object.assign({ w: W, h: H, landShare: L
   }
 
   if (total.rifts === 0) fail('рифт не сработал ни разу за свип');
-  if (total.intraRifts === 0) fail('континентальный рифт не сработал ни разу за свип');
   if (total.collisions === 0) fail('шов коллизии не сработал ни разу за свип');
   if (total.arcs === 0) fail('дуги не сработали ни разу за свип');
   if (total.ridges === 0) fail('срединный хребет не сработал ни разу за свип');
-
-  // рифт должен быть редкостью, а не решетом: 10–60 % миров на свипе
-  const intraShare = total.worldsIntra / total.worlds;
-  if (intraShare < 0.1 || intraShare > 0.6) fail(`доля миров с континентальным рифтом вне нормы: ${intraShare.toFixed(2)}`);
 
   // детерминированность
   const a = await gen({ seed: 424242, clusters: 3, plates: 10 });

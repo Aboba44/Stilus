@@ -47,6 +47,9 @@ contextBridge.exposeInMainWorld('api', {
   getNewMapOptions: () => ipcRenderer.invoke('settings:newmap'),
   setNewMapOptions: (options) => ipcRenderer.invoke('settings:newmap:set', options),
 
+  getHotkeys: () => ipcRenderer.invoke('settings:hotkeys'),
+  setHotkeys: (map) => ipcRenderer.invoke('settings:hotkeys:set', map),
+
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));
   },

@@ -24,10 +24,11 @@
     legacy: document.querySelectorAll('#start-legacy .size-option').length
   };
   if (out.counts.aspects !== 10) fail('пропорций не 10');
-  if (out.counts.steps !== 5) fail('ступеней размера не 5');
+  if (out.counts.steps !== 7) fail('ступеней размера не 7');
   if (out.counts.types !== 8) fail('типов мира не 8');
   if (out.counts.layers !== 3) fail('галочек слоёв не 3');
-  if (out.counts.sliders !== 7) fail('ползунков в меню не 7');
+  // 9, а не 7: «Дробность» и «Вытянутость» островов добавили 2026-11-28.
+  if (out.counts.sliders !== 9) fail('ползунков в меню не 9');
   if (out.counts.panelSliders !== 0) fail('в правой панели остались ползунки генератора');
   if (out.counts.generateButtons !== 0) fail('кнопка «Сгенерировать мир» ещё на месте');
   if (out.counts.legacy !== 5) fail('готовых размеров не 5');
@@ -56,7 +57,7 @@
       if (ratioErr > 0.01) fail(`пропорции ${a.textContent.trim()}: ${w}×${h}`);
       if (w % 2 !== 0 || h % 2 !== 0) fail(`нечётная сторона ${w}×${h}`);
       if (w > 16384 || h > 16384) fail(`сторона за пределом: ${w}×${h}`);
-      if ((w * h) / 1e6 > 24.05) fail(`площадь за пределом: ${w}×${h}`);
+      if ((w * h) / 1e6 > 48.05) fail(`площадь за пределом: ${w}×${h}`);
     }
   }
   out.worstAreaErr = +worstArea.toFixed(4);
@@ -74,7 +75,7 @@
   setDim(wEl, 20000);
   out.customBig = { w: Number(wEl.value), h: Number(hEl.value), note: noteEl.textContent };
   if (Number(wEl.value) > 16384) fail('ширина не подрезана до 16384');
-  if ((Number(wEl.value) * Number(hEl.value)) / 1e6 > 24.05) fail('площадь не подрезана до 24 Мп');
+  if ((Number(wEl.value) * Number(hEl.value)) / 1e6 > 48.05) fail('площадь не подрезана до 48 Мп');
   if (!noteEl.textContent.includes('предел')) fail('подпись не объясняет подрезку: ' + noteEl.textContent);
 
   setDim(wEl, 100);

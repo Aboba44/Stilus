@@ -504,14 +504,27 @@
         : [{ id: 'layer-main', name: 'Основной', visible: true, locked: false, opacity: 1 }];
       const baseLayer = layers[0].id;
       const labels = state.labels || [];
+      // Видимость символов: общий выключатель и категории по папкам ассетов.
+      // Скрытое не рисуется и не получает рамку выделения.
+      const showSymbols = !state.visibility || state.visibility.symbols !== false;
+      const showLabels = !state.visibility || state.visibility.labels !== false;
+      const hiddenGroups = new Set(state.hiddenGroups || []);
+      const stampGroup = (s) => {
+        const rel = String(s.rel || '').replace(/\\/g, '/');
+        return rel.split('/')[0] || 'Без группы';
+      };
+      const visibleStamps = showSymbols
+        ? state.stamps.filter((s) => !hiddenGroups.has(stampGroup(s)))
+        : [];
       this.stats = { drawn: 0, culled: 0, tiles: 0, mode: 'sprites' };
 
       for (const layer of layers) {
         if (layer.visible === false) continue;
         const op = layer.opacity == null ? 1 : layer.opacity;
         if (op <= 0.001) continue;
-        const stamps = state.stamps.filter((s) => (s.layer || baseLayer) === layer.id);
+        const stamps = visibleStamps.filter((s) => (s.layer || baseLayer) === layer.id);
         if (stamps.length) this.#drawSprites(ctx, doc, stamps, zoom, layer);
+        if (!showLabels) continue;
         for (const l of labels) {
           if ((l.layer || baseLayer) !== layer.id) continue;
           drawLabel(ctx, l, op);
@@ -519,18 +532,20 @@
       }
 
       // рамки выбранных символов
-      if (state.selected && state.selected.length) {
+      if (showSymbols && state.selected && state.selected.length) {
         const ids = new Set(state.selected);
-        for (const s of state.stamps) {
+        for (const s of visibleStamps) {
           if (ids.has(s.id)) this.#drawSelection(ctx, s, zoom);
         }
       }
 
       // рамка выбранной надписи
-      if (state.selectedLabel) this.#drawLabelSelection(ctx, state.selectedLabel, zoom, state.showBones);
+      if (showLabels && state.selectedLabel) this.#drawLabelSelection(ctx, state.selectedLabel, zoom, state.showBones);
 
       // ручная вода: черновик жеста и выбранная река/озеро
       if (state.water) this.#drawWaterEdit(ctx, state.water, zoom);
+      // страны: черновик контура и выбранная страна
+      if (state.countries) this.#drawCountryEdit(ctx, state.countries, zoom);
 
       // рамка выделения
       if (state.marquee) {        const m = state.marquee;
@@ -844,10 +859,11 @@
     }
 
     /**
-     * Ширина реки — в мировых пикселях, поэтому в мировых координатах
-     * она и рисуется как есть; тонкие вещи (узелки, осевая) — в экранных.
+     * Страны: черновик контура и выбранная страна. Рисуется поверх карты в
+     * экранных координатах, поэтому толщина и узелки здесь не зависят от
+     * того, как граница ляжет в тайл.
      */
-    #drawWaterEdit(ctx, water, zoom) {
+    #drawCountryEdit(ctx, data, zoom) {
       const accent = 'rgba(217, 164, 65, 0.92)';
       const trace = (pts, close) => {
         ctx.beginPath();
@@ -855,6 +871,140 @@
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
         if (close) ctx.closePath();
       };
+
+      if (data.draft) {
+        const pts = data.draft.pts;
+        if (!pts || !pts.length) return;
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = Math.max(1.2, 1.6 / zoom);
+        if (pts.length >= 2) {
+          ctx.setLineDash([7 / zoom, 5 / zoom]);
+          trace(pts, pts.length >= 3);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // первая точка: клик по ней замыкает контур
+        ctx.beginPath();
+        ctx.arc(pts[0][0], pts[0][1], Math.max(3, 5 / zoom), 0, Math.PI * 2);
+        ctx.stroke();
+        const cursor = data.draft.cursor;
+        if (cursor) {
+          const last = pts[pts.length - 1];
+          ctx.setLineDash([4 / zoom, 5 / zoom]);
+          ctx.globalAlpha = 0.55;
+          ctx.beginPath();
+          ctx.moveTo(last[0], last[1]);
+          ctx.lineTo(cursor[0], cursor[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (pts.length >= 3 && Math.hypot(cursor[0] - pts[0][0], cursor[1] - pts[0][1]) <= 12 / zoom) {
+            ctx.globalAlpha = 0.3;
+            ctx.beginPath();
+            ctx.arc(pts[0][0], pts[0][1], Math.max(8, 12 / zoom), 0, Math.PI * 2);
+            ctx.fillStyle = accent;
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+        return;
+      }
+
+      const sel = data.selected;
+      if (!sel) return;
+      const color = sel.color || '#8a4b2a';
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.4, 2 / zoom);
+      for (const part of sel.parts || []) {
+        if (!part || part.length < 3) continue;
+        trace(part, true);
+        ctx.stroke();
+      }
+      const node = sel.node;
+      for (let pi = 0; pi < (sel.parts || []).length; pi++) {
+        const part = sel.parts[pi];
+        if (!part || part.length < 3 || part.length > 900) continue;
+        const step = part.length <= 160 ? 1 : 3;
+        const r = Math.max(1.6, 3 / zoom);
+        for (let i = 0; i < part.length; i += step) {
+          const active = node && node.part === pi && node.index === i;
+          ctx.beginPath();
+          ctx.arc(part[i][0], part[i][1], active ? r * 1.6 : r, 0, Math.PI * 2);
+          ctx.fillStyle = active ? 'rgba(255, 196, 80, 0.98)' : 'rgba(255, 240, 210, 0.95)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(30, 24, 14, 0.85)';
+          ctx.lineWidth = Math.max(1, 0.8 / zoom);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Ширина реки — в мировых пикселях, поэтому в мировых координатах
+     * она и рисуется как есть; тонкие вещи (узелки, осевая) — в экранных.
+     */
+    #drawWaterEdit(ctx, water, zoom) {
+      const accent = 'rgba(217, 164, 65, 0.92)';
+      const marshAccent = 'rgba(132, 168, 86, 0.95)';
+      const trace = (pts, close) => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        if (close) ctx.closePath();
+      };
+
+      if (water.marshDraft) {
+        const pts = water.marshDraft.pts;
+        ctx.save();
+        ctx.fillStyle = marshAccent;
+        ctx.strokeStyle = marshAccent;
+        if (pts.length >= 2) {
+          ctx.globalAlpha = 0.16;
+          trace(pts, true);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = Math.max(1.2, 1.4 / zoom);
+          ctx.setLineDash([6 / zoom, 5 / zoom]);
+          trace(pts, true);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // первая точка — «щелчок здесь замкнёт»
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(pts[0][0], pts[0][1], Math.max(3, 5 / zoom), 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.2, 1.6 / zoom);
+        ctx.stroke();
+        // резинка от последней точки к курсору: видно, где замкнётся контур
+        const cursor = water.marshDraft.cursor;
+        if (cursor && pts.length) {
+          const last = pts[pts.length - 1];
+          ctx.setLineDash([4 / zoom, 5 / zoom]);
+          ctx.globalAlpha = 0.55;
+          ctx.beginPath();
+          ctx.moveTo(last[0], last[1]);
+          ctx.lineTo(cursor[0], cursor[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.9;
+          ctx.beginPath();
+          ctx.arc(cursor[0], cursor[1], Math.max(2, 2.5 / zoom), 0, Math.PI * 2);
+          ctx.fillStyle = marshAccent;
+          ctx.fill();
+          const nearFirst = Math.hypot(cursor[0] - pts[0][0], cursor[1] - pts[0][1]) <= 12 / zoom;
+          if (nearFirst && pts.length >= 3) {
+            ctx.globalAlpha = 0.35;
+            ctx.beginPath();
+            ctx.arc(pts[0][0], pts[0][1], Math.max(8, 12 / zoom), 0, Math.PI * 2);
+            ctx.fillStyle = marshAccent;
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+        return;
+      }
 
       if (water.draft) {
         const draft = water.draft;
@@ -896,6 +1046,36 @@
       const pts = sel.pts || [];
       if (pts.length < 2) return;
       ctx.save();
+      if (sel.kind === 'marsh') {
+        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = marshAccent;
+        trace(pts, true);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = Math.max(1.2, 1.4 / zoom);
+        ctx.strokeStyle = marshAccent;
+        ctx.setLineDash([7 / zoom, 5 / zoom]);
+        trace(pts, true);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (pts.length <= 900) {
+          const step = pts.length <= 160 ? 1 : 3;
+          ctx.fillStyle = 'rgba(255, 240, 210, 0.95)';
+          ctx.strokeStyle = 'rgba(30, 24, 14, 0.85)';
+          ctx.lineWidth = Math.max(1, 0.8 / zoom);
+          const r = Math.max(1.6, 3 / zoom);
+          for (let i = 0; i < pts.length; i += step) {
+            const active = water.node === i;
+            ctx.fillStyle = active ? 'rgba(255, 196, 80, 0.98)' : 'rgba(255, 240, 210, 0.95)';
+            ctx.beginPath();
+            ctx.arc(pts[i][0], pts[i][1], active ? r * 1.6 : r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        return;
+      }
       if (sel.kind === 'lake') {
         ctx.globalAlpha = 0.14;
         ctx.fillStyle = accent;
@@ -1032,7 +1212,7 @@
       const hotspots = doc.world.hotspots || [];
       const selected = doc.plateSel;
 
-      const polys = geom.cells(plates, doc.w, doc.h);
+      const polys = geom.cells(plates, doc.w, doc.h, doc.world.seed || doc.seed || 1);
       const cells = plates.map((p, i) => ({ p, poly: polys[i] }));
 
       ctx.save();

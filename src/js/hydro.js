@@ -7,7 +7,7 @@
  * уровень, площадь и сток. Поэтому река не рвётся на границах частей карты,
  * её можно провести рукой, а карта открывается без пересчёта мира.
  *
- * География здесь настоящая, насколько это возможно без климата:
+ * География здесь настоящая:
  *   • рельеф задаёт крупный шум и хребты, поэтому водоразделы — не идеальный
  *     купол, а сеть долин;
  *   • вода течёт только вниз, по самому крутому уклону (D8 по заполненному
@@ -16,6 +16,12 @@
  *     остаётся бессточным (солёным) — но не «обрывается» молча;
  *   • ширина растёт от истока к устью по площади водосбора;
  *   • река заканчивается только в море, в озере или в бессточной впадине.
+ *
+ * Если климат включён (`opts.climate`), водосбор взвешивается осадками: одна
+ * клетка пустыни даёт в разы меньше воды, чем клетка тропического леса, поэтому
+ * в пустыне ручьёв почти нет, а в тропиках сеть гуще. Вес нормирован так, что
+ * средний по суше равен 1, — иначе поехали бы порог и ширина рек. Без климата
+ * всё считается по-прежнему, побитово.
  *
  * Всё — детерминированная функция от (маска, seed, параметры): ни Math.random,
  * ни зависимости от порядка обхода.
@@ -199,8 +205,13 @@
    * моря — общий уклон к океану. Одного купола мало: тогда каждая бухта
    * собирает свою реку и длинных рек не остаётся. Одного шума тоже мало: без
    * уклона к морю вода не находит берег.
+   *
+   * `uplift` — поле тектонических поднятий (`tectonics.js`) на той же сетке.
+   * Оно прибавляется к уже нормированным высотам ДО заполнения впадин и
+   * врезания русел, поэтому реки сразу видят хребты и обходят их. При
+   * `uplift == null` формула и числа остаются прежними побитово.
    */
-  function buildElevation(land, gw, gh, cell, seed) {
+  function buildElevation(land, gw, gh, cell, seed, uplift) {
     const dist = distanceToSea(land, gw, gh);
     const radius = Math.max(3, Math.round(Math.min(gw, gh) / 8));
     const smooth = boxBlur(dist, gw, gh, radius);
@@ -235,7 +246,36 @@
       }
     }
     for (let i = 0; i < e.length; i++) if (e[i] > 0) e[i] /= emax;
+    // Тектоника — после нормировки и только на суше. Ноль в поле не меняет
+    // результат: e + 0 === e, поэтому tectonics=0 остаётся побитово старым.
+    if (uplift) {
+      for (let i = 0; i < e.length; i++) {
+        if (land[i] && uplift[i] > 0) e[i] += uplift[i];
+      }
+    }
     return { elev: e, dist };
+  }
+
+  /**
+   * Поле тектонических поднятий для сетки гидросети. null, если тектоника
+   * выключена или модуль не загрузился: тогда рельеф считается по-старому.
+   */
+  function tectonicsField(opts, w, h, seed, cell, mask) {
+    if (!opts.tectonics || !AF.Tectonics || !AF.Tectonics.build) return null;
+    try {
+      return AF.Tectonics.build({
+        plates: opts.plates,
+        hotspots: opts.hotspots,
+        mask,
+        w,
+        h,
+        seed,
+        cell
+      });
+    } catch (err) {
+      console.warn('Тектоника не посчиталась, рельеф без поднятий:', err);
+      return null;
+    }
   }
 
   // -------------------------------------------------- заполнение впадин
@@ -439,7 +479,7 @@
    * притоки в озёра, второй — уже с полным водосбором озера, вылитым в точку
    * перелива. Так река ниже озера не теряет воду, которую собрала выше.
    */
-  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell) {
+  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell, weight, transit) {
     const n = gw * gh;
     const recv = new Int32Array(n).fill(-1);
     const sink = new Int32Array(n);
@@ -460,7 +500,12 @@
     const lakeIn = new Float64Array(lakes.length + 2);
 
     function accumulate(injectLakes) {
-      for (let i = 0; i < n; i++) if (land[i]) area[i] = cell * cell;
+      // Вес клетки: без климата — просто площадь, с климатом — площадь,
+      // умноженная на относительные осадки. Среднее веса по суше равно 1,
+      // поэтому порог «это уже река» и ширина сохраняют прежний смысл.
+      for (let i = 0; i < n; i++) {
+        if (land[i]) area[i] = weight ? cell * cell * weight[i] : cell * cell;
+      }
       if (injectLakes) {
         for (const lake of lakes) if (lake.outlet >= 0) area[lake.outlet] += lake.total;
       }
@@ -479,7 +524,7 @@
           if (!injectLakes && sink[i] > 1) lakeIn[sink[i]] += area[i];
           continue;
         }
-        area[r] += area[i];
+        area[r] += transit ? area[i] * transit[i] : area[i];
         if (--indeg[r] === 0) queue[qt++] = r;
       }
     }
@@ -489,7 +534,15 @@
       lake.inflow = lakeIn[lake.id] || 0;
       // Дождь на самом зеркале озера тоже питает сток: площадь воды — часть
       // водосбора, иначе ниже большого озера река была бы тоньше, чем выше.
-      lake.total = lake.inflow + lake.areaPx;
+      // С климатом он взвешен осадками над водой — в пустыне озеро собирает
+      // меньше, чем в тропиках.
+      let rainW = 1;
+      if (weight) {
+        let sum = 0;
+        for (const c of lake.cells) sum += weight[c];
+        rainW = lake.cells.length ? sum / lake.cells.length : 1;
+      }
+      lake.total = lake.inflow + lake.areaPx * rainW;
     }
     // Цепочки озёр: озеро может переливаться в другое озеро. Складываем
     // водосбор по течению, иначе ниже второго озера вода теряется.
@@ -531,7 +584,7 @@
     for (let i = 0; i < n; i++) {
       if (!land[i] || indeg[i] === 0) continue;
       const r = recv[i];
-      if (r >= 0) area[r] += area[i];
+      if (r >= 0) area[r] += transit ? area[i] * transit[i] : area[i];
     }
     return { recv, sink, area, touchesSea, lakeIn };
   }
@@ -918,12 +971,470 @@
     return out;
   }
 
+  // ------------------------------------------------------------ болота
+
+  /** Площадь замкнутого полигона (формула шнурков), в px². */
+  function polygonArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[(i + 1) % pts.length];
+      a += p[0] * q[1] - q[0] * p[1];
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  /** Упрощение замкнутого контура: старт стабилизирован, чтобы результат не
+   *  зависел от того, с какой точки начался обход. */
+  function simplifyClosed(pts, tol) {
+    const n = pts.length;
+    if (n < 4) return pts;
+    let s = 0;
+    for (let i = 1; i < n; i++) {
+      if (pts[i][0] < pts[s][0] - 1e-9 ||
+        (Math.abs(pts[i][0] - pts[s][0]) <= 1e-9 && pts[i][1] < pts[s][1])) s = i;
+    }
+    const arr = [];
+    for (let i = 0; i < n; i++) arr.push(pts[(s + i) % n]);
+    // Дуглас–Пекер на замкнутом кольце нельзя гонять с совпадающими концами:
+    // хорда «старт — старт» нулевая, и алгоритм не делит контур вовсе.
+    // Режем кольцо в самой дальней от старта точке и упрощаем две половины.
+    let far = 1;
+    let farD = -1;
+    for (let i = 1; i < n; i++) {
+      const d = Math.hypot(arr[i][0] - arr[0][0], arr[i][1] - arr[0][1]);
+      if (d > farD) {
+        farD = d;
+        far = i;
+      }
+    }
+    const p1 = simplify(arr.slice(0, far + 1), tol);
+    const p2 = simplify(arr.slice(far).concat([arr[0]]), tol);
+    const out = p1.slice(0, -1).concat(p2.slice(0, -1));
+    return out.length >= 3 ? out : pts;
+  }
+
+  /**
+   * Контур связной компоненты по клеткам решётки: обход границы «клетка —
+   * не клетка». Внешний контур берём самый большой, дырки (озеро внутри
+   * болота) не вырезаем: рендер и так кладёт болото только на сушу.
+   */
+  function componentContour(cells, gw, gh, compId, cid, cell, seed) {
+    const cw = gw + 1;
+    const next = new Map();
+    const addEdge = (ax, ay, bx, by) => {
+      const k = ay * cw + ax;
+      let list = next.get(k);
+      if (!list) {
+        list = [];
+        next.set(k, list);
+      }
+      list.push(by * cw + bx);
+    };
+    for (const i of cells) {
+      const x = i % gw;
+      const y = (i / gw) | 0;
+      const up = y > 0 && compId[i - gw] === cid;
+      const down = y < gh - 1 && compId[i + gw] === cid;
+      const left = x > 0 && compId[i - 1] === cid;
+      const right = x < gw - 1 && compId[i + 1] === cid;
+      if (!up) addEdge(x, y, x + 1, y);
+      if (!right) addEdge(x + 1, y, x + 1, y + 1);
+      if (!down) addEdge(x + 1, y + 1, x, y + 1);
+      if (!left) addEdge(x, y + 1, x, y);
+    }
+    let best = null;
+    let bestArea = 0;
+    for (const [start, list] of next) {
+      while (list.length) {
+        const loop = [];
+        let cur = start;
+        let guard = 0;
+        for (;;) {
+          const outs = next.get(cur);
+          if (!outs || !outs.length) break;
+          loop.push(cur);
+          cur = outs.pop();
+          if (cur === start) break;
+          if (++guard > cells.length * 8 + 16) break;
+        }
+        if (loop.length < 6) continue;
+        let area2 = 0;
+        for (let i = 0; i < loop.length; i++) {
+          const a = loop[i];
+          const b = loop[(i + 1) % loop.length];
+          area2 += (a % cw) * ((b / cw) | 0) - ((a / cw) | 0) * (b % cw);
+        }
+        const area = Math.abs(area2) * 0.5;
+        if (area > bestArea) {
+          bestArea = area;
+          best = loop;
+        }
+      }
+    }
+    if (!best) return null;
+    let poly = best.map((k) => [(k % cw) * cell, ((k / cw) | 0) * cell]);
+    // Порядок как у озёр: сначала сгладить лестницу сетки, затем извить
+    // мировым шумом и только потом упростить.
+    poly = smoothClosed(poly, 3);
+    const amp = clamp(Math.sqrt(cells.length) * cell * 0.06, cell * 0.35, cell * 1.2);
+    poly = wobbleClosed(poly, amp, seed + 1201);
+    poly = simplifyClosed(poly, Math.max(1.2, cell * 0.7));
+    return poly.length >= 3 ? poly : null;
+  }
+
+  /**
+   * Точки контура обязаны лежать на суше: сглаживание и извилистость могут
+   * вынести вершину в воду. Тянем её к центроиду (внутрь болота) и, если там
+   * вода, ищем сушу по кругу. Точку, которую спасти не удалось, выбрасываем.
+   */
+  function pullToLand(pts, mask, w, h, cell) {
+    let cx = 0;
+    let cy = 0;
+    for (const p of pts) {
+      cx += p[0];
+      cy += p[1];
+    }
+    cx /= pts.length;
+    cy /= pts.length;
+    const out = [];
+    const maxR = Math.max(3, Math.ceil(cell * 1.6));
+    for (const p of pts) {
+      // Проверяем ровно ту координату, которая уйдёт в файл (0.1 px), иначе
+      // округление в тесте/рендере может перешагнуть на соседний пиксель воды.
+      const rx = Math.round(p[0] * 10) / 10;
+      const ry = Math.round(p[1] * 10) / 10;
+      const px = clamp(Math.round(rx), 0, w - 1);
+      const py = clamp(Math.round(ry), 0, h - 1);
+      if (mask[py * w + px] >= 128) {
+        // Уже на суше — координату не трогаем: иначе сглаженный контур
+        // превращается в лестницу из целых пикселей.
+        out.push([rx, ry]);
+        continue;
+      }
+      let moved = null;
+      // 1) внутрь, к центроиду — самый вероятный путь на сушу
+      const dx = cx - rx;
+      const dy = cy - ry;
+      const len = Math.hypot(dx, dy) || 1;
+      for (let t = 1; t <= maxR * 2 && !moved; t++) {
+        const xx = Math.round(rx + (dx / len) * t * 0.5);
+        const yy = Math.round(ry + (dy / len) * t * 0.5);
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        if (mask[yy * w + xx] >= 128) moved = [xx, yy];
+      }
+      // 2) по кругу — если центроид снаружи (вогнутый берег)
+      for (let r = 1; r <= maxR && !moved; r++) {
+        for (let k = 0; k < 16; k++) {
+          const ang = (k / 16) * Math.PI * 2;
+          const xx = Math.round(rx + Math.cos(ang) * r);
+          const yy = Math.round(ry + Math.sin(ang) * r);
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          if (mask[yy * w + xx] >= 128) {
+            moved = [xx, yy];
+            break;
+          }
+        }
+      }
+      if (moved) out.push(moved);
+    }
+    return out.length >= Math.max(3, Math.ceil(pts.length * 0.7)) ? out : null;
+  }
+
+  /**
+   * Болота: заболоченная суша, не вода. Влажность — заглушка вместо климата:
+   * низкий уклон + низкая относительная высота + близость к воде/реке +
+   * расход. Порог берётся по доле самых влажных клеток, поэтому болота есть
+   * на любом мире с плоскими низинами, а не зависят от абсолютной шкалы.
+   * Детерминировано: обход по индексам, сортировка с индексом как вторым
+   * ключом, никакого Math.random.
+   */
+  function buildMarshes(mask, w, h, land, elev, filled, area, qual, distWater, gw, gh, cell, seed, landArea, rain) {
+    const n = gw * gh;
+    const marshes = [];
+    if (n < 16) return marshes;
+
+    // --- расстояние до реки по суше (клетки)
+    const riverDist = new Int32Array(n).fill(-1);
+    const queue = new Int32Array(n);
+    let qh = 0;
+    let qt = 0;
+    for (let i = 0; i < n; i++) {
+      if (land[i] && qual[i]) {
+        riverDist[i] = 0;
+        queue[qt++] = i;
+      }
+    }
+    while (qh < qt) {
+      const i = queue[qh++];
+      const x = i % gw;
+      const y = (i / gw) | 0;
+      for (let k = 0; k < 8; k++) {
+        const xx = x + DX8[k];
+        const yy = y + DY8[k];
+        if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+        const j = yy * gw + xx;
+        if (!land[j] || riverDist[j] >= 0) continue;
+        riverDist[j] = riverDist[i] + 1;
+        queue[qt++] = j;
+      }
+    }
+
+    // --- диапазон высот суши
+    let eMin = Infinity;
+    let eMax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!land[i]) continue;
+      if (elev[i] < eMin) eMin = elev[i];
+      if (elev[i] > eMax) eMax = elev[i];
+    }
+    if (!Number.isFinite(eMin) || eMax - eMin < 1e-6) return marshes;
+    const range = eMax - eMin;
+
+    const MAX_NEAR = Math.max(4, Math.round(40 / cell));       // ~40 px до воды
+    const MAX_RIVER_NEAR = Math.max(3, Math.round(32 / cell)); // ~32 px до реки
+    const MAX_RELIEF = 0.055; // перепад в 3×3; выше — уже склон
+    const BUCKETS = 512;
+    const wet = new Float32Array(n);
+    const reliefArr = new Float32Array(n);
+    const hist = new Int32Array(BUCKETS);
+    let landCount = 0;
+    let candCount = 0;
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        const i = y * gw + x;
+        if (!land[i]) continue;
+        landCount++;
+        const dw = distWater[i];
+        const rd = riverDist[i];
+        if (dw > MAX_NEAR && (rd < 0 || rd > MAX_RIVER_NEAR)) continue;
+        // локальный перепад: болото не ставим на крутом склоне
+        let mn = filled[i];
+        let mx = filled[i];
+        for (let k = 0; k < 8; k++) {
+          const xx = x + DX8[k];
+          const yy = y + DY8[k];
+          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+          const j = yy * gw + xx;
+          if (!land[j]) continue;
+          if (filled[j] < mn) mn = filled[j];
+          if (filled[j] > mx) mx = filled[j];
+        }
+        const relief = mx - mn;
+        if (relief > MAX_RELIEF) continue;
+        reliefArr[i] = relief;
+        const flat = clamp(1 - relief / MAX_RELIEF, 0, 1);
+        const low = clamp(1 - ((elev[i] - eMin) / range) * 1.35, 0, 1);
+        const near = Math.exp(-(dw * cell) / 45);
+        const rnear = rd >= 0 ? Math.exp(-(rd * cell) / 35) : 0;
+        const q = area[i] / Math.max(1, landArea);
+        const flow = clamp(Math.sqrt(q / 0.02), 0, 1);
+        // С климатом часть веса отдаём осадкам: тропики и наветренные
+        // побережья сырые, внутренности материков и пустыни — сухие. Без
+        // климата формула прежняя, побитово.
+        let value;
+        if (rain) {
+          const rainW = clamp(rain[i] * 0.5, 0, 1);
+          value = 0.27 * flat + 0.20 * low + 0.17 * near + 0.08 * rnear + 0.12 * flow + 0.16 * rainW;
+        } else {
+          value = 0.32 * flat + 0.24 * low + 0.20 * near + 0.10 * rnear + 0.14 * flow;
+        }
+        wet[i] = value;
+        hist[clamp((value * BUCKETS) | 0, 0, BUCKETS - 1)]++;
+        candCount++;
+      }
+    }
+    if (candCount < 20) return marshes;
+
+    // --- порог: целимся в долю СУШИ, а не кандидатов. Иначе узкая полоса у
+    // воды (самые влажные клетки) забирает весь бюджет, и болото выходит
+    // ниткой вдоль берега вместо пятна в низине. Гистограмма вместо
+    // сортировки: O(n) и без массива индексов на сотни тысяч клеток.
+    const wantWet = Math.max(4, Math.floor(landCount * 0.075));
+    let acc = 0;
+    let bucket = BUCKETS - 1;
+    for (; bucket >= 0; bucket--) {
+      acc += hist[bucket];
+      if (acc >= wantWet) break;
+    }
+    let threshold = Math.max(0, bucket) / BUCKETS;
+    if (threshold < 0.38) threshold = 0.38;
+
+    let isWet = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (land[i] && wet[i] >= threshold) isWet[i] = 1;
+    }
+    // Морфологическое большинство 3×3: одиночные дырки и мысы на пороге
+    // превращаются в дырявую бахрому, которую потом не сгладить. Считаем
+    // только сушу, поэтому вода остаётся водой.
+    const wetMask = new Uint8Array(n);
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        const i = y * gw + x;
+        if (!land[i]) continue;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= gh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            if (xx < 0 || xx >= gw) continue;
+            const j = yy * gw + xx;
+            if (land[j] && isWet[j]) cnt++;
+          }
+        }
+        if (cnt >= 5) wetMask[i] = 1;
+      }
+    }
+    isWet = wetMask;
+
+    // --- связные компоненты (4-соседство), порядок обхода — по индексу
+    const compId = new Int32Array(n).fill(-1);
+    const stack = new Int32Array(n);
+    const minArea = Math.max(1200, landArea * 0.0010);
+    const comps = [];
+    let cid = 0;
+    for (let i0 = 0; i0 < n; i0++) {
+      if (!isWet[i0] || compId[i0] >= 0) continue;
+      cid++;
+      const cells = [];
+      let sp = 0;
+      stack[sp++] = i0;
+      compId[i0] = cid;
+      let sumWet = 0;
+      let sumRelief = 0;
+      while (sp > 0) {
+        const i = stack[--sp];
+        cells.push(i);
+        sumWet += wet[i];
+        sumRelief += reliefArr[i];
+        const x = i % gw;
+        const y = (i / gw) | 0;
+        if (x > 0 && isWet[i - 1] && compId[i - 1] < 0) { compId[i - 1] = cid; stack[sp++] = i - 1; }
+        if (x < gw - 1 && isWet[i + 1] && compId[i + 1] < 0) { compId[i + 1] = cid; stack[sp++] = i + 1; }
+        if (y > 0 && isWet[i - gw] && compId[i - gw] < 0) { compId[i - gw] = cid; stack[sp++] = i - gw; }
+        if (y < gh - 1 && isWet[i + gw] && compId[i + gw] < 0) { compId[i + gw] = cid; stack[sp++] = i + gw; }
+      }
+      const areaPx = cells.length * cell * cell;
+      if (areaPx < minArea) continue;
+      const avgRelief = sumRelief / cells.length;
+      if (avgRelief > MAX_RELIEF * 0.8) continue;
+      comps.push({ cells, areaPx, avgWet: sumWet / cells.length });
+    }
+
+    // Крупные — первыми: при упоре в потолок числа мелкие отсеиваются
+    // предсказуемо, а не случайно.
+    comps.sort((a, b) => b.areaPx - a.areaPx || a.cells[0] - b.cells[0]);
+    const limit = Math.min(60, comps.length);
+    for (let ci = 0; ci < limit; ci++) {
+      const comp = comps[ci];
+      let poly = componentContour(comp.cells, gw, gh, compId, ci >= 0 ? compId[comp.cells[0]] : 0, cell, seed);
+      if (!poly) continue;
+      poly = pullToLand(poly, mask, w, h, cell);
+      if (!poly) continue;
+      // округление и удаление дублей
+      const pts = [];
+      for (const p of poly) {
+        const q = [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+        if (!pts.length || Math.hypot(q[0] - pts[pts.length - 1][0], q[1] - pts[pts.length - 1][1]) > 0.25) {
+          pts.push(q);
+        }
+      }
+      if (pts.length >= 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 0.25) {
+        pts.pop();
+      }
+      if (pts.length < 3) continue;
+      const t = clamp((comp.avgWet - threshold) / Math.max(0.05, 0.9 - threshold), 0, 1);
+      marshes.push({
+        id: marshes.length + 1,
+        pts,
+        density: +clamp(0.28 + 0.62 * t, 0.25, 0.9).toFixed(2),
+        source: 'gen',
+        name: null
+      });
+    }
+    return marshes;
+  }
+
   // ------------------------------------------------------------ сборка
 
   /**
    * @param {{mask:Uint8Array,w:number,h:number,seed:number,rivers?:number,cell?:number,debug?:boolean}} opts
    * @returns {object} hydro
    */
+  /**
+   * Рукава дельты у устья большой реки. Ветка идёт от точки чуть выше устья
+   * вбок и обрывается, как только попала в воду: конец рукава — всегда море,
+   * поэтому проверка «ни одна река не кончается в суше» остаётся в силе.
+   * Ширина падает к концу, как у настоящего рукава.
+   */
+  /**
+   * Рукава дельты у устья большой реки. Ветка идёт от точки чуть выше устья
+   * вбок и обрывается, как только попала в воду: конец рукава — всегда море,
+   * поэтому проверка «ни одна река не кончается в суше» остаётся в силе.
+   * Ширина падает к концу, как у настоящего рукава.
+   *
+   * Воду проверяем по ПИКСЕЛЬНОЙ маске, а не по грубой клетке: клетка бывает
+   * помечена водой по большинству, а её край — суша, и рукав кончался бы на
+   * берегу.
+   */
+  function addDeltaArms(rivers, waterAt, cell, shortSide) {
+    const minW = Math.max(2, shortSide * 0.0015);
+    const extra = [];
+    for (const r of rivers) {
+      if (!r || !r.mouth || r.mouth.type !== 'sea') continue;
+      const pts = r.pts;
+      if (!pts || pts.length < 6) continue;
+      const wTail = Array.isArray(r.w) ? r.w.slice(-4) : [r.w || 1];
+      const wLast = Math.max(...wTail);
+      if (!(wLast >= minW)) continue;
+      // Развилка — заметно выше устья: рукава должны идти по суше, иначе
+      // они тонут в цвете моря и дельты не видно.
+      const back = Math.max(3, Math.round(pts.length * 0.18));
+      const k = Math.max(1, pts.length - back);
+      const a = pts[k];
+      const b = pts[pts.length - 1];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.sqrt(dx * dx + dy * dy);
+      if (!(len > cell * 6)) continue;
+      const ux = dx / len;
+      const uy = dy / len;
+      const armLen = Math.min(len * 0.9, Math.max(cell * 14, shortSide * 0.035));
+      for (const side of [-1, 1]) {
+        const ca = Math.cos(side * 0.42);
+        const sa = Math.sin(side * 0.42);
+        const vx = ux * ca - uy * sa;
+        const vy = ux * sa + uy * ca;
+        const armPts = [[a[0], a[1]]];
+        let hit = false;
+        const steps = 10;
+        for (let st = 1; st <= steps; st++) {
+          const px = a[0] + (vx * armLen * st) / steps;
+          const py = a[1] + (vy * armLen * st) / steps;
+          if (!waterAt(px, py)) {
+            armPts.push([+px.toFixed(2), +py.toFixed(2)]);
+            continue;
+          }
+          armPts.push([+px.toFixed(2), +py.toFixed(2)]);
+          hit = true;
+          break;
+        }
+        if (!hit || armPts.length < 3) continue;
+        const w = armPts.map((p, i) => +Math.max(0.8, wLast * 0.55 * (1 - i / (armPts.length + 1))).toFixed(2));
+        extra.push({
+          pts: armPts,
+          w,
+          order: r.order || 1,
+          mouth: { type: 'sea', id: null },
+          source: 'gen',
+          delta: true
+        });
+      }
+    }
+    for (const e of extra) rivers.push(e);
+  }
+
   function build(opts) {
     const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     const w = opts.w | 0;
@@ -953,7 +1464,15 @@
     if (landCells < 8) return hydro;
 
     const landArea0 = landCells * cell * cell;
-    let elev = buildElevation(land, gw, gh, cell, seed).elev;
+    // Тектоника: то же поле поднятий, что потом читают горы. Считается один
+    // раз на сборку; при tectonics=0 поля нет и рельеф прежний побитово.
+    const tectonics = tectonicsField(opts, w, h, seed, cell, mask);
+    const uplift = tectonics ? tectonics.uplift : null;
+    const baseTerrain = buildElevation(land, gw, gh, cell, seed, uplift);
+    let elev = baseTerrain.elev;
+    // Расстояние до воды в клетках: уже посчитано для рельефа, пригодится
+    // болотам (низина у воды) и не требует второго прохода.
+    let distWater = baseTerrain.dist;
     // Два прохода «врезания русел»: где воды больше, там земля ниже. Это то,
     // что делает сеть деревообразной — без врезания на гладком склоне D8 даёт
     // пучок параллельных ручьёв, которые текут рядом до самого моря.
@@ -972,30 +1491,223 @@
     // Впадины — будущие озёра. Озеро остаётся отсутствием суши: полигон
     // вырезается в копии маски. Но для стока это узел — вода входит в него и
     // выходит из точки перелива, иначе река ниже озера теряет весь водосбор.
+    // Климат влияет на озёра: в пустыне остаются только крупные водоёмы, в
+    // сырых краях — и мелкие. Полный климат считается позже (он сам зависит от
+    // вырезанных озёр), поэтому для порога берём грубую оценку осадков на
+    // сетке вдвое реже.
+    let lakeEst = null;
+    if (opts.climate && AF.Climate && AF.Climate.estimate) {
+      try {
+        lakeEst = AF.Climate.estimate({
+          cell,
+          gw,
+          gh,
+          land,
+          elev,
+          seed,
+          params: opts.climate === true ? null : opts.climate
+        });
+      } catch (err) {
+        console.warn('Оценка осадков для озёр не посчиталась:', err);
+        lakeEst = null;
+      }
+    }
+
     let workMask = mask;
     const shapes = [];
     hydro._lakeShapes = shapes;
     if (opts.carveLakes) {
-      const minLake = Math.max(5, Math.round(landCells * 0.0001));
+      const lakeMinShare = opts.lakeMinShare != null ? opts.lakeMinShare : 0.0005;
+      const minLake = Math.max(5, Math.round(landCells * lakeMinShare));
       const depressions = findDepressions(elev, filled, land, gw, gh, minLake);
+      const meanP = lakeEst && lakeEst.mean > 1 ? lakeEst.mean : 0;
       for (const d of depressions.list) {
+        // Осадки над впадиной: чем суше, тем крупнее должен быть водоём.
+        let localP = meanP;
+        if (lakeEst) {
+          let sum = 0;
+          for (const c of d.cells) {
+            const gx = c % gw;
+            const gy = (c / gw) | 0;
+            const cx = Math.min(lakeEst.gw - 1, (gx / lakeEst.step) | 0);
+            const cy = Math.min(lakeEst.gh - 1, (gy / lakeEst.step) | 0);
+            sum += lakeEst.precip[cy * lakeEst.gw + cx];
+          }
+          if (d.cells.length) localP = sum / d.cells.length;
+        }
+        const wetFactor = lakeEst ? clamp(localP / meanP, 0.25, 3) : 1;
+        if (d.area < minLake / wetFactor) continue;
         const poly = lakePolygon(elev, gw, gh, cell, d.cells, d.level, seed);
-        if (poly.length >= 3) shapes.push(poly);
+        if (poly.length >= 3) {
+          // Бессточное озеро в сухом климате — солёное: рисуется иначе.
+          poly.salt = !!lakeEst && localP < 450;
+          poly.cells = d.cells;
+          shapes.push(poly);
+        }
       }
       if (shapes.length) workMask = carveMask(mask, w, h, shapes);
+      // Крошечные лужи (в том числе осколки полигонов и ямки от шероховатости
+      // берега) не озёра: на карте это тёмные дырки. Заполняем их сушей; океан
+      // не трогаем. Пересчёт существующей карты сюда не заходит — там вода
+      // может быть нарисована рукой.
+      const minPx = Math.max(400, cell * cell * 40);
+      const cleaned = cleanTinyWater(workMask, w, h, minPx, Math.max(12, Math.round(cell * 4)));
+      if (cleaned !== workMask) workMask = cleaned;
+      // Полигоны, которые уборка залила сушей, больше не озёра: если оставить
+      // их в списке, повторное вырезание вернуло бы лужи обратно.
+      const kept = shapes.filter((poly) => {
+        for (const p of poly) {
+          const x = clamp(Math.round(p[0]), 0, w - 1);
+          const y = clamp(Math.round(p[1]), 0, h - 1);
+          if (workMask[y * w + x] < 128) return true;
+        }
+        return false;
+      });
+      if (kept.length !== shapes.length) {
+        shapes.length = 0;
+        for (const poly of kept) shapes.push(poly);
+      }
+      // Уборка могла залить отдельные пиксели внутри оставшегося полигона
+      // (не только лужи целиком). Полигон — источник правды об озере,
+      // поэтому вырезаем его ещё раз: так маска — неподвижная точка
+      // carveMask, и повторное вырезание ничего не добавляет.
+      if (shapes.length) workMask = carveMask(workMask, w, h, shapes);
     }
     if (workMask !== mask) {
       land = sampleLand(workMask, w, h, gw, gh, cell);
       landCells = 0;
       for (let i = 0; i < n; i++) landCells += land[i];
-      elev = buildElevation(land, gw, gh, cell, seed).elev;
+      const carvedTerrain = buildElevation(land, gw, gh, cell, seed, uplift);
+      elev = carvedTerrain.elev;
+      distWater = carvedTerrain.dist;
       filled = priorityFlood(elev, land, gw, gh);
     }
     hydro.stats.lakesCarved = shapes.length;
+    // Солёные озёра: их клетки нужны и файлу, и рендеру (мягкая подсветка
+    // вместо синей воды). Обычно это бессточные водоёмы сухих краёв.
+    const saltCells = [];
+    for (const poly of shapes) {
+      if (!poly.salt) continue;
+      for (const c of poly.cells) {
+        // Берём только те клетки впадины, что после вырезания стали водой:
+        // край полигона может остаться сушей, и подсвечивать там нечего.
+        const gx = c % gw;
+        const gy = (c / gw) | 0;
+        const px = clamp(Math.round(gx * cell + cell * 0.5), 0, w - 1);
+        const py = clamp(Math.round(gy * cell + cell * 0.5), 0, h - 1);
+        if (workMask[py * w + px] < 128) saltCells.push(c);
+      }
+    }
+    hydro.salt = saltCells;
+
+    // Климат: та же сетка и тот же рельеф, что у стока (с тектоническим
+    // поднятием), поэтому дождевая тень ложится туда же, где стоят горы.
+    // При `climate = 0/undefined` не считается вовсе — старые карты побитово
+    // прежние. Ошибка не должна валить воду: без климата карта остаётся рабочей.
+    if (opts.climate && AF.Climate) {
+      try {
+        // Рельеф для климата квантуется в 1 байт и хранится в карте. Климат
+        // считается от ОДНИХ И ТЕХ ЖЕ данных и при генерации, и при открытии
+        // файла, поэтому биомы после сохранения не сдвигаются. Погрешность
+        // 1/255 выше сетки — на температуру и дождь влияет на сотые доли.
+        let emax = 0;
+        for (let i = 0; i < n; i++) if (land[i] && elev[i] > emax) emax = elev[i];
+        if (!(emax > 0)) emax = 1;
+        const quant = new Uint8Array(n);
+        const elevQ = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          if (!land[i]) continue;
+          const v = elev[i] / emax;
+          const q = v <= 0 ? 1 : Math.min(255, Math.round(v * 255));
+          quant[i] = q;
+          elevQ[i] = (q / 255) * emax;
+        }
+        hydro.elevCoarse = { max: emax, cell, gw, gh, data: quant };
+        hydro.climate = AF.Climate.build({
+          cell,
+          gw,
+          gh,
+          land,
+          elev: elevQ,
+          seed,
+          params: opts.climate === true ? null : opts.climate
+        });
+      } catch (err) {
+        console.warn('Климат не посчитался:', err);
+        hydro.climate = null;
+      }
+    }
+
+    // --- вес стока: осадки.
+    // Без климата веса нет, и реки побитово прежние. С климатом вес —
+    // осадки, нормированные так, что среднее по суше равно 1: числа
+    // водосбора остаются в «площадях», порог и ширина не меняют смысла.
+    // Пустыня получает минимум (родники и оазисы — не ноль), тропики —
+    // максимум, чтобы сеть там была гуще, а реки полноводнее.
+    let flowWeight = null;
+    if (hydro.climate) {
+      const precip = hydro.climate.precip;
+      let sum = 0;
+      let cnt = 0;
+      for (let i = 0; i < n; i++) {
+        if (!land[i]) continue;
+        sum += precip[i];
+        cnt++;
+      }
+      const mean = cnt > 0 ? sum / cnt : 0;
+      const alt = hydro.climate.alt || null;
+      if (mean > 1) {
+        // Степень 1.5: контраст важнее линейности. Линейный вес двигал только
+        // самые мелкие ручьи, а нужен он затем, чтобы в пустыне ручьёв не было
+        // вовсе, а в тропиках сеть была густой и полноводной. После степени
+        // веса нормируются на среднее 1: иначе «единица» водосбора уехала бы
+        // вместе с порогом и шириной, и вся сеть стала бы тоньше.
+        // Верхнего потолка почти нет (8): срезать тропики нельзя — вместе с
+        // ними срезается и общая вода мира.
+        flowWeight = new Float32Array(n);
+        let wSum = 0;
+        let wCnt = 0;
+        for (let i = 0; i < n; i++) {
+          if (!land[i]) continue;
+          const v = clamp(Math.pow(precip[i] / mean, 1.5), 0.08, 8);
+          // Таяние ледников: высокогорье даёт воду независимо от дождя —
+          // отсюда реки в пустынях с хребтом (Нил, Амударья). Высота в метрах,
+          // поэтому добавка не зависит от размера листа.
+          const ice = alt ? clamp((alt[i] - 1800) / 1600, 0, 1) * 0.9 : 0;
+          flowWeight[i] = v + ice;
+          wSum += v + ice;
+          wCnt++;
+        }
+        const wMean = wCnt > 0 && wSum > 0 ? wSum / wCnt : 1;
+        for (let i = 0; i < n; i++) {
+          if (!land[i]) continue;
+          flowWeight[i] /= wMean;
+        }
+        // Над водой вес не определён: озеро берёт среднее по своим клеткам,
+        // а проливы и море в накоплении не участвуют.
+        for (let i = 0; i < n; i++) if (!land[i]) flowWeight[i] = 1;
+      }
+    }
+
+    // --- пересыхание русла.
+    // В сухом климате русло теряет воду на испарение и фильтрацию, поэтому
+    // река слабеет вниз по течению и может кончиться в степи, не дойдя до
+    // моря (вади, бессточные котловины). Без климата потерь нет и реки
+    // побитово прежние: проверка «не кончается в суше» остаётся в силе.
+    let flowTransit = null;
+    if (hydro.climate) {
+      const precip = hydro.climate.precip;
+      flowTransit = new Float32Array(n).fill(1);
+      for (let i = 0; i < n; i++) {
+        if (!land[i]) continue;
+        const dry = 1 - clamp(precip[i] / 700, 0, 1);
+        flowTransit[i] = 1 - 0.022 * dry;
+      }
+    }
 
     const water = waterBodies(land, gw, gh, cell);
     lakeOutlets(water.lakes, elev, filled, land, water.label, gw, gh);
-    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell);
+    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell, flowWeight, flowTransit);
     const recv = flow.recv;
     const sink = flow.sink;
     const area = flow.area;
@@ -1087,6 +1799,12 @@
           } else {
             mouth = { type: 'basin', id: null };
           }
+          break;
+        }
+        // Русло пересохло: вода кончилась раньше моря. Без климата этого не
+        // бывает (водосбор только растёт), поэтому старые карты не меняются.
+        if (!force && !qual[r]) {
+          mouth = { type: 'basin', id: null };
           break;
         }
         // обычный шаг вниз по течению: точка и клетка добавляются всегда
@@ -1347,14 +2065,43 @@
       }
     }
 
+    // Дельта: у большой реки, впадающей в море, в сыром климате появляются
+    // короткие рукава у устья. Ветки добавляются только там, где конец
+    // действительно попадает в воду, поэтому «река не кончается в суше»
+    // остаётся верным и после дельты.
+    if (hydro.climate) {
+      try {
+        // Воду для дельты проверяем по пиксельной маске: грубая клетка бывает
+        // помечена водой по большинству, а её край — суша.
+        const deltaWaterAt = (px, py) => {
+          const pxp = clamp(Math.round(px), 0, w - 1);
+          const pyp = clamp(Math.round(py), 0, h - 1);
+          return workMask[pyp * w + pxp] < 128;
+        };
+        addDeltaArms(rivers, deltaWaterAt, cell, shortSide);
+      } catch (err) {
+        console.warn('Дельта не построилась:', err);
+      }
+    }
+
     let length = 0;
     for (const r of rivers) {
       for (let i = 1; i < r.pts.length; i++) length += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
     }
     hydro.rivers = rivers;
+    // Болота — заболоченная суша. Считаются по тому же рельефу и стоку, что
+    // реки, но в маску не пишут: это отдельный слой поверх суши и под реками.
+    const tMarsh = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    hydro.marshes = buildMarshes(workMask, w, h, land, elev, filled, area, qual, distWater, gw, gh, cell, seed, landArea, flowWeight);
+    const marshMs = (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - tMarsh;
+    let marshArea = 0;
+    for (const m of hydro.marshes) marshArea += polygonArea(m.pts);
     hydro.stats = {
       rivers: hydro.rivers.length,
       lakesCarved: hydro.stats.lakesCarved || 0,
+      marshes: hydro.marshes.length,
+      marshArea: Math.round(marshArea),
+      marshMs: Math.round(marshMs),
       length: Math.round(length),
       lengthPerMp: +(length / ((w * h) / 1e6)).toFixed(0),
       widthMax: +(Math.max(0, ...hydro.rivers.map((r) => Math.max(0, ...(r.w || [])))) || 0).toFixed(2),
@@ -1362,7 +2109,7 @@
     };
     // Озеро — это отсутствие суши: приложение заменит маску этой копией, и
     // дальше всё (рендер, кисти, сохранение) работает с одной правдой о воде.
-    if (shapes.length) hydro.carvedMask = workMask;
+    if (workMask !== mask) hydro.carvedMask = workMask;
     hydro._elev = elev; // для проверок; в файл не идёт
     hydro._grid = { gw, gh, cell };
     hydro._landArea = landArea;
@@ -1370,6 +2117,8 @@
     hydro._elevAt = elevAtPoint;
     hydro._filledAt = waterLevelAt;
     if (opts.debug) hydro._dbg = { area, recv, sink, filled, land, areaThreshold, qual, touchesSea: flow.touchesSea };
+    // Поле и пояса тектоники — для гор и проверок; в файл не идут.
+    hydro.tectonics = tectonics;
     return hydro;
   }
 
@@ -1390,7 +2139,9 @@
     const land = sampleLand(mask, w, h, gw, gh, cell);
     let landCells = 0;
     for (let i = 0; i < n; i++) landCells += land[i];
-    let elev = buildElevation(land, gw, gh, cell, seed).elev;
+    const tectonics = tectonicsField(opts, w, h, seed, cell, mask);
+    const uplift = tectonics ? tectonics.uplift : null;
+    let elev = buildElevation(land, gw, gh, cell, seed, uplift).elev;
     let filled = priorityFlood(elev, land, gw, gh);
     const noWater = new Int32Array(n);
     const landArea0 = Math.max(1, landCells * cell * cell);
@@ -1418,8 +2169,88 @@
       water: water.label, lakes: water.lakes,
       landAt: (x, y) => land[at(x, y)] === 1,
       waterAt: (x, y) => water.label[at(x, y)],
-      levelAt
+      levelAt,
+      // Тот же тектонический рельеф, что у Hydro.build: горы строятся по нему,
+      // а не по своему полю шума.
+      tectonics
     };
+  }
+
+
+  /**
+   * Убрать из воды крошечные замкнутые лужи: после вырезания озёр и от
+   * шероховатости берега остаются компоненты в несколько пикселей, которые
+   * на карте читаются не как водоём, а как дырка. Океан (вода у края листа)
+   * не трогаем. Возвращает исходную маску, если ничего не изменилось.
+   */
+  function cleanTinyWater(mask, w, h, minPx, minDim) {
+    const n = w * h;
+    const seen = new Uint8Array(n);
+    const stack = new Int32Array(n);
+    const cells = [];
+    let sp = 0;
+    const push = (i) => {
+      if (mask[i] < 128 && !seen[i]) {
+        seen[i] = 1;
+        stack[sp++] = i;
+      }
+    };
+    for (let x = 0; x < w; x++) {
+      push(x);
+      push((h - 1) * w + x);
+    }
+    for (let y = 0; y < h; y++) {
+      push(y * w);
+      push(y * w + w - 1);
+    }
+    while (sp > 0) {
+      const i = stack[--sp];
+      const x = i % w;
+      const y = (i / w) | 0;
+      if (x > 0) push(i - 1);
+      if (x < w - 1) push(i + 1);
+      if (y > 0) push(i - w);
+      if (y < h - 1) push(i + w);
+    }
+
+    let out = mask;
+    for (let i0 = 0; i0 < n; i0++) {
+      if (mask[i0] >= 128 || seen[i0]) continue;
+      cells.length = 0;
+      sp = 0;
+      stack[sp++] = i0;
+      seen[i0] = 1;
+      while (sp > 0) {
+        const i = stack[--sp];
+        cells.push(i);
+        const x = i % w;
+        const y = (i / w) | 0;
+        if (x > 0 && mask[i - 1] < 128 && !seen[i - 1]) { seen[i - 1] = 1; stack[sp++] = i - 1; }
+        if (x < w - 1 && mask[i + 1] < 128 && !seen[i + 1]) { seen[i + 1] = 1; stack[sp++] = i + 1; }
+        if (y > 0 && mask[i - w] < 128 && !seen[i - w]) { seen[i - w] = 1; stack[sp++] = i - w; }
+        if (y < h - 1 && mask[i + w] < 128 && !seen[i + w]) { seen[i + w] = 1; stack[sp++] = i + w; }
+      }
+      if (cells.length >= minPx) {
+        // Длинная водная «нитка» в один-два пикселя — это не озеро, а щель
+        // в береге. Даже при достаточной площади она читается как трещина.
+        let minX = w;
+        let maxX = 0;
+        let minY = h;
+        let maxY = 0;
+        for (const c of cells) {
+          const x = c % w;
+          const y = (c / w) | 0;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        if (Math.min(maxX - minX + 1, maxY - minY + 1) >= minDim) continue;
+      }
+      if (out === mask) out = new Uint8Array(mask);
+      for (const c of cells) out[c] = 255;
+    }
+    return out;
   }
 
 
@@ -1468,6 +2299,43 @@
     return out;
   }
 
+  /**
+   * Климат из сохранённой грубой высоты (1 байт на клетку). Нужен при открытии
+   * карты: поля климата в файл не пишутся, но и не зависят от версии
+   * генератора рельефа — считается от той же сетки, что была при генерации.
+   *
+   * @returns {{climate:object, elevCoarse:object}|null}
+   */
+  function buildClimate(opts) {
+    if (!AF.Climate) return null;
+    const w = opts.w | 0;
+    const h = opts.h | 0;
+    const cell = opts.cell || pickCell(w, h);
+    const gw = Math.ceil(w / cell);
+    const gh = Math.ceil(h / cell);
+    const n = gw * gh;
+    const land = sampleLand(opts.mask, w, h, gw, gh, cell);
+    const max = opts.max > 0 ? opts.max : 1;
+    const src = opts.elev;
+    const elev = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (land[i] && src[i] > 0) elev[i] = (src[i] / 255) * max;
+    }
+    const climate = AF.Climate.build({
+      cell,
+      gw,
+      gh,
+      land,
+      elev,
+      seed: opts.seed | 0,
+      params: opts.params || null
+    });
+    return {
+      climate,
+      elevCoarse: { max, cell, gw, gh, data: Uint8Array.from(src) }
+    };
+  }
+
   // ------------------------------------------------------------ файл
 
   function toJSON(hydro) {
@@ -1480,6 +2348,9 @@
       rivers: hydro.rivers,
       falls: hydro.falls || [],
       marshes: hydro.marshes || [],
+      // Солёные озёра — клетки сетки: по ним рендер делает мягкую подсветку.
+      // Клетки, а не полигоны: их немного, и на стыке тайлов нет шва.
+      salt: hydro.salt || [],
       stats: hydro.stats || null
     };
   }
@@ -1499,9 +2370,20 @@
       rivers: data.rivers,
       falls: Array.isArray(data.falls) ? data.falls : [],
       marshes: Array.isArray(data.marshes) ? data.marshes : [],
+      salt: Array.isArray(data.salt) ? data.salt : [],
       stats: data.stats || null
     };
   }
 
-  AF.Hydro = { build, terrain, toJSON, fromJSON, pickCell, carveMask };
+  AF.Hydro = {
+    build,
+    buildClimate,
+    terrain,
+    toJSON,
+    fromJSON,
+    pickCell,
+    carveMask,
+    smoothClosed,
+    simplifyClosed
+  };
 })();

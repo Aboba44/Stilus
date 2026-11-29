@@ -175,6 +175,24 @@ function stitch(a, b, rect, axis, seam, stride) {
   // пересекает шов, и он обязан рендериться одинаково.
   const hydro = Hydro.build({ mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true });
   if (hydro.carvedMask) base.mask = hydro.carvedMask;
+  // Болото через шов: сгенерированные болота могут не попасть ровно на стык,
+  // поэтому добавляем явный полигон поперёк обеих границ. Он лежит на
+  // заболоченной суше, но рендер сам режет его по суше (d > 0).
+  hydro.marshes = hydro.marshes || [];
+  hydro.marshes.push({
+    id: 9001,
+    pts: [[720, 440], [880, 450], [900, 560], [770, 590], [700, 520]],
+    density: 0.85,
+    source: 'gen',
+    name: null
+  });
+  hydro.marshes.push({
+    id: 9002,
+    pts: [[760, 450], [840, 470], [820, 540], [740, 520]],
+    density: 0.55,
+    source: 'gen',
+    name: null
+  });
   base.setHydro(hydro);
 
   const out = {
@@ -183,12 +201,35 @@ function stitch(a, b, rect, axis, seam, stride) {
     halo: HALO,
     paintedPixels: painted,
     rivers: hydro.rivers.length,
+    marshes: hydro.marshes.length,
     lakesCarved: hydro.stats.lakesCarved || 0,
     cases: [],
     fails: []
   };
   if (painted < 5000) out.fails.push(`мазок почти не изменил маску: ${painted} px`);
   if (!hydro.rivers.length) out.fails.push('гидросеть не построилась — шов рек не проверяется');
+  if (!hydro.marshes.length) out.fails.push('болота не сгенерировались — шов болот не проверяется');
+
+  // Контроль: болото обязано реально менять картинку, иначе diff = 0 на шве
+  // ничего не доказывает.
+  {
+    const rw = 220;
+    const rh = 220;
+    const rx = 690;
+    const ry = 390;
+    const a = img(rw, rh);
+    base.renderInto(a, rw, rh, rx, ry, 1);
+    const saved = hydro.marshes;
+    hydro.marshes = [];
+    base.setHydro(hydro);
+    const b = img(rw, rh);
+    base.renderInto(b, rw, rh, rx, ry, 1);
+    hydro.marshes = saved;
+    base.setHydro(hydro);
+    const md = diffImages(a, b);
+    out.marshPixels = md.pixels;
+    if (md.pixels < 300) out.fails.push(`болото не рисуется: изменилось ${md.pixels} px`);
+  }
 
   const axes = [
     { axis: 'x', seam: SEAM_X, left: { x0: 0, x1: SEAM_X, y0: 0, y1: H }, right: { x0: SEAM_X, x1: W, y0: 0, y1: H } },

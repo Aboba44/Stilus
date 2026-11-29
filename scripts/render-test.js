@@ -67,7 +67,7 @@ function encodePng(rgba, w, h) {
 
 // ------------------------------------------------------- фейковый canvas
 
-function makeDoc(width, height) {
+function makeDoc(width, height, presetIndex) {
   global.window = global.window || {};
   global.document = {
     createElement: () => ({
@@ -78,14 +78,14 @@ function makeDoc(width, height) {
   };
 
   // генератор живёт в worldgen.js, документ — в mapdoc.js; оформление — в appearance.js
-  for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js']) {
+  for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js']) {
     const code = fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8');
     vm.runInThisContext(code, { filename: file });
   }
 
   const MapDoc = global.window.AF.MapDoc;
   const PRESETS = global.window.AF.PRESETS;
-  const doc = new MapDoc(width, height, PRESETS[0]);
+  const doc = new MapDoc(width, height, PRESETS[presetIndex] || PRESETS[0]);
   doc.seed = 12345;
   return doc;
 }
@@ -100,23 +100,64 @@ function profile(ctx, data, w, y) {
   return row;
 }
 
-const out = process.argv[2] || path.join(root, 'shots', 'headless.png');
-const W = Number(process.argv[3] || 1200);
-const H = Number(process.argv[4] || 800);
+// Флаги: --climate (климат и биомы), --type=clusters|supercontinent|… (тип мира).
+// Позиционные аргументы — путь, ширина, высота, затем кроп.
+const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
+const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const out = positional[0] || path.join(root, 'shots', 'headless.png');
+// shots/ в git не лежит (это выгрузки), поэтому папку создаём сами:
+// иначе первый запуск на чистом клоне падает с ENOENT.
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+const W = Number(positional[1] || 1200);
+const H = Number(positional[2] || 800);
+const withClimate = flags.includes('--climate');
+const typeFlag = flags.find((f) => f.startsWith('--type='));
+const worldType = typeFlag ? typeFlag.slice('--type='.length) : null;
+const presetFlag = flags.find((f) => f.startsWith('--preset='));
+const presetIndex = presetFlag ? Number(presetFlag.slice('--preset='.length)) || 0 : 0;
 
 (async () => {
   const t0 = Date.now();
-  const doc = makeDoc(W, H);
+  const doc = makeDoc(W, H, presetIndex);
+  const AF = global.window.AF;
   const tInit = Date.now() - t0;
 
   // мир строится тем же генератором, что и в программе: рендер-тест должен
   // показывать то, что человек увидит на экране, а не отдельную заглушку
   const t1 = Date.now();
-  const world = await global.window.AF.WorldGen.generate(
-    { w: W, h: H, seed: doc.seed, landShare: 0.42 },
+  const P = worldType ? AF.WorldTypes[worldType] : null;
+  const world = await AF.WorldGen.generate(
+    {
+      w: W,
+      h: H,
+      seed: doc.seed,
+      landShare: P ? P.land / 100 : 0.42,
+      ...(P ? { worldType, clusters: P.clusters, continents: P.continents } : {})
+    },
     () => {}
   );
   doc.applyWorld(world);
+  let climateMs = 0;
+  if (withClimate) {
+    const t = Date.now();
+    const hydro = AF.Hydro.build({
+      mask: world.mask,
+      w: W,
+      h: H,
+      seed: doc.seed,
+      rivers: 0.45,
+      carveLakes: true,
+      tectonics: 1,
+      plates: world.plates,
+      hotspots: world.hotspots,
+      climate: { equator: 0.5, heat: 0, wet: 1 }
+    });
+    if (hydro.carvedMask) doc.mask = hydro.carvedMask;
+    doc.setHydro(hydro);
+    doc.setClimate(hydro.climate);
+    doc.rebuildSdfAll();
+    climateMs = Date.now() - t;
+  }
   const tGen = Date.now() - t1;
 
   const t2 = Date.now();
@@ -127,7 +168,7 @@ const H = Number(process.argv[4] || 800);
   fs.writeFileSync(out, encodePng(img.data, W, H));
 
   // опциональный кроп с увеличением: node render-test.js out.png 1200 800 cx cy cw ch scale
-  const cropArgs = process.argv.slice(5).map(Number);
+  const cropArgs = positional.slice(3).map(Number);
   if (cropArgs.length >= 5) {
     const [cx, cy, cw, ch, scale] = cropArgs;
     const outW = Math.round(cw * scale);
@@ -168,6 +209,7 @@ const H = Number(process.argv[4] || 800);
     size: [W, H],
     initMs: tInit,
     genMs: tGen,
+    climateMs,
     renderMs: tRender,
     landShare: Number((land / doc.mask.length).toFixed(3)),
     transitionsOnMidRow: transitions.slice(0, 6).map((t) => ({ x: t.x, from: t.from.join(','), to: t.to.join(','), delta: t.delta }))
