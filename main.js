@@ -22,31 +22,6 @@ if (process.env.STILUS_USER_DATA) {
   }
 }
 
-// Переименование Atlas Forge → Stilus (2026-11-27): Electron выводит папку
-// настроек из имени приложения, поэтому после смены имени она стала бы пустой.
-// Один раз копируем пользовательские данные в новую папку. Старую не трогаем —
-// это резерв. Копирование, а не перенос: при сбое ничего не теряется.
-if (!process.env.STILUS_USER_DATA) migrateUserData();
-
-function migrateUserData() {
-  const appData = process.env.APPDATA || app.getPath('appData');
-  const from = path.join(appData, 'Atlas Forge');
-  const to = path.join(appData, 'Stilus');
-  if (fs.existsSync(to) || !fs.existsSync(from)) return;
-  const items = ['assets', 'textures', 'settings.json', 'theme.json', 'appearance.json'];
-  try {
-    fs.mkdirSync(to, { recursive: true });
-    for (const item of items) {
-      const src = path.join(from, item);
-      if (!fs.existsSync(src)) continue;
-      fs.cpSync(src, path.join(to, item), { recursive: true });
-    }
-    console.log('Данные перенесены из', from, 'в', to);
-  } catch (err) {
-    console.error('Не удалось перенести данные из прежней папки:', err.message);
-  }
-}
-
 // Иначе Windows показывает окно без значка в панели задач и путает группы окон.
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
