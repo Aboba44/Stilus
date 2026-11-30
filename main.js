@@ -640,7 +640,12 @@ ipcMain.handle('assets:choose', async () => {
 ipcMain.handle('assets:read', async (_e, file) => {
   const dir = path.resolve(assetsDir());
   const full = path.resolve(file);
-  if (!full.startsWith(dir)) return { ok: false, error: t('Файл вне папки ассетов') };
+  // startsWith(dir) пропускал бы соседнюю папку с тем же началом имени
+  // (…\assets-evil рядом с …\assets), поэтому сверяем относительный путь.
+  const rel = path.relative(dir, full);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return { ok: false, error: t('Файл вне папки ассетов') };
+  }
   const data = await fsp.readFile(full);
   const ext = path.extname(full).slice(1).toLowerCase();
   const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';

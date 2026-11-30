@@ -172,7 +172,7 @@ $env:STILUS_TEST_DIR="shots/testdir"
 npm start
 ```
 
-Совместимость старых карт проверяет `scripts/tests/eval-labels-old.js`: открывает
+Совместимость старых карт проверяет `scripts/tests/eval-labels-legacy.js`: открывает
 `.wmap` без секций `layers` и `labels` и ставит надпись в автоматически созданный
 слой «Основной».
 

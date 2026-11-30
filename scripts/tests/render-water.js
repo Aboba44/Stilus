@@ -42,6 +42,7 @@ const NEW_BLOCK = `          if (d < 0) {
             const nk2 = nk + nGw;
             const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
               (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;
+            rippleN = wn;
             const ws = wn * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
             r += ws;
             g += ws;
