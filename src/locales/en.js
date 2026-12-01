@@ -255,6 +255,7 @@
   'Высоты': 'Elevation',
   'Высоты (рельеф)': 'Elevation (relief)',
   'Горизонтали': 'Contours',
+  'Отмывка рельефа': 'Relief shading',
   'Гидрография': 'Hydrology',
   'Только суша': 'Land only',
   '＋ Сохранить текущий вид…': '＋ Save current view…',

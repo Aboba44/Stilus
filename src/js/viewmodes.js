@@ -30,13 +30,13 @@
   /** Все ключи видимости — те же, что в `MapDoc.visibility`. */
   const KEYS = [
     'land', 'water', 'rivers', 'marshes', 'countries',
-    'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'symbols', 'labels'
+    'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'symbols', 'labels'
   ];
 
   /** Ключи, по которым узнаётся режим. */
   const MATCH_KEYS = [
     'land', 'water', 'rivers', 'marshes', 'countries',
-    'climate', 'ice', 'heights', 'contours', 'symbols', 'labels'
+    'climate', 'ice', 'heights', 'contours', 'relief', 'symbols', 'labels'
   ];
 
   /** Сколько своих пресетов хранить и какая длина имени допустима. */
@@ -48,7 +48,7 @@
   const BASE = Object.freeze({
     land: true, water: true, rivers: true, marshes: true, countries: true,
     climate: true, currents: false, ice: true, equator: false, heights: false,
-    contours: false, symbols: true, labels: true
+    contours: false, relief: false, symbols: true, labels: true
   });
 
   function flags(patch) {
@@ -97,7 +97,7 @@
       // из него берутся высоты, — но цвет биомов подменяется шкалой высот.
       // Горизонтали — через 250 м: без них шкала читается как градиент, а не
       // как рельеф.
-      flags: flags({ heights: true, contours: true, countries: false, symbols: false, labels: false })
+      flags: flags({ heights: true, contours: true, relief: true, countries: false, symbols: false, labels: false })
     }),
     Object.freeze({
       id: 'hydro',

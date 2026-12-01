@@ -175,7 +175,71 @@ const MAX_ALT = Climate.MAX_ALT;
   console.log(`  низина ${loAlt.toFixed(0)} м → яркость ${lo.toFixed(0)}, высокогорье ${hiAlt.toFixed(0)} м → ${hi.toFixed(0)}`);
   if (!(hi > lo + 10)) fail('высокогорье не светлее низины на карте');
 
-  // ------------------------------------------------- 5. без климата нет
+  // ---------------------------------------- 5. отмывка рельефа
+  const shade = doc.reliefShade();
+  if (!shade) fail('отмывка рельефа не считается');
+  else {
+    let mn = 255;
+    let mx = 0;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < shade.length; i++) {
+      if (!cl.land[i]) continue;
+      if (shade[i] < mn) mn = shade[i];
+      if (shade[i] > mx) mx = shade[i];
+      sum += shade[i];
+      n++;
+    }
+    const mean = n ? sum / n : 0;
+    console.log(`  отмывка: ${mn}…${mx}, средняя ${mean.toFixed(0)} по ${n} клеткам`);
+    if (mx - mn < 40) fail(`отмывка почти ровная: ${mn}…${mx}`);
+  }
+
+  const renderVis = (vis) => {
+    doc.setVisibility(vis);
+    const im = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4) };
+    doc.renderInto(im, W, H, 0, 0, 1);
+    return im;
+  };
+  const noShade = renderVis({ heights: true, relief: false });
+  const withShade = renderVis({ heights: true, relief: true });
+  const lumOf = (d, p) => d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11;
+  const stats = (im) => {
+    let s = 0;
+    let s2 = 0;
+    let n = 0;
+    let water = 0;
+    for (let i = 0; i < W * H; i++) {
+      const p = i * 4;
+      const l = lumOf(im.data, p);
+      if (doc.mask[i] > 127) {
+        s += l;
+        s2 += l * l;
+        n++;
+      } else if (Math.abs(im.data[p] - noShade.data[p]) > 3) water++;
+    }
+    const mean = n ? s / n : 0;
+    return { mean, sd: n ? Math.sqrt(Math.max(0, s2 / n - mean * mean)) : 0, water };
+  };
+  const a = stats(noShade);
+  const b = stats(withShade);
+  // Отмывка не обязана менять разброс по всей суше: она включается только в
+  // горах, а равнина остаётся ровной. Считаем, сколько суши она реально тронула.
+  let changed = 0;
+  let landPx = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (doc.mask[i] <= 127) continue;
+    landPx++;
+    const p = i * 4;
+    if (Math.abs(lumOf(withShade.data, p) - lumOf(noShade.data, p)) > 4) changed++;
+  }
+  const share = changed / Math.max(1, landPx);
+  console.log(`  разброс яркости суши: ${a.sd.toFixed(1)} → ${b.sd.toFixed(1)}, отмывка тронула ${(share * 100).toFixed(1)}% суши`);
+  if (share < 0.05) fail(`отмывка почти не видна: ${(share * 100).toFixed(1)}% суши`);
+  if (share > 0.7) fail(`отмывка перекрасила почти всю сушу: ${(share * 100).toFixed(1)}%`);
+  if (b.water) fail(`отмывка залезла в воду: ${b.water} px`);
+
+  // ------------------------------------------- 6. без климата нет
   const bare = new MapDoc(64, 64, PRESETS[0]);
   if (bare.heightRamp() !== null) fail('без климата шкала высот всё равно строится');
 

@@ -90,6 +90,8 @@
   if (!row) fail('в «Видимости» нет строки «Высоты (рельеф)»');
   out.hasContourRow = !!document.querySelector('#visibility-list [data-vis-kind="base"][data-vis-key="contours"]');
   if (!out.hasContourRow) fail('в «Видимости» нет строки «Горизонтали»');
+  out.hasReliefRow = !!document.querySelector('#visibility-list [data-vis-kind="base"][data-vis-key="relief"]');
+  if (!out.hasReliefRow) fail('в «Видимости» нет строки «Отмывка рельефа»');
   else {
     row.click();
     await wait(120);

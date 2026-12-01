@@ -300,6 +300,7 @@
       this.climate = null;
       this._climColors = null;
       this._heightRamp = null;
+      this._reliefShade = null;
 
       // Оформление: текстуры и атмосфера. Цвета живут в palette.
       const A = window.AF && window.AF.Appearance;
@@ -310,7 +311,7 @@
       // в документе сессии и намеренно не попадают ни в `.wmap`, ни в историю.
       // Течения и экватор — диагностические слои: по умолчанию выключены,
       // иначе новая карта сразу покрыта стрелками и пунктиром.
-      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false, contours: false };
+      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false, contours: false, relief: false };
 
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
@@ -391,6 +392,7 @@
       this._climColors = null;
       this._heightRamp = null;
       this._contourField = null;
+      this._reliefShade = null;
       this._sstSmooth = null;
       this.buildClimateColors();
     }
@@ -437,6 +439,54 @@
       }
       this._contourField = { cl, data: a };
       return a;
+    }
+
+    /**
+     * Отмывка рельефа: освещённость склонов при свете с северо-запада.
+     * Считается по сглаженному полю высот (`contourField`), 0…255 на клетку
+     * климата, вода — нейтральные 128. Это картографическая отмывка, а не
+     * физическая тень: она нужна, чтобы рельеф читался там, где цвет высоты
+     * сам по себе плоский.
+     */
+    reliefShade() {
+      const cl = this.climate;
+      if (!cl || !cl.alt || !cl.land) return null;
+      if (this._reliefShade && this._reliefShade.cl === cl) return this._reliefShade.data;
+      const field = this.contourField();
+      if (!field) return null;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const land = cl.land;
+      const cell = cl.cell || 1;
+      const out = new Uint8Array(gw * gh);
+      // Свет: направление на источник (x вправо, y вниз), сверху слева.
+      const Lx = -0.55;
+      const Ly = -0.55;
+      const Lz = 0.63;
+      for (let y = 0; y < gh; y++) {
+        const y0 = y > 0 ? y - 1 : 0;
+        const y1 = y + 1 < gh ? y + 1 : gh - 1;
+        for (let x = 0; x < gw; x++) {
+          const i = y * gw + x;
+          if (!land[i]) {
+            out[i] = 128;
+            continue;
+          }
+          const x0 = x > 2 ? x - 2 : 0;
+          const x1 = x + 2 < gw ? x + 2 : gw - 1;
+          // Градиент в метрах на пиксель, с шагом 2 клетки: мелкие бугры
+          // рельефа при шаге 1 давали «творожные» пятна вместо склонов.
+          // Множитель 2.4 подобран так, чтобы обычный горный склон давал
+          // заметный перепад, а равнина — почти нет.
+          const gx = ((field[y * gw + x1] - field[y * gw + x0]) / Math.max(1, x1 - x0)) / cell * 2.4;
+          const gy = ((field[y1 * gw + x] - field[y0 * gw + x]) / Math.max(1, y1 - y0)) / cell * 2.4;
+          const len = Math.sqrt(gx * gx + gy * gy + 1);
+          const dot = (-gx * Lx - gy * Ly + Lz) / len;
+          out[i] = Math.round(clamp(dot, 0, 1) * 255);
+        }
+      }
+      this._reliefShade = { cl, data: out };
+      return out;
     }
 
     /**
@@ -929,7 +979,7 @@
       if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
       if (!flags) return;
       let relight = false;
-      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours']) {
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief']) {
         if (flags[key] === undefined) continue;
         const value = flags[key] !== false;
         // «Высоты» меняют не прозрачность, а палитру суши: цвета надо
@@ -1497,7 +1547,12 @@
       // Горизонтали: линии по высоте, отдельный вид. Шаг 250 м на близком
       // зуме и 1000 м на дальнем — иначе при отдалении линии сливаются в фон.
       const contourOn = vis.contours === true && !!(this.climate && this.climate.alt);
-      const clAlt = contourOn ? this.contourField() : null;
+      // Отмывка рельефа: свет с северо-запада по градиенту высоты. Это не
+      // тень от солнца в 3D, а картографическая отмывка: она даёт объём там,
+      // где цвет высоты сам по себе плоский.
+      const reliefOn = vis.relief === true && !!(this.climate && this.climate.alt);
+      const clAlt = contourOn || reliefOn ? this.contourField() : null;
+      const reliefField = reliefOn ? this.reliefShade() : null;
       const contourStep = stride > 3 ? 1000 : 250;
       const contourCol = c.contour || shade(c.landMid, -0.62);
       const climMaxX = Math.max(0, climGw - 1.002);
@@ -1847,7 +1902,7 @@
               let cw01 = 0;
               let cw11 = 0;
               let cBase = -1;
-              if (climCols || contourOn) {
+              if (climCols || contourOn || reliefOn) {
                 let u = x / climCell - 0.5;
                 let v = y / climCell - 0.5;
                 if (u < 0) u = 0;
@@ -1909,6 +1964,22 @@
                   lg0 += (contourCol[1] - lg0) * ca;
                   lb0 += (contourCol[2] - lb0) * ca;
                 }
+              }
+
+              // --- отмывка рельефа: склоны светлее или темнее по освещённости.
+              // Рисуется поверх цвета (и горизонталей), под зерном и текстурой.
+              if (reliefOn && cBase >= 0 && d > 0 && mask[i] > 127) {
+                const s = reliefField[cBase] * cw00 + reliefField[cBase + 1] * cw10 +
+                  reliefField[cBase + climGw] * cw01 + reliefField[cBase + climGw + 1] * cw11;
+                // Отмывка включается только в горах: на равнине она давала
+                // «облачные» пятна от мелких бугров рельефа.
+                const hh = clAlt[cBase] * cw00 + clAlt[cBase + 1] * cw10 +
+                  clAlt[cBase + climGw] * cw01 + clAlt[cBase + climGw + 1] * cw11;
+                const rise = clamp((hh - 200) / 700, 0, 1);
+                const k = 1 + (0.82 + 0.36 * (s / 255) - 1) * rise;
+                lr0 *= k;
+                lg0 *= k;
+                lb0 *= k;
               }
 
               // Зерно берётся от пикселя ВСЕЙ карты, а не от пикселя куска:
