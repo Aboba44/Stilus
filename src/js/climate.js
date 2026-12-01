@@ -24,6 +24,12 @@
 
   // Биомы. Числа лежат в данных (и потом в `.wmap`), поэтому порядок и значения
   // фиксированы: новые биомы добавляются в конец, старые не переезжают.
+  //
+  // Числа — не «красивая лестница», а измеренные пороги: на трёх мирах
+  // 1600×1000 (см. `scripts/tests/biomes.js`) сухая и холодная половина суши
+  // давала 60 % четырёх почти одинаковых оттенков. Пять классов 12…16 делят
+  // именно её: пустыня/полупустыня/степь/лесостепь/лес, а не добавляют ещё
+  // один оттенок рядом.
   const BIOME = {
     GLACIER: 0,
     TUNDRA: 1,
@@ -36,7 +42,12 @@
     TROPICAL_DRY: 8,
     DESERT: 9,
     RAINFOREST: 10,
-    ALPINE: 11
+    ALPINE: 11,
+    SEMI_DESERT: 12,   // полупустыня: 120–250 мм в умеренном поясе
+    WOODLAND: 13,      // лесостепь / редколесье: 500–800 мм
+    TEMPERATE_RAIN: 14, // умеренный дождевой лес: ≥ 1600 мм
+    MONTANE: 15,       // горный пояс: выше 1200 м, но не тундра и не ледник
+    DRY_FOREST: 16     // тропический листопадный лес: 900–1400 мм
   };
 
   const BIOME_LABELS = [
@@ -51,7 +62,12 @@
     'Сухой тропический лес',
     'Пустыня',
     'Тропический лес',
-    'Высокогорье'
+    'Высокогорье',
+    'Полупустыня',
+    'Лесостепь',
+    'Умеренный дождевой лес',
+    'Горный пояс',
+    'Тропический листопадный лес'
   ];
 
   // Постоянные модели. Все подобраны под земной зональный профиль (см.
@@ -87,6 +103,36 @@
   const PRECIP_SCALE = 110000; // доля влаги на клетку → мм/год
   const PRECIP_MAX = 4200;
 
+  // --- модель v2 (новые карты). Старые карты без `params.climate.v` считаются
+  // по v1 побитово, иначе при открытии у них поехали бы биомы.
+  //
+  // Что меняется:
+  //   • возврат влаги с суши (recycling) — главное: без него внутренность
+  //     материка упирается в ~300 мм независимо от широты;
+  //   • двумерный перенос: два прохода (сверху вниз и снизу вверх), поэтому
+  //     восточно-западные хребты дают тень, а полушария не расходятся;
+  //   • сильнее ITCZ и слабее штормовой пояс;
+  //   • seed-шум поясов — карты перестают быть линейкой;
+  //   • тепло греет и океан; влажность — это влага источника, а не множитель
+  //     готовых осадков.
+  const V2 = {
+    conv: 0.026,
+    convWidth: 14,
+    stormMax: 0.35,
+    stormWidth: 14,
+    recycleBase: 0.05,
+    recycleTropic: 0.72,
+    recycleTropicWidth: 18,
+    recycleMid: 0.28,
+    recycleMidLat: 48,
+    recycleMidWidth: 12,
+    evap: 0.003,
+    maxM: 1.6,
+    noiseLat: 7,     // ±° к широте пояса
+    noiseAmp: 0.18,  // ± доля осадков
+    noiseScale: 26   // клеток на крупное пятно
+  };
+
   // Течения. Ветер задаёт направление, поворот на 45° — дрейф Экмана,
   // вода несёт свою температуру (полулагранжево). Дальше море греет или
   // студит берег, и от этого зависят прибрежные пустыни.
@@ -103,6 +149,27 @@
     const x = clamp(t, 0, 1);
     return x * x * (3 - 2 * x);
   };
+
+  /** Детерминированный шум 2D: значения в узлах + билинейная интерполяция. */
+  function hash2(x, y, seed) {
+    let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 69069);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function valueNoise(x, y, seed) {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const xf = x - xi;
+    const yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf);
+    const v = yf * yf * (3 - 2 * yf);
+    const a = hash2(xi, yi, seed);
+    const b = hash2(xi + 1, yi, seed);
+    const c = hash2(xi, yi + 1, seed);
+    const d = hash2(xi + 1, yi + 1, seed);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
 
   function now() {
     return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
@@ -244,21 +311,21 @@
   }
 
   /** Нисходящий поток субтропиков: пустынный пояс на 25–30°, а не у моря. */
-  function subsidenceAt(a) {
-    const d = (a - SUB_LAT) / SUB_WIDTH;
-    return 1 - SUB_MAX * Math.exp(-d * d);
+  function subsidenceAt(a, max, width) {
+    const d = (a - SUB_LAT) / (width || SUB_WIDTH);
+    return 1 - (max == null ? SUB_MAX : max) * Math.exp(-d * d);
   }
 
   /** Пояс западных ветров: чуть больше осадков, чем даёт один перенос. */
-  function storminessAt(a) {
-    const d = (a - STORM_LAT) / STORM_WIDTH;
-    return 1 + STORM_MAX * Math.exp(-d * d);
+  function storminessAt(a, max, width) {
+    const d = (a - STORM_LAT) / (width || STORM_WIDTH);
+    return 1 + (max == null ? STORM_MAX : max) * Math.exp(-d * d);
   }
 
   /** Широтная температура воды: океан мягче суши, высоты у него нет. */
-  function seaTempAt(lat) {
+  function seaTempAt(lat, heat) {
     const a = Math.min(Math.abs(lat), 90) / 90;
-    return 27 - 40 * Math.pow(a, 1.1);
+    return 27 - 40 * Math.pow(a, 1.1) + (heat || 0);
   }
 
   /**
@@ -371,7 +438,7 @@
    * ближайшей клетке: для переноса этого достаточно, а билинейная выборка на
    * каждой клетке каждого шага стоила в разы дороже.
    */
-  function advectSst(land, gw, gh, equator, band, cur) {
+  function advectSst(land, gw, gh, equator, band, cur, heat) {
     const n = gw * gh;
     const water = [];
     for (let i = 0; i < n; i++) if (!land[i]) water.push(i);
@@ -380,7 +447,7 @@
     let next = new Float32Array(n);
     const target = new Float32Array(gh);
     for (let gy = 0; gy < gh; gy++) {
-      const t = seaTempAt(latitudeAt(gy, gh, equator, band));
+      const t = seaTempAt(latitudeAt(gy, gh, equator, band), heat);
       target[gy] = t;
       sst.fill(t, gy * gw, gy * gw + gw);
     }
@@ -427,26 +494,188 @@
 
   /**
    * Биом по среднегодовой температуре, осадкам и высоте.
-   * Высокогорье проверяется первым: на 3 км даже в тропиках не лес.
+   *
+   * Порядок проверок — не произвольный: он задаёт, кто кого перебивает.
+   *   1. ледник и высокогорье — это высота/холод, они главнее любого пояса;
+   *   2. горный пояс — высота выше 1200 м, но только там, где не тундра:
+   *      иначе горы съели бы тайгу и холодные степи;
+   *   3. дальше — широтный пояс по (T, P).
+   *
+   * Границы подобраны по распределению суши (доли — в `scripts/tests/biomes.js`):
+   * сухой пояс шириной 27° иначе отдавал половину континента четырём похожим
+   * оттенкам. Полупустыня и лесостепь — не «ещё цвета», а разрывы в порогах:
+   * раньше 120–250 мм и 500–800 мм попадали в соседний класс целиком.
    */
   function classify(temp, precip, altM) {
-    if (altM > 2800 && temp < 6) return BIOME.ALPINE;
     if (temp < -10) return BIOME.GLACIER;
+    if (altM > 2800) return BIOME.ALPINE;
     if (temp < 0) return BIOME.TUNDRA;
+    if (altM > 1200 && temp >= 8) return BIOME.MONTANE;
     if (temp < 8) {
       if (precip >= 400) return BIOME.TAIGA;
       if (precip >= 200) return BIOME.COLD_STEPPE;
       return BIOME.COLD_DESERT;
     }
     if (temp < 20) {
+      if (precip >= 1600) return BIOME.TEMPERATE_RAIN;
       if (precip >= 800) return BIOME.FOREST;
+      if (precip >= 500) return BIOME.WOODLAND;
       if (precip >= 250) return BIOME.STEPPE;
+      if (precip >= 120) return BIOME.SEMI_DESERT;
       return BIOME.COLD_DESERT;
     }
     if (precip >= 1400) return BIOME.RAINFOREST;
+    if (precip >= 900) return BIOME.DRY_FOREST;
     if (precip >= 600) return BIOME.SAVANNA;
     if (precip >= 350) return BIOME.TROPICAL_DRY;
     return BIOME.DESERT;
+  }
+
+  /**
+   * Возврат влаги с суши: доля дождя, которая испаряется обратно. Это не
+   * «поправка на красоту», а замена постоянного EVAP: в тропиках лес возвращает
+   * большую часть дождя, в субтропиках — почти ничего, поэтому экватор
+   * остаётся влажным, а пустынный пояс сухим.
+   */
+  function recycleAt(lat) {
+    const a = Math.min(Math.abs(lat), 90);
+    const trop = Math.exp(-(a * a) / (V2.recycleTropicWidth * V2.recycleTropicWidth));
+    const d = (a - V2.recycleMidLat) / V2.recycleMidWidth;
+    const mid = Math.exp(-d * d);
+    return clamp(V2.recycleBase + V2.recycleTropic * trop + V2.recycleMid * mid, 0, 0.94);
+  }
+
+  /**
+   * Прибрежная поправка температуры для v2. Отдельным проходом, потому что
+   * влага потом считается двумя свипами, а температура должна быть одна.
+   */
+  function coastTempsV2(land, sst, temp, gw, gh, equator, band, heat) {
+    for (let gy = 0; gy < gh; gy++) {
+      const lat = latitudeAt(gy, gh, equator, band);
+      const a = Math.abs(lat);
+      const dir = zonalWind(a) >= 0 ? 1 : -1;
+      const seaTarget = seaTempAt(lat, heat);
+      let lastAnom = 0;
+      let inland = 0;
+      for (let k = 0; k < gw; k++) {
+        const gx = dir > 0 ? k : gw - 1 - k;
+        const i = gy * gw + gx;
+        if (!land[i]) {
+          lastAnom = sst ? sst[i] - seaTarget : 0;
+          inland = 0;
+          continue;
+        }
+        inland++;
+        if (lastAnom !== 0) {
+          const decay = Math.exp(-inland / COAST_DECAY_CELLS);
+          temp[i] += lastAnom * COAST_K * decay;
+        }
+      }
+    }
+  }
+
+  /**
+   * Влага v2: два строковых свипа (сверху вниз и снизу вверх). Каждый свип
+   * несёт влагу по зональному ветру и подмешивает её из уже пройденной строки;
+   * вдобавок орография считается и по меридиональному ветру, поэтому хребет
+   * поперёк ветра тоже даёт дождь и тень. Результаты двух свипов усредняются:
+   * так снимается односторонний снос, из-за которого север и юг расходились.
+   */
+  function buildMoistureV2(opts) {
+    const { land, elev, sst, gw, gh, seed, equator, band, heat, wet } = opts;
+    const n = gw * gh;
+    const pA = new Float32Array(n);
+    const mA = new Float32Array(n);
+    const pB = new Float32Array(n);
+    const mB = new Float32Array(n);
+    const seaTargetByRow = new Float32Array(gh);
+
+    for (let gy = 0; gy < gh; gy++) {
+      seaTargetByRow[gy] = seaTempAt(latitudeAt(gy, gh, equator, band), heat);
+    }
+
+    function sweep(dirY, outP, outM) {
+      const yStart = dirY > 0 ? 0 : gh - 1;
+      const yEnd = dirY > 0 ? gh : -1;
+      for (let gy = yStart; gy !== yEnd; gy += dirY) {
+        const lat = latitudeAt(gy, gh, equator, band);
+        const a = Math.abs(lat);
+        const sign = lat >= 0 ? 1 : -1;
+        const dir = zonalWind(a) >= 0 ? 1 : -1;
+        const v = meridionalWind(a, sign);
+        const seaTarget = seaTargetByRow[gy];
+        const xStart = dir > 0 ? 0 : gw - 1;
+        const xEnd = dir > 0 ? gw : -1;
+        let m = 1;
+        let prevE = -1;
+        let lastAnom = 0;
+        let inland = 0;
+        for (let gx = xStart; gx !== xEnd; gx += dir) {
+          const i = gy * gw + gx;
+          // Перенос из уже пройденной строки (северной при dirY=+1, южной
+          // при dirY=-1). На краю листа влага входит с моря.
+          const yUp = gy - dirY;
+          const cross = yUp >= 0 && yUp < gh ? outM[i - dirY * gw] : m;
+          // Меридиональный ветер задаёт, насколько сильно строка берёт влагу
+          // у соседней: без этого хребет поперёк ветра почти не даёт тени.
+          const crossMix = CROSS_MIX + 0.45 * Math.abs(v);
+          m = m * (1 - crossMix) + cross * crossMix;
+          const e = elev[i];
+          if (!land[i]) {
+            const capSea = capacityAt(sst ? sst[i] : seaTarget);
+            m = clamp(capSea * wet, 0.12, V2.maxM);
+            outM[i] = m;
+            outP[i] = Math.min(PRECIP_MAX, OCEAN_COND * capSea * PRECIP_SCALE);
+            lastAnom = sst ? sst[i] - seaTarget : 0;
+            inland = 0;
+            prevE = -1;
+            continue;
+          }
+          inland++;
+          const decay = Math.exp(-inland / COAST_DECAY_CELLS);
+          let damp = 1;
+          if (lastAnom < 0) damp = 1 - 0.8 * clamp(-lastAnom / 8, 0, 1) * decay;
+          else if (lastAnom > 0) damp = 1 + 0.25 * clamp(lastAnom / 8, 0, 1) * decay;
+          // Шум поясов: не двигает средние, но ломает горизонтальную линейку.
+          const n1 = valueNoise(gx / V2.noiseScale, gy / V2.noiseScale, seed);
+          const n2 = valueNoise(gx / 11, gy / 11, seed + 17);
+          const latJ = clamp(lat + (n1 - 0.5) * 2 * V2.noiseLat, -90, 90);
+          const aJ = Math.abs(latJ);
+          const belt = subsidenceAt(aJ, SUB_MAX, SUB_WIDTH)
+            * storminessAt(aJ, V2.stormMax, V2.stormWidth)
+            * (1 + (n2 - 0.5) * 2 * V2.noiseAmp);
+          const conv = V2.conv * Math.exp(-(latJ * latJ) / (V2.convWidth * V2.convWidth));
+          // Подъём по зональному ветру (как в v1) и по меридиональному.
+          const riseX = prevE > 0 && e > prevE ? e - prevE : 0;
+          let riseY = 0;
+          if (dirY > 0 && v > 0 && gy > 0) {
+            const up = elev[i - gw];
+            if (up > 0 && e > up) riseY = e - up;
+          } else if (dirY < 0 && v < 0 && gy + 1 < gh) {
+            const up = elev[i + gw];
+            if (up > 0 && e > up) riseY = e - up;
+          }
+          const rise = riseX + riseY * Math.abs(v);
+          const cond = Math.min(0.6, (BASE_COND + conv + Math.min(ORO_MAX, rise * ORO_K)) * belt) * damp;
+          const rain = m * cond;
+          const recycle = recycleAt(latJ);
+          m = Math.min(V2.maxM, Math.max(0, m - rain) * LAND_LEAK + V2.evap * wet + rain * recycle);
+          outM[i] = m;
+          outP[i] = Math.min(PRECIP_MAX, rain * PRECIP_SCALE);
+          prevE = e;
+        }
+      }
+    }
+
+    sweep(1, pA, mA);
+    sweep(-1, pB, mB);
+    const precip = new Float32Array(n);
+    const moist = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      precip[i] = (pA[i] + pB[i]) * 0.5;
+      moist[i] = (mA[i] + mB[i]) * 0.5;
+    }
+    return { precip, moist };
   }
 
   /**
@@ -454,7 +683,7 @@
    *
    * @param {{cell:number, gw:number, gh:number, land:Uint8Array,
    *          elev:ArrayLike<number>, seed?:number,
-   *          params?:{equator?:number,heat?:number,wet?:number}}} opts
+   *          params?:{equator?:number,heat?:number,wet?:number,v?:number}}} opts
    * @returns {object} поля на сетке + статистика по поясам
    */
   function build(opts) {
@@ -470,6 +699,8 @@
     const band = clamp(num(p.band, 1), 0.4, 2.5);
     const heat = clamp(num(p.heat, 0), -10, 10);
     const wet = clamp(num(p.wet, 1), 0.4, 1.8);
+    // Нет `v` — старая карта, считаем v1 побитово. Новые карты пишут v: 2.
+    const version = Number(p.v) === 2 ? 2 : 1;
 
     const n = gw * gh;
     // Всё — «на клетку», а не «на пиксель»: сетка климата растёт вместе с
@@ -515,10 +746,29 @@
     let sst = null;
     if (oceanCells > n * 0.01) {
       currents = buildCurrents(land, gw, gh, equator, band);
-      sst = advectSst(land, gw, gh, equator, band, currents);
+      sst = advectSst(land, gw, gh, equator, band, currents, version === 2 ? heat : 0);
     }
 
-    // --- влага: строчный проход по зональному ветру.
+    // --- влага.
+    // v2: возврат влаги + два свипа + шум поясов. v1: прежний строчный проход
+    // без recycling — старые карты должны открываться побитово как раньше.
+    if (version === 2) {
+      coastTempsV2(land, sst, temp, gw, gh, equator, band, heat);
+      const mm = buildMoistureV2({
+        land,
+        elev,
+        sst,
+        gw,
+        gh,
+        seed,
+        equator,
+        band,
+        heat,
+        wet
+      });
+      precip.set(mm.precip);
+      moist.set(mm.moist);
+    } else {
     // Океан — источник, суша теряет влагу на дождь. Воздух входит с края
     // листа влажным: лист — весь мир, за его краем «ещё океан».
     // Тут же считается прибрежная поправка температуры: воздух приходит с
@@ -575,6 +825,7 @@
         precip[i] = Math.min(PRECIP_MAX, rain * precipScale * wet);
         prevE = e;
       }
+    }
     }
 
     // --- биомы
@@ -633,7 +884,7 @@
     }
 
     return {
-      version: 1,
+      version,
       cell,
       gw,
       gh,
@@ -714,6 +965,7 @@
     temperatureAt,
     altitudeOf,
     BIOME,
-    BIOME_LABELS
+    BIOME_LABELS,
+    MAX_ALT
   };
 })();

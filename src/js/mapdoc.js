@@ -13,6 +13,89 @@
   const INV = 1 / 255;
   const INF = 1e9;
 
+  // ---------------------------------------------------------- оттенки биомов
+
+  /**
+   * Цвета биомов в порядке `Climate.BIOME` (climate.js). Лежат на уровне
+   * модуля, а не внутри `buildClimateColors`, чтобы `scripts/tests/biomes.js`
+   * мог проверить различимость пар, не собирая карту.
+   *
+   * Порядок: ледник, тундра, тайга, холодная степь, умеренный лес, степь,
+   * холодная пустыня, саванна, сухой тропик, пустыня, тропический лес,
+   * высокогорье, полупустыня, лесостепь, умеренный дождевой лес, горный пояс,
+   * тропический листопадный лес.
+   *
+   * Сухие биомы разведены по цвету специально: степь — оливковая, холодная
+   * пустыня — серая, пустыня — песочная, полупустыня — коричневая. Иначе
+   * половина суши превращается в одно бежевое пятно. Новые классы — свои
+   * оттенки, а не «на полтона темнее соседа»: горный пояс серо-зелёный, его
+   * видно и без треугольников.
+   */
+  const BIOME_TINTS = [
+    [242, 246, 250], // ледник
+    [160, 180, 182], // тундра
+    [70, 110, 96],   // тайга
+    [172, 178, 120], // холодная степь
+    [96, 150, 72],   // умеренный лес
+    [204, 198, 104], // степь
+    [196, 186, 176], // холодная пустыня
+    [224, 192, 72],  // саванна
+    [148, 140, 60],  // сухой тропический лес
+    [236, 204, 150], // пустыня
+    [46, 96, 50],    // тропический лес
+    [138, 126, 116], // высокогорье
+    [188, 148, 104], // полупустыня
+    [144, 186, 92],  // лесостепь
+    [46, 140, 118],  // умеренный дождевой лес
+    [98, 126, 124],  // горный пояс
+    [120, 176, 68]   // тропический листопадный лес
+  ];
+
+  // ------------------------------------------------------- гипсометрическая шкала
+
+  /**
+   * Режим «Высоты»: суша красится высотой, а не биомом. Шкала непрерывная,
+   * и это важно: рельеф вогнутый (половина суши ниже 25 м, p90 = 788 м), и
+   * ступени в абсолютных метрах дали бы 75 % карты одним цветом. Поэтому
+   * положение на шкале — это **доля суши ниже**, а не метры: полосы всегда
+   * дают полный контраст, а легенда показывает, каким метрам это отвечает.
+   *
+   * Якоря — от низины к высокогорью; цвет между ними смешивается.
+   */
+  const HEIGHT_RAMP = [
+    [116, 156, 94],  // низина
+    [160, 182, 104], // равнина
+    [204, 194, 122], // холмы
+    [198, 166, 112], // предгорья
+    [164, 134, 110], // горы
+    [212, 208, 200]  // высокогорье
+  ];
+
+  /** Сколько подписей у легенды высот. */
+  const HEIGHT_TICKS = 4;
+
+  /**
+   * Метры на делениях легенды (последнее — верх шкалы). Не равные шаги:
+   * рельеф вогнутый (половина суши ниже 25 м), и на линейной шкале 75 % карты
+   * оказалось бы в первом цвете. Поэтому положение на шкале — корень из
+   * высоты, а подписи — «круглые» метры там, где это читается.
+   */
+  const HEIGHT_TICK_M = [0, 400, 1400];
+
+  function heightRampColor(t) {
+    const last = HEIGHT_RAMP.length - 1;
+    const x = clamp(t, 0, 1) * last;
+    const i = Math.min(last - 1, Math.floor(x));
+    const f = x - i;
+    const a = HEIGHT_RAMP[i];
+    const b = HEIGHT_RAMP[i + 1];
+    return [
+      a[0] + (b[0] - a[0]) * f,
+      a[1] + (b[1] - a[1]) * f,
+      a[2] + (b[2] - a[2]) * f
+    ];
+  }
+
   // ------------------------------------------------------------------ шум
 
   function hash2(ix, iy, seed) {
@@ -216,6 +299,7 @@
       // билинейно — поэтому на стыке тайлов нет ни шва, ни квадратов сетки.
       this.climate = null;
       this._climColors = null;
+      this._heightRamp = null;
 
       // Оформление: текстуры и атмосфера. Цвета живут в palette.
       const A = window.AF && window.AF.Appearance;
@@ -224,7 +308,9 @@
 
       // Видимость базовых слоёв — это вид, а не данные. Флаги живут только
       // в документе сессии и намеренно не попадают ни в `.wmap`, ни в историю.
-      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: true, ice: true, equator: true };
+      // Течения и экватор — диагностические слои: по умолчанию выключены,
+      // иначе новая карта сразу покрыта стрелками и пунктиром.
+      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false };
 
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
@@ -303,8 +389,51 @@
     setClimate(climate) {
       this.climate = climate || null;
       this._climColors = null;
+      this._heightRamp = null;
       this._sstSmooth = null;
       this.buildClimateColors();
+    }
+
+    /**
+     * Шкала высот для режима «Высоты»: LUT «номер корзины высоты → цвет» и
+     * подписи легенды.
+     *
+     * Положение на шкале — корень из высоты, а не сама высота: рельеф вогнутый
+     * (половина суши ниже 25 м, p90 = 788 м), и линейная шкала отдала бы 75 %
+     * карты первому цвету. Корень растягивает низины, где и стоит почти всё,
+     * и оставляет место хребтам; подписи легенды — настоящие метры.
+     *
+     * Считается один раз на климат: 256 корзин, проход по клеткам — единицы
+     * миллисекунд, а в пиксельном цикле остаётся одна выборка из LUT.
+     */
+    heightRamp() {
+      const cl = this.climate;
+      if (!cl || !cl.alt || !cl.land) return null;
+      if (this._heightRamp && this._heightRamp.cl === cl) return this._heightRamp.data;
+      const F = window.AF && window.AF.Climate;
+      const max = (F && F.MAX_ALT) || 3200;
+      const BINS = 256;
+      const binOf = (a) => {
+        const k = Math.round(((a > 0 ? a : 0) / max) * (BINS - 1));
+        return k < 0 ? 0 : k > BINS - 1 ? BINS - 1 : k;
+      };
+      // Цвет корзины: корень из высоты.
+      const lut = new Uint8ClampedArray(BINS * 3);
+      for (let k = 0; k < BINS; k++) {
+        const c = heightRampColor(Math.sqrt(k / (BINS - 1)));
+        lut[k * 3] = c[0];
+        lut[k * 3 + 1] = c[1];
+        lut[k * 3 + 2] = c[2];
+      }
+      // Подписи: круглые метры, цвет — тот же, что у корзины с этой высотой.
+      const stops = HEIGHT_TICK_M.map((m) => {
+        const f = Math.sqrt(clamp(m / max, 0, 1));
+        return { f, m, rgb: heightRampColor(f) };
+      });
+      stops.push({ f: 1, m: max, rgb: heightRampColor(1) });
+      const data = { lut, binOf, stops, max };
+      this._heightRamp = { cl, data };
+      return data;
     }
 
     /**
@@ -367,7 +496,9 @@
      *
      * Порядок оттенков обязан совпадать с `Climate.BIOME` (climate.js):
      * ледник, тундра, тайга, холодная степь, умеренный лес, степь, холодная
-     * пустыня, саванна, сухой тропик, пустыня, тропический лес, высокогорье.
+     * пустыня, саванна, сухой тропик, пустыня, тропический лес, высокогорье,
+     * полупустыня, лесостепь, умеренный дождевой лес, горный пояс,
+     * тропический листопадный лес.
      */
     buildClimateColors() {
       const cl = this.climate;
@@ -379,33 +510,25 @@
       const land = c.landMid;
       const n = cl.gw * cl.gh;
       const out = new Uint8Array(n * 3);
-
-      const sand = [232, 213, 166];
-      const snow = [238, 243, 248];
-      const rock = [150, 142, 132];
-      const jungle = [86, 120, 74];
-      const taiga = [110, 133, 116];
-      const tundra = [181, 190, 176];
-      const steppe = [201, 193, 140];
-      const coldSteppe = [196, 190, 148];
-      const savanna = [186, 180, 105];
-      const dryTropic = [150, 158, 95];
-      const forest = [128, 152, 96];
-      const coldDesert = [214, 199, 166];
-      // Порядок — как в `Climate.BIOME`: ледник, тундра, тайга, холодная степь,
-      // умеренный лес, степь, холодная пустыня, саванна, сухой тропик, пустыня,
-      // тропический лес, высокогорье.
-      const tints = [snow, tundra, taiga, coldSteppe, forest, steppe, coldDesert, savanna, dryTropic, sand, jungle, rock];
+      const tints = BIOME_TINTS;
+      // Снег красится тем же белым, что ледник: отдельного цвета у него нет.
+      const snow = BIOME_TINTS[0];
+      // Режим «Высоты»: суша по высоте, а не по биому. Слой вида.
+      const byHeight = !!(this.visibility && this.visibility.heights === true);
+      const ramp = byHeight ? this.heightRamp() : null;
 
       // Сила цвета: у пергамента и туши своя — иначе физическая карта
       // перекрашивает стиль. Значение из параметров карты важнее.
-      const byStyle = { parchment: 0.5, emerald: 0.62, ash: 0.38, ink: 0.22 };
+      const byStyle = { parchment: 0.55, emerald: 0.68, ash: 0.42, ink: 0.24 };
       const pal = this.palette || {};
       let strength = cl.strength;
       if (!Number.isFinite(strength)) {
         strength = byStyle[pal.id] != null ? byStyle[pal.id] : 0.4;
       }
       strength = clamp(strength, 0, 1);
+      // Режим высот — физическая карта, а не стилизация: у палитры свой
+      // «мягкий» коэффициент, но с ним шкала высот читается как один цвет.
+      const heightStrength = Math.max(strength, 0.8);
 
       for (let i = 0; i < n; i++) {
         let r = land[0];
@@ -414,6 +537,16 @@
         // Вода биома не имеет: заливка нейтральная, иначе вдоль всего берега
         // появилась бы белая кайма от «ледника» по умолчанию.
         if (cl.land && cl.land[i]) {
+          if (ramp) {
+            const k = ramp.binOf(cl.alt[i]) * 3;
+            const tr = ramp.lut[k];
+            const tg = ramp.lut[k + 1];
+            const tb = ramp.lut[k + 2];
+            out[i * 3] = land[0] + (tr - land[0]) * heightStrength;
+            out[i * 3 + 1] = land[1] + (tg - land[1]) * heightStrength;
+            out[i * 3 + 2] = land[2] + (tb - land[2]) * heightStrength;
+            continue;
+          }
           const t = tints[cl.biome[i]] || tints[0];
           // Мягкая кромка: у самого порога цвет берётся как среднее между
           // «этим» биомом и тем, что был бы при сдвиге температуры и осадков.
@@ -436,15 +569,6 @@
           r = land[0] + (tr - land[0]) * strength;
           g = land[1] + (tg - land[1]) * strength;
           b = land[2] + (tb - land[2]) * strength;
-          // снег от температуры: высокий хребет белый даже у экватора. Порог
-          // −6 °C, а не 0: рельеф генератора — купол, и при мягком пороге
-          // белым становился бы весь центр каждого материка.
-          const icy = clamp((-cl.temp[i] - 6) / 10, 0, 1);
-          if (icy > 0) {
-            r += (snow[0] - r) * icy;
-            g += (snow[1] - g) * icy;
-            b += (snow[2] - b) * icy;
-          }
         }
         out[i * 3] = r;
         out[i * 3 + 1] = g;
@@ -455,6 +579,41 @@
       // сетку ЦВЕТОВ (а не классов): кромки становятся мягкими, а где именно
       // проходит граница пояса — не меняется.
       blurRgb(out, cl.gw, cl.gh, 4);
+
+      // Снег — ПОСЛЕ размытия и отдельным проходом. Раньше он мешался в тот же
+      // цвет с порогом −6 °C и шириной 10 °C: белое пятно расползалось на
+      // сотню пикселей и накрывало реки и предгорья. Теперь у снега своя
+      // граница: порог −6 °C, переход 1.2 °C, а сама граница гуляет шумом
+      // (±3 °C на 250 px и ±1 °C на 50 px) — иначе на равнине она шла бы
+      // линейкой по широте, как когда-то кромка морского льда.
+      {
+        const gw = cl.gw;
+        const gh = cl.gh;
+        const cell = cl.cell;
+        const seed = this.seed | 0;
+        const n = gw * gh;
+        for (let i = 0; i < n; i++) {
+          if (!(cl.land && cl.land[i])) continue;
+          const gx = i % gw;
+          const gy = (i / gw) | 0;
+          const wx = gx * cell;
+          const wy = gy * cell;
+          // одна октава шума: вторая (50 px) почти не меняла границу, но
+          // стоила ещё один вызов шума на клетку
+          const snowT = -6 + (noise2(wx * 0.004, wy * 0.004, seed + 211) - 0.5) * 6;
+          const icy = clamp((snowT - cl.temp[i]) / 0.35, 0, 1);
+          if (icy <= 0) continue;
+          out[i * 3] += (snow[0] - out[i * 3]) * icy;
+          out[i * 3 + 1] += (snow[1] - out[i * 3 + 1]) * icy;
+          out[i * 3 + 2] += (snow[2] - out[i * 3 + 2]) * icy;
+          // снег не должен быть залитой белой плитой: тот же шум, что двигает
+          // границу, даёт неровность поверхности
+          const lift = (snowT + 6) * 2 * icy;
+          out[i * 3] += lift;
+          out[i * 3 + 1] += lift;
+          out[i * 3 + 2] += lift;
+        }
+      }
       this._climColors = out;
       this._climCell = cl.cell;
       this._climGw = cl.gw;
@@ -724,9 +883,16 @@
     setVisibility(flags) {
       if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
       if (!flags) return;
-      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator']) {
-        if (flags[key] !== undefined) this.visibility[key] = flags[key] !== false;
+      let relight = false;
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights']) {
+        if (flags[key] === undefined) continue;
+        const value = flags[key] !== false;
+        // «Высоты» меняют не прозрачность, а палитру суши: цвета надо
+        // пересобрать, иначе переключение ничего не покажет.
+        if (key === 'heights' && this.visibility.heights !== value) relight = true;
+        this.visibility[key] = value;
       }
+      if (relight && this.climate) this.buildClimateColors();
     }
 
     /**
@@ -756,7 +922,7 @@
       const cell = cl.cell;
       // Шаг стрелок в экранных пикселях: при сильном отдалении реже, чтобы
       // море не превращалось в частокол.
-      const stepOut = stride > 6 ? 56 : stride > 2 ? 48 : 40;
+      const stepOut = stride > 6 ? 96 : stride > 2 ? 84 : 72;
       const step = stepOut * stride;
       const gx0 = Math.floor(wx0 / step) * step;
       const gy0 = Math.floor(wy0 / step) * step;
@@ -803,9 +969,11 @@
           // под паковым льдом стрелки не рисуем: в атласе их там нет
           if (sst[i] < -3.2) continue;
           const lat = F.latitudeAt(gy, gh, cl.equator);
-          const anom = sst[i] - F.seaTempAt(lat);
+          // В v1 тепло не доходило до воды, поэтому для старых карт его тут нет.
+          const seaHeat = cl.version === 2 ? cl.heat : 0;
+          const anom = sst[i] - F.seaTempAt(lat, seaHeat);
           const col = anom >= 0 ? c.currentWarm : c.currentCold;
-          const alpha = 0.5;
+          const alpha = 0.42;
           const px = Math.round((wx - wx0) / stride);
           const py = Math.round((wy - wy0) / stride);
           const len = Math.max(9, Math.min(22, Math.round(9 + mag * 10)));
@@ -845,7 +1013,16 @@
       const tCell = cl ? cl.cell : 1;
       const tGw = cl ? cl.gw : 0;
       const tGh = cl ? cl.gh : 0;
-      const iceRiverCol = c.ice || c.river;
+      // Замёрзшая река — не белая нитка на белом снегу: чистый цвет льда почти
+      // совпадает со снегом, и линия пропадала. Подмешиваем воду — русло
+      // остаётся тёмным и читается даже в снеговом поле.
+      const iceRiverCol = c.ice && c.river
+        ? [
+          c.ice[0] * 0.6 + c.river[0] * 0.4,
+          c.ice[1] * 0.6 + c.river[1] * 0.4,
+          c.ice[2] * 0.6 + c.river[2] * 0.4
+        ]
+        : (c.ice || c.river);
       const iceOn2 = !this.visibility || this.visibility.ice !== false;
       const isFrozen = (river) => {
         if (!tempF || !iceOn2) return false;
@@ -1251,6 +1428,12 @@
       const seaWarm = c.seaWarm;
       const seaCold = c.seaCold;
       const iceCol = c.ice;
+      // Борт кромки — тот же лёд, подмешанный к белому.
+      const iceRim = [
+        Math.min(255, iceCol[0] * 0.35 + 165),
+        Math.min(255, iceCol[1] * 0.35 + 165),
+        Math.min(255, iceCol[2] * 0.35 + 165)
+      ];
 
       const riverCol = c.river;
 
@@ -1328,6 +1511,22 @@
             (noise2(wx * 0.011 + 31.7, wy * 0.011 - 12.3, seed + 11) - 0.5) * 8;
         }
       }
+      // Кромка пакового льда: своё поле шума. Рябь воды для этого не годится —
+      // её амплитуда двигала границу на считанные пиксели, и кромка шла
+      // линейкой по изотерме. Три октавы в мировых координатах дают заливы и
+      // мысы в сотни пикселей, шаг сетки тот же (4 px), поэтому выборка дешёвая.
+      if (!this._iceBuf || this._iceBuf.length < wnNeed) this._iceBuf = new Float32Array(wnNeed);
+      const iceNoise = this._iceBuf;
+      for (let gy = 0; gy < nGh; gy++) {
+        const wy = (nGy0 + gy) * NF;
+        for (let gx = 0; gx < nGw; gx++) {
+          const wx = (nGx0 + gx) * NF;
+          iceNoise[gy * nGw + gx] =
+            (noise2(wx * 0.0016, wy * 0.0016, seed + 41) - 0.5) * 3.0 +
+            (noise2(wx * 0.0047 + 17.3, wy * 0.0047 - 9.1, seed + 53) - 0.5) * 1.65 +
+            (noise2(wx * 0.0156 - 5.7, wy * 0.0156 + 22.9, seed + 67) - 0.5) * 0.83;
+        }
+      }
       const nMaxGx = nGw - 2;
       const nMaxGy = nGh - 2;
 
@@ -1373,6 +1572,7 @@
           // растягивает светлую часть градиента, не трогая глубину.
           // шум ряби (шаг 4 px) переиспользуется кромкой льда ниже
           let rippleN = 0;
+          let iceN = 0;
           let depth = -d * shoreInv;
           depth = depth < 0 ? 0 : depth > 1 ? 1 : depth;
           depth = depth * Math.sqrt(depth);
@@ -1429,6 +1629,8 @@
             const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
               (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;
             rippleN = wn;
+            iceN = (iceNoise[nk] * (1 - ntx) + iceNoise[nk + 1] * ntx) * (1 - nty) +
+              (iceNoise[nk2] * (1 - ntx) + iceNoise[nk2 + 1] * ntx) * nty;
             const ws = wn * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
             r += ws;
             g += ws;
@@ -1438,7 +1640,12 @@
           // --- море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов
           if (sstArr && d < 0) {
             let tx = x / sstCell - 0.5;
-            let ty = y / sstCell - 0.5;
+            // Кромка льда: сдвигаем саму выборку температуры по вертикали на
+            // шум (до ±90 px). Иначе шум даёт смещение в градусах, и там, где
+            // изотерма крутая (у южного берега), кромка всё равно шла
+            // линейкой: смещение в пикселях зависит от градиента. Сдвиг
+            // выборки не зависит — кромка гуляет везде одинаково.
+            let ty = (y + iceN * 46) / sstCell - 0.5;
             if (tx < 0) tx = 0;
             else if (tx > sstMaxX) tx = sstMaxX;
             if (ty < 0) ty = 0;
@@ -1478,26 +1685,66 @@
               g += (seaCold[1] - g) * coldK;
               b += (seaCold[2] - b) * coldK;
             }
-            // лёд: от −1.6 °C (около 72° широты) до −8 °C (около 84°) — сплошной.
-            // Кромка берёт готовый шум ряби (сетка 4 px), поэтому она рваная,
-            // но мелкая: своей решётки не заводим — на крупном зуме она давала
-            // квадраты.
+            // лёд: от −1.6 °C (кромка) до −8 °C (сплошной). Границу ведёт не
+            // изотерма, а поле шума в мировых координатах (±3.5 °C): иначе
+            // кромка шла линейкой по широте. Плита остаётся плитой — кромка
+            // резкая, — а перед ней в воду выходят отдельные льдины.
             let iceK = iceOn ? (-1.6 - iceT) / 6.4 : 0;
-            if (iceK > 0) {
-              if (iceK > 1) iceK = 1;
-              let nv = rippleN / 26 + 0.5;
-              if (nv < 0) nv = 0;
-              else if (nv > 1) nv = 1;
-              let edge = clamp((iceK - 0.25) * 2 + (nv - 0.5) * 1.5, 0, 1);
-              // Паковый лёд — плита, а не туман: у порога 0.5 кромка
-              // стягивается в узкую полосу, поэтому лёд сплошной, а граница
-              // остаётся рваной от шума.
-              edge = clamp((edge - 0.5) * 5 + 0.5, 0, 1);
-              if (edge > 0.01) {
-                const k3 = edge * 0.94;
-                r += (iceCol[0] - r) * k3;
-                g += (iceCol[1] - g) * k3;
-                b += (iceCol[2] - b) * k3;
+            // Полосу берём шире порога −1.6 °C, но не теплее нуля: льдины
+            // заходят в воду на десятки пикселей, иначе им негде оторваться
+            // от плиты, а в тёплой воде льда быть не должно.
+            if (iceOn && iceK > -0.3) {
+              // мелкая рябь поверх крупного сдвига выборки: ±0.1 в единицах
+              // iceK — это единицы пикселей, только чтобы кромка не была
+              // гладкой линией
+              const k = iceK - 0.5 + iceN * 0.1; // 0 — линия кромки
+              // Полоса шире плиты: льдины уходят в воду на десятки пикселей,
+              // иначе им негде быть — они срезаются о край плиты.
+              if (k > -0.9) {
+                // плита: мягкая только на 1–2 px, иначе лёд расплывается в туман;
+                // ступень 0.5 стягивает кромку ещё сильнее — там, где шум почти
+                // гасит перепад температур, иначе получилась бы плёнка
+                let plate = clamp(k / 0.01 + 0.5, 0, 1);
+                plate = plate * plate * (3 - 2 * plate);
+                plate = clamp((plate - 0.5) * 3 + 0.5, 0, 1);
+                // льдины — только за кромкой, отдельными пятнами: у самой плиты
+                // они слились бы с ней и превратили кромку в кляксу. Пятна
+                // 5–15 px, гуще у плиты, реже к открытой воде.
+                let floe = 0;
+                if (k < -0.04 && k > -0.75) {
+                  // свой шум на пиксель только в узкой полосе у кромки:
+                  // на готовой сетке 4 px пятна получаются угловатыми
+                  const f1 = noise2(x * 0.05 + 3.1, y * 0.05 - 8.4, seed + 97);
+                  const f2 = noise2(x * 0.11 - 5.2, y * 0.11 + 11.9, seed + 109);
+                  const fv = f1 * 0.7 + f2 * 0.3;
+                  const thr = 0.62 + (-0.04 - k) * 0.15;
+                  floe = clamp((fv - thr) / 0.02, 0, 1);
+                }
+                const conc = floe > plate ? floe : plate;
+                if (conc > 0.01) {
+                  // Плита однородная по толщине: раньше у кромки был градиент
+                  // «тонкого льда» на 25 px, и на юге, где льда много, кромка
+                  // снова читалась туманом. Толщина — не градиент, её показывают
+                  // борт и трещины.
+                  const k3 = conc * 0.94;
+                  r += (iceCol[0] - r) * k3;
+                  g += (iceCol[1] - g) * k3;
+                  b += (iceCol[2] - b) * k3;
+                  // светлый борт по линии кромки: лёд читается плитой, а не
+                  // заливкой; полоса узкая — 2–3 px
+                  const rim = clamp(1 - Math.abs(k) / 0.03, 0, 1) * 0.7;
+                  if (rim > 0.01) {
+                    r += (iceRim[0] - r) * rim;
+                    g += (iceRim[1] - g) * rim;
+                    b += (iceRim[2] - b) * rim;
+                  }
+                  // плита не однотонная: медленный шум и рябь дают неровную
+                  // поверхность, иначе это залитый контур, а не лёд
+                  const lift = iceN * 9 + rippleN * 0.8;
+                  r += lift;
+                  g += lift;
+                  b += lift;
+                }
               }
             }
           }
@@ -2003,6 +2250,9 @@
 
   window.AF = window.AF || {};
   window.AF.MapDoc = MapDoc;
+  // Оттенки биомов наружу — для проверки различимости (`scripts/tests/biomes.js`):
+  // пара оттенков ближе ~18 по RGB на карте не читается как два биома.
+  window.AF.MapDoc.BIOME_TINTS = BIOME_TINTS;
 
   window.AF.PRESETS = PRESETS;
   window.AF.colorUtils = { hexToRgb, shade, mixRgb };

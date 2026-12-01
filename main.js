@@ -977,6 +977,28 @@ ipcMain.handle('settings:hotkeys:set', (_e, map) => {
   }
 });
 
+// Вид карты: пресет видимости слоёв (режим, флаги, скрытые категории
+// символов и свои пресеты). Это настройка просмотра, а не данные карты,
+// поэтому живёт рядом с горячими клавишами и языком, а не в `.wmap`.
+ipcMain.handle('settings:mapview', () => {
+  const saved = readSettings().mapView;
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:mapview:set', (_e, view) => {
+  if (!view || typeof view !== 'object' || Array.isArray(view)) return false;
+  try {
+    const json = JSON.stringify(view);
+    // защита от случайно раздутого файла настроек: 20 своих пресетов
+    if (json.length > 20000) return false;
+    writeSettings({ mapView: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить вид карты:', err.message);
+    return false;
+  }
+});
+
 // Язык интерфейса: 'auto' | 'ru' | 'en'. Смена сразу перестраивает меню (macOS;
 // на Windows меню нет, подписи в окне меняет renderer сам).
 ipcMain.handle('settings:lang', () => {

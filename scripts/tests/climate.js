@@ -189,8 +189,9 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
   console.log(`  тепло +8 °C: ледник ${(warmIce * 100).toFixed(1)}% суши`);
   if (warmIce > coldIce * 0.5) fail('потепление не уменьшает ледники');
   const dry = syntheticClimate({ equator: 0.5, heat: 0, wet: 0.5 });
-  const dryDesert = dry.stats.shares[B.DESERT] + dry.stats.shares[B.COLD_DESERT];
-  const wetD = syn.stats.shares[B.DESERT] + syn.stats.shares[B.COLD_DESERT];
+  const dryishOf = (cl) => cl.stats.shares[B.DESERT] + cl.stats.shares[B.COLD_DESERT] + cl.stats.shares[B.SEMI_DESERT];
+  const dryDesert = dryishOf(dry);
+  const wetD = dryishOf(syn);
   console.log(`  влажность ×0.5: пустыни ${(dryDesert * 100).toFixed(1)}% против ${(wetD * 100).toFixed(1)}%`);
   if (!(dryDesert > wetD * 1.5)) fail('ползунок влажности не увеличивает пустыни');
 
@@ -229,6 +230,9 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
     { type: 'archipelago', seed: 771 }
   ];
   const seenBiomes = new Set();
+  // То же по каждому миру отдельно: нужно для проверки, что новые классы
+  // не появились один раз случайно.
+  const newSeenPerWorld = [];
   // Дельта — редкая фича: требуем хотя бы одну на все миры, а не на каждый.
   let deltasSeen = 0;
   const allShares = new Array(Climate.BIOME_LABELS.length).fill(0);
@@ -269,7 +273,7 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
     // только в весе стока.
     const cellW = cl.cell;
     const inkOf = (h) => {
-      const ink = new Float64Array(12);
+      const ink = new Float64Array(Climate.BIOME_LABELS.length);
       for (const r of h.rivers) {
         const pts = r.pts;
         const wd = r.w || [];
@@ -290,7 +294,7 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
     };
     const inkPlain = inkOf(plain);
     const inkClimate = inkOf(hydro);
-    const dryB = [B.DESERT, B.COLD_DESERT];
+    const dryB = [B.DESERT, B.COLD_DESERT, B.SEMI_DESERT];
     const wetB = [B.FOREST, B.RAINFOREST];
     const sumOf = (ink, list) => list.reduce((acc, b) => acc + ink[b], 0);
     const dryPlain = sumOf(inkPlain, dryB);
@@ -360,13 +364,20 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
 
     let classes = 0;
     let big = 0;
+    const inWorld = new Set();
     for (let b = 0; b < cl.stats.shares.length; b++) {
       allShares[b] += cl.stats.shares[b] * cl.stats.landCells;
-      if (cl.stats.shares[b] > 0) { classes++; seenBiomes.add(b); }
+      if (cl.stats.shares[b] > 0) { classes++; seenBiomes.add(b); inWorld.add(b); }
       if (cl.stats.shares[b] >= 0.05) big++;
     }
-    if (classes < 5) fail(`${c.type}: биомов ${classes}, ждём ≥ 5`);
+    newSeenPerWorld.push(inWorld);
+    if (classes < 10) fail(`${c.type}: биомов ${classes}, ждём ≥ 10`);
     if (big < 3) fail(`${c.type}: крупных биомов ${big}, ждём ≥ 3`);
+    // Ни один класс не должен съедать карту: 17 классов существуют не для
+    // красоты списка, а чтобы «сухой пояс» не был одним цветом на полконтинента.
+    let top = 0;
+    for (const s of cl.stats.shares) if (s > top) top = s;
+    if (top > 0.3) fail(`${c.type}: один биом занимает ${(top * 100).toFixed(1)}% суши`);
     const desert = cl.stats.shares[B.DESERT] + cl.stats.shares[B.COLD_DESERT];
     if (desert < 0.02) fail(`${c.type}: пустынь ${(desert * 100).toFixed(1)}% — их нет`);
     if (desert > 0.5) fail(`${c.type}: пустынь ${(desert * 100).toFixed(1)}% — половина мира`);
@@ -518,7 +529,22 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
       .map((s) => `${Climate.BIOME_LABELS[s.b]} ${(s.share * 100).toFixed(1)}%`);
     console.log(`\n— биомы на трёх мирах: ${summary.join(', ')}`);
     if (!deltasSeen) fail('ни на одном мире нет дельт');
-  if (seenBiomes.size < 6) fail(`на трёх мирах всего ${seenBiomes.size} биомов, ждём ≥ 6`);
+    if (seenBiomes.size < 14) fail(`на трёх мирах всего ${seenBiomes.size} биомов, ждём ≥ 14`);
+    // Новые классы (12…16) не должны быть мёртвым кодом: каждый обязан
+    // встретиться хотя бы на двух мирах из трёх.
+    const NEW_BIOMES = [B.SEMI_DESERT, B.WOODLAND, B.TEMPERATE_RAIN, B.MONTANE, B.DRY_FOREST];
+    const seenIn = new Map(NEW_BIOMES.map((b) => [b, 0]));
+    for (const b of NEW_BIOMES) {
+      for (const w of newSeenPerWorld) if (w.has(b)) seenIn.set(b, seenIn.get(b) + 1);
+    }
+    for (const [b, n] of seenIn) {
+      if (n < 2) fail(`${Climate.BIOME_LABELS[b]}: встретился лишь на ${n} мире(ах) из 3`);
+    }
+    // Половина суши не должна быть «сухой четвёркой» одного цвета.
+    const dryish = allShares[B.DESERT] + allShares[B.COLD_DESERT] + allShares[B.SEMI_DESERT] + allShares[B.STEPPE];
+    const dryShare = dryish / total;
+    console.log(`  сухие и полупустынные классы (пустыня/полупустыня/степь/холодная пустыня): ${(dryShare * 100).toFixed(1)}% суши`);
+    if (dryShare > 0.55) fail(`сухая четвёрка занимает ${(dryShare * 100).toFixed(1)}% суши — пороги не развели пояс`);
   }
 
   if (!skipBig) {

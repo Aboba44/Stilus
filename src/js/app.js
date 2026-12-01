@@ -165,7 +165,21 @@
     themeSaveTimer: 0,
     grid: true,
     // Видимость слоёв — только просмотр: ничего не пишется в `.wmap` и историю.
-    visibility: { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: true, ice: true, equator: true, symbols: true, labels: true },
+    // Течения и экватор — диагностика, а не содержание карты: по умолчанию
+    // выключены. Течения включаются в панели «Видимость», экватор — там же
+    // или автоматически при открытии панели «Климат».
+    // Значения по умолчанию — из `AF.ViewModes` (режим «Физическая»), чтобы
+    // пресет и стартовое состояние не разъезжались.
+    visibility: window.AF.ViewModes.defaults(),
+    // Вид карты — пресет видимости (см. `src/js/viewmodes.js`). Хранится в
+    // `settings.json`, а не в карте: это настройка просмотра, а не данные.
+    viewMode: 'physical',
+    // Свои пресеты: имя + вид. Тоже настройка программы, не карты.
+    viewPresets: [],
+    viewLoaded: false,
+    presetOpen: false,
+    // id пресета, для которого открыто подтверждение «заменить вид»
+    presetConfirmId: null,
     hiddenGroups: [],
     visibilityOpen: false,
     stamps: [],
@@ -208,7 +222,11 @@
     gen: {
       type: 'clusters', land: 22, clusters: 3, continents: 5, plates: 12,
       islands: 55, islandFragment: 60, islandElongation: 55,
-      coast: 65, rivers: 40
+      coast: 65, rivers: 40,
+      // Новые параметры старта: климат сразу при создании, озёрность и отмель.
+      lakes: 50,
+      shore: PRESETS[0].shore == null ? 40 : PRESETS[0].shore,
+      climateEq: 50, climateHeat: 0, climateWet: 100, climateBand: 100
     },
     generating: false,
     undo: [],
@@ -422,6 +440,7 @@
       } : null
     });
     el.statusCoords.textContent = `${Math.round(world.x)}, ${Math.round(world.y)}`;
+    syncHeightLegend();
 
     // карта доотрисовывается порциями: интерфейс не замирает на большом зуме.
     // во время мазка очередь не трогаем — приоритет у отклика кисти.
@@ -502,6 +521,7 @@
     state.undo = [];
     state.redo = [];
     state.palette = doc.palette;
+    state.gen.shore = clamp(Math.round(state.palette.shore == null ? 40 : state.palette.shore), 0, 200);
     scheduleLastAppearanceSave();
     if (state.view) {
       state.view.resize();
@@ -708,8 +728,16 @@
       // стартовом экране, у новых карт по умолчанию. Старые `.wmap` без поля
       // остаются без климата и не пересчитываются.
       if (state.layers.climate) {
-        world.params.climate = { equator: 0.5, heat: 0, wet: 1 };
+        world.params.climate = {
+          equator: clamp(state.gen.climateEq / 100, 0.15, 0.85),
+          heat: clamp(state.gen.climateHeat, -10, 10),
+          wet: clamp(state.gen.climateWet / 100, 0.4, 1.8),
+          band: clamp(state.gen.climateBand / 100, 0.4, 2.5),
+          v: 2
+        };
       }
+      // Озёрность — параметр гидросети, а не климата: порог впадины.
+      world.params.lakes = clamp(Math.round(state.gen.lakes), 0, 100);
       doc.applyWorld(world);
       if (world.params) world.params.rivers = params.rivers;
       buildWorldHydro(doc, world.mask, seed, params.rivers);
@@ -745,6 +773,22 @@
     const params = doc && doc.world && doc.world.params;
     const c = params && params.climate;
     return c && typeof c === 'object' ? c : null;
+  }
+
+  /**
+   * Озёрность 0–100 → порог площади впадины. 50 — прежние 0.0005;
+   * 0 — только очень крупные озёра (0.005), 100 — много мелких (0.00005).
+   * Старые карты без `params.lakes` получают прежнее поведение.
+   */
+  function lakeMinShareFrom(value) {
+    const t = Number(value);
+    if (!Number.isFinite(t)) return undefined;
+    return 0.0005 * Math.pow(10, (50 - clamp(t, 0, 100)) / 50);
+  }
+
+  function worldLakeMinShare(doc) {
+    const params = doc && doc.world && doc.world.params;
+    return lakeMinShareFrom(params && params.lakes);
   }
 
   /**
@@ -807,7 +851,8 @@
         tectonics: worldTectonics(doc),
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
-        climate: worldClimate(doc)
+        climate: worldClimate(doc),
+        lakeMinShare: worldLakeMinShare(doc)
       });
       if (hydro.carvedMask) {
         doc.mask = hydro.carvedMask;
@@ -885,6 +930,7 @@
     if (state.view) state.view.resetTiles();
     if (state.visibilityOpen) renderVisibilityList();
     drawScene();
+    markViewCustom();
   }
 
 
@@ -983,6 +1029,15 @@
     }
     if (state.plateEdit) closePlateEditor();
     state.climatePanel = true;
+    // Экватор — диагностическая линия, по умолчанию выключена. Пока открыта
+    // панель климата, она нужна: по ней тянут мышью.
+    if (state.visibility.equator !== true) {
+      state.visibility.equator = true;
+      if (state.doc) state.doc.setVisibility(state.visibility);
+      if (state.view) state.view.resetTiles();
+      drawScene();
+      markViewCustom();
+    }
     if (el.climateToggle) {
       el.climateToggle.classList.add('active');
       el.climateToggle.setAttribute('aria-pressed', 'true');
@@ -1064,7 +1119,8 @@
         tectonics: worldTectonics(doc),
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
-        climate: worldClimate(doc)
+        climate: worldClimate(doc),
+        lakeMinShare: worldLakeMinShare(doc)
       });
       // Ручное — неприкосновенно: генератор меняет только source:'gen'.
       const hydro = preserveHandHydro(built, doc.hydro);
@@ -3335,7 +3391,8 @@
       islandFragment: state.gen.islandFragment / 100,
       islandElongation: state.gen.islandElongation / 100,
       coast: state.layers.coast ? state.gen.coast / 100 : 0,
-      rivers: state.layers.rivers ? state.gen.rivers / 100 : 0
+      rivers: state.layers.rivers ? state.gen.rivers / 100 : 0,
+      lakes: state.gen.lakes
     };
   }
 
@@ -4987,6 +5044,9 @@
       state.doc.setPalette(state.palette);
       state.palette = state.doc.palette;
     }
+    if (state.gen && state.palette) {
+      state.gen.shore = clamp(Math.round(state.palette.shore == null ? 40 : state.palette.shore), 0, 200);
+    }
     syncMapControls();
     queueAppearance();
   }
@@ -6359,6 +6419,8 @@
     safe(renderLayerPanel);
     safe(renderHotkeyList);
     safe(renderVisibilityList);
+    safe(renderModeSelect);
+    safe(renderPresetList);
     safe(renderTextureLibrary);
     safe(buildCustomizer);
     safe(syncCustomizer);
@@ -6548,6 +6610,9 @@
     // Климат — вид, а не данные: гасит цвет биомов и снег, поля остаются.
     const hasClimate = !!(state.doc && state.doc.climate);
     push('base', 'climate', T('Климат (биомы)'), hasClimate && v.climate !== false, { disabled: !hasClimate });
+    // Высоты — тот же слой климата, но суша красится высотой: подменяет
+    // цвет биомов, поэтому «Климат» при этом не гасится.
+    push('base', 'heights', T('Высоты (рельеф)'), hasClimate && v.heights === true, { disabled: !hasClimate });
     // Течения — тоже вид: стрелки по воде из полей климата.
     push('base', 'currents', T('Течения'), hasClimate && v.currents !== false, { disabled: !hasClimate });
     // Лёд — тоже вид: паковый лёд у полюсов и лёд на озёрах/реках.
@@ -6586,6 +6651,39 @@
     drawScene();
   }
 
+  // Легенда высот: видна только в режиме «Высоты». Подписи — метры, но
+  // положение на шкале — доля суши ниже (см. `MapDoc.heightRamp`), поэтому
+  // метры на делениях неравномерные: так и должно быть.
+  let heightLegendKey = '';
+  function syncHeightLegend() {
+    if (!el.heightLegend) return;
+    const doc = state.doc;
+    const on = !!(doc && doc.climate && state.visibility.heights === true &&
+      state.visibility.climate !== false);
+    const ramp = on && doc.heightRamp ? doc.heightRamp() : null;
+    const key = ramp
+      ? ramp.stops.map((s) => s.m).join(',') + '|' + ((doc.palette && doc.palette.id) || '')
+      : 'off';
+    if (key === heightLegendKey) return;
+    heightLegendKey = key;
+    if (!ramp) {
+      el.heightLegend.hidden = true;
+      return;
+    }
+    const stops = ramp.stops;
+    el.heightLegendBar.style.background = 'linear-gradient(90deg, ' + stops.map((s) => {
+      const c = s.rgb.map((v) => Math.round(v)).join(',');
+      return `rgb(${c}) ${Math.round(s.f * 100)}%`;
+    }).join(', ') + ')';
+    el.heightLegendTicks.textContent = '';
+    for (const s of stops) {
+      const span = document.createElement('span');
+      span.textContent = s.m >= 1000 ? `${(s.m / 1000).toFixed(1)} км` : `${s.m} м`;
+      el.heightLegendTicks.appendChild(span);
+    }
+    el.heightLegend.hidden = false;
+  }
+
   function toggleVisibilityItem(kind, key) {
     const v = state.visibility;
     if (kind === 'base' && Object.prototype.hasOwnProperty.call(v, key)) {
@@ -6606,6 +6704,7 @@
       drawScene();
     }
     renderVisibilityList();
+    markViewCustom();
   }
 
   function showAllVisibility() {
@@ -6622,14 +6721,486 @@
     }
     drawScene();
     renderVisibilityList();
+    markViewCustom();
   }
 
-  /** Видимость — вид, а не данные: новая карта начинается со всего видимого. */
+  /**
+   * Видимость — вид, а не данные. Новый лист (и открытая карта) получает
+   * последний выбранный вид из `settings.json`: это настройка просмотра,
+   * а не свойство файла карты.
+   */
   function resetVisibility() {
-    state.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: true, ice: true, equator: true, symbols: true, labels: true };
-    state.hiddenGroups = [];
-    if (state.doc) state.doc.setVisibility(state.visibility);
+    const M = window.AF.ViewModes;
+    let preset = null;
+    if (!state.viewLoaded || !M) {
+      state.viewMode = 'physical';
+      state.visibility = M ? M.defaults() : state.visibility;
+      preset = M ? M.byId('physical') : null;
+    } else {
+      preset = M.byId(state.viewMode, state.viewPresets);
+      if (preset) {
+        state.visibility = M.flagsOf(state.viewMode, state.viewPresets);
+        const groups = M.hiddenGroupsOf(state.viewMode, state.viewPresets);
+        if (groups) state.hiddenGroups = groups;
+      }
+      // «Своя»: флаги уже те, что выбрал пользователь, — их и оставляем.
+    }
+    if (state.doc) {
+      state.doc.setVisibility(state.visibility);
+      if (state.doc.mountains && preset) state.doc.mountains.visible = preset.mountains;
+    }
     if (state.visibilityOpen) renderVisibilityList();
+    renderModeSelect();
+  }
+
+  // ------------------------------------------------------- вид карты
+  //
+  // Режим — это пресет видимости, а не формат данных: он не меняет карту и
+  // не попадает в историю. Список живёт в статусбаре, рядом с «Видимостью»:
+  // пресет ставит набор галочек одним выбором, а ручная правка любой из них
+  // переводит список в «Свою».
+
+  /** Подписи режимов: живут здесь, потому что их видит и переводит интерфейс. */
+  function viewModeLabel(id) {
+    switch (id) {
+      case 'physical': return T('Физическая');
+      case 'political': return T('Политическая');
+      case 'biomes': return T('Биомы');
+      case 'heights': return T('Высоты');
+      case 'hydro': return T('Гидрография');
+      case 'land': return T('Только суша');
+      case 'custom': return T('Своя');
+      default: return id;
+    }
+  }
+
+  /** Список режимов: встроенные, свои, «Своя» и служебные пункты. */
+  function renderModeSelect() {
+    if (!el.mapMode || !window.AF.ViewModes) return;
+    const M = window.AF.ViewModes;
+    const sel = el.mapMode;
+    sel.textContent = '';
+    const add = (value, text, disabled) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      if (disabled) option.disabled = true;
+      sel.appendChild(option);
+    };
+    for (const mode of M.modes(state.viewPresets)) {
+      add(mode.id, mode.kind === 'user' ? mode.name : viewModeLabel(mode.id));
+    }
+    if (state.viewMode === 'custom') add('custom', viewModeLabel('custom'));
+    add('__sep', '──────────', true);
+    add('__save', T('＋ Сохранить текущий вид…'));
+    if (state.viewPresets.length) add('__manage', T('Мои пресеты…'));
+    sel.value = state.viewMode;
+  }
+
+  /** Поставить режим: флаги видимости, скрытые категории и значки гор. */
+  function applyViewMode(id) {
+    const M = window.AF.ViewModes;
+    const preset = M && M.byId(id, state.viewPresets);
+    if (!preset) return false;
+    state.viewMode = preset.id;
+    state.visibility = M.flagsOf(preset.id, state.viewPresets);
+    if (preset.hiddenGroups) state.hiddenGroups = preset.hiddenGroups.slice();
+    if (state.doc) {
+      state.doc.setVisibility(state.visibility);
+      if (state.doc.mountains) state.doc.mountains.visible = preset.mountains;
+    }
+    syncMountainsToggle();
+    if (state.view) {
+      state.view.resetTiles();
+      state.view.invalidateSprites();
+    }
+    drawScene();
+    if (state.visibilityOpen) renderVisibilityList();
+    renderModeSelect();
+    saveMapViewSoon();
+    return true;
+  }
+
+  /**
+   * Галочки правили руками: если набор совпал с пресетом — показываем его,
+   * иначе «Своя». Течения и экватор режим не меняют: это подсказки.
+   */
+  function markViewCustom() {
+    const M = window.AF.ViewModes;
+    if (!M) return;
+    const m = state.doc && state.doc.mountains;
+    const hasMountains = !!(m && Array.isArray(m.triangles) && m.triangles.length);
+    const view = {
+      visibility: state.visibility,
+      mountains: hasMountains ? m.visible !== false : null,
+      hiddenGroups: state.hiddenGroups
+    };
+    state.viewMode = M.match(view, hasMountains, state.viewPresets);
+    renderModeSelect();
+    saveMapViewSoon();
+  }
+
+  function mapViewPayload() {
+    return {
+      mode: state.viewMode,
+      visibility: Object.assign({}, state.visibility),
+      hiddenGroups: state.hiddenGroups.slice(0, 200),
+      presets: state.viewPresets.map((p) => ({
+        id: p.id,
+        name: p.name,
+        visibility: Object.assign({}, p.visibility),
+        hiddenGroups: p.hiddenGroups.slice(0, 200),
+        mountains: p.mountains !== false
+      }))
+    };
+  }
+
+  let viewSaveTimer = 0;
+
+  /** Настройка программы: файл маленький, но писать на каждый клик незачем. */
+  function saveMapViewSoon() {
+    if (!state.viewLoaded) return;
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = setTimeout(() => {
+      viewSaveTimer = 0;
+      saveMapViewNow();
+    }, 250);
+  }
+
+  function saveMapViewNow() {
+    if (!state.viewLoaded) return;
+    const api = window.api;
+    if (!api || !api.setMapView) return;
+    try {
+      api.setMapView(mapViewPayload()).catch(() => {});
+    } catch (err) {
+      // настройка просмотра не должна ломать работу с картой
+    }
+  }
+
+  /** Вид из настроек: пресет — флагами, «Своя» — сохранённым набором. */
+  async function loadMapView() {
+    const M = window.AF.ViewModes;
+    let saved = null;
+    try {
+      saved = await window.api.getMapView();
+    } catch (err) {
+      saved = null;
+    }
+    state.viewLoaded = true;
+    if (saved && typeof saved === 'object' && M) {
+      const view = M.restore(saved);
+      state.viewMode = view.mode;
+      state.viewPresets = view.presets;
+      state.visibility = view.visibility;
+      state.hiddenGroups = view.hiddenGroups;
+      if (state.doc) {
+        state.doc.setVisibility(state.visibility);
+        const on = M.mountainsOn(view.mode, view.presets);
+        if (state.doc.mountains && on != null) state.doc.mountains.visible = on;
+        if (state.view) {
+          state.view.resetTiles();
+          state.view.invalidateSprites();
+        }
+        drawScene();
+      }
+      syncMountainsToggle();
+      if (state.visibilityOpen) renderVisibilityList();
+    }
+    renderModeSelect();
+  }
+
+  function bindModeSelect() {
+    if (!el.mapMode) return;
+    el.mapMode.addEventListener('change', () => {
+      const id = el.mapMode.value;
+      // «Своя» — состояние, а не выбор: поставить его руками нельзя
+      if (id === 'custom') {
+        renderModeSelect();
+        return;
+      }
+      // служебные пункты списка открывают окно пресетов
+      if (id === '__save' || id === '__manage') {
+        renderModeSelect();
+        openPresetDialog(id === '__manage' ? 'manage' : 'save');
+        return;
+      }
+      applyViewMode(id);
+    });
+  }
+
+  // ---------------------------------------------------- свои пресеты вида
+  //
+  // Пресет — имя плюс текущий вид. Хранится в `settings.json`, в карту не
+  // пишется: это настройка просмотра. Диалог открывается из списка «Карта».
+
+  /** Значки гор текущей карты: `null`, если гор у неё нет. */
+  function currentViewMountains() {
+    const m = state.doc && state.doc.mountains;
+    if (!m || !Array.isArray(m.triangles) || !m.triangles.length) return null;
+    return m.visible !== false;
+  }
+
+  /** Свободное имя по умолчанию — «Пресет N», чтобы не плодить тёзок. */
+  function presetNameDefault() {
+    const taken = new Set(state.viewPresets.map((p) => p.name.toLowerCase()));
+    for (let n = state.viewPresets.length + 1; n < state.viewPresets.length + 50; n++) {
+      const name = T('Пресет {n}', { n });
+      if (!taken.has(name.toLowerCase())) return name;
+    }
+    return T('Пресет');
+  }
+
+  function presetHint(text) {
+    if (!el.presetHint) return;
+    el.presetHint.textContent = text || '';
+    el.presetHint.hidden = !text;
+  }
+
+  /** Уникальный id своего пресета: список маленький, хватает времени и счётчика. */
+  function nextPresetId() {
+    const used = new Set(state.viewPresets.map((p) => p.id));
+    let n = 0;
+    let id = '';
+    do {
+      id = 'user-' + Date.now().toString(36) + '-' + (n++).toString(36);
+    } while (used.has(id));
+    return id;
+  }
+
+  function renderPresetList() {
+    if (!el.presetList) return;
+    el.presetList.textContent = '';
+    if (!state.viewPresets.length) {
+      const empty = document.createElement('p');
+      empty.className = 'preset-empty';
+      empty.textContent = T('Пока нет своих пресетов: настройте вид и сохраните его.');
+      el.presetList.appendChild(empty);
+      return;
+    }
+    for (const preset of state.viewPresets) {
+      const row = document.createElement('div');
+      row.className = 'preset-row';
+      if (preset.id === state.viewMode) row.classList.add('active');
+      const input = document.createElement('input');
+      input.className = 'preset-row-name';
+      input.type = 'text';
+      input.maxLength = 40;
+      input.value = preset.name;
+      input.dataset.presetId = preset.id;
+      input.setAttribute('aria-label', T('Имя пресета'));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'preset-del';
+      del.textContent = '✕';
+      del.dataset.presetDel = preset.id;
+      del.title = T('Удалить пресет');
+      del.setAttribute('aria-label', T('Удалить пресет'));
+      const upd = document.createElement('button');
+      upd.type = 'button';
+      upd.className = 'preset-upd';
+      upd.textContent = '↻';
+      upd.dataset.presetUpd = preset.id;
+      upd.title = T('Заменить вид текущим');
+      upd.setAttribute('aria-label', T('Заменить вид текущим'));
+      row.append(input, upd, del);
+      el.presetList.appendChild(row);
+    }
+  }
+
+  /**
+   * Открыть окно пресетов. `mode`: `'save'` — сразу к полю имени нового
+   * пресета, `'manage'` — к списку (имя не подставляется, чтобы Enter не
+   * создал пресет случайно).
+   */
+  function openPresetDialog(mode) {
+    if (state.presetOpen) {
+      el.presetName.focus();
+      el.presetName.select();
+      return;
+    }
+    if (state.settingsOpen) closeSettings();
+    if (state.visibilityOpen) closeVisibilityPanel();
+    if (state.browserOpen) closeBrowser();
+    if (state.customizeOpen) closeCustomize();
+    const manage = mode === 'manage';
+    state.presetOpen = true;
+    clearPresetConfirm();
+    presetHint('');
+    el.presetName.value = manage ? '' : presetNameDefault();
+    renderPresetList();
+    el.presetDialog.hidden = false;
+    if (manage && state.viewPresets.length) {
+      const first = el.presetList.querySelector('[data-preset-id]');
+      if (first) {
+        first.focus();
+        first.select();
+        return;
+      }
+    }
+    el.presetName.focus();
+    if (!manage) el.presetName.select();
+  }
+
+  function closePresetDialog() {
+    if (!state.presetOpen) return;
+    clearPresetConfirm();
+    state.presetOpen = false;
+    el.presetDialog.hidden = true;
+    // фокус не должен остаться в скрытом поле: иначе буквы-инструменты молчат
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+
+  /** Сохранить текущий вид под введённым именем. */
+  function createPreset() {
+    const M = window.AF.ViewModes;
+    if (!M) return;
+    clearPresetConfirm();
+    const name = M.cleanName(el.presetName.value);
+    if (!name) {
+      presetHint(T('Введите имя пресета.'));
+      el.presetName.focus();
+      return;
+    }
+    if (state.viewPresets.length >= M.MAX_USER) {
+      presetHint(T('Можно не больше {n} пресетов.', { n: M.MAX_USER }));
+      return;
+    }
+    if (state.viewPresets.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      presetHint(T('Пресет с таким именем уже есть.'));
+      el.presetName.focus();
+      el.presetName.select();
+      return;
+    }
+    const preset = M.snapshot({
+      visibility: state.visibility,
+      mountains: currentViewMountains(),
+      hiddenGroups: state.hiddenGroups
+    }, name, nextPresetId());
+    state.viewPresets.push(preset);
+    state.viewMode = preset.id;
+    presetHint(T('Пресет сохранён.'));
+    el.presetName.value = presetNameDefault();
+    renderPresetList();
+    renderModeSelect();
+    saveMapViewSoon();
+    el.presetName.focus();
+    el.presetName.select();
+  }
+
+  function renamePreset(id, value) {
+    const M = window.AF.ViewModes;
+    const preset = state.viewPresets.find((p) => p.id === id);
+    if (!M || !preset) return;
+    const name = M.cleanName(value);
+    if (!name) {
+      presetHint(T('Имя пресета не может быть пустым.'));
+      renderPresetList();
+      return;
+    }
+    if (state.viewPresets.some((p) => p !== preset && p.name.toLowerCase() === name.toLowerCase())) {
+      presetHint(T('Пресет с таким именем уже есть.'));
+      renderPresetList();
+      return;
+    }
+    if (name === preset.name) return;
+    preset.name = name;
+    presetHint(T('Пресет переименован.'));
+    renderPresetList();
+    renderModeSelect();
+    saveMapViewSoon();
+  }
+
+  /** Спросить подтверждение, прежде чем заменить вид пресета. */
+  function askUpdatePreset(id) {
+    const preset = state.viewPresets.find((p) => p.id === id);
+    if (!preset || !el.presetConfirm) return;
+    state.presetConfirmId = preset.id;
+    presetHint('');
+    el.presetConfirmText.textContent = T('Заменить вид пресета «{name}» текущим?', { name: preset.name });
+    el.presetConfirm.hidden = false;
+    // фокус на безопасной кнопке: случайный Enter не перезапишет пресет
+    el.presetConfirmCancel.focus();
+  }
+
+  function clearPresetConfirm() {
+    state.presetConfirmId = null;
+    if (!el.presetConfirm) return;
+    if (el.presetConfirm.contains(document.activeElement)) document.activeElement.blur();
+    el.presetConfirm.hidden = true;
+  }
+
+  /** Заменить вид существующего пресета текущим; имя и id остаются. */
+  function updatePreset(id) {
+    const M = window.AF.ViewModes;
+    const preset = state.viewPresets.find((p) => p.id === id);
+    if (!M || !preset) return;
+    clearPresetConfirm();
+    const next = M.snapshot({
+      visibility: state.visibility,
+      mountains: currentViewMountains(),
+      hiddenGroups: state.hiddenGroups
+    }, preset.name, preset.id);
+    preset.visibility = next.visibility;
+    preset.hiddenGroups = next.hiddenGroups;
+    preset.mountains = next.mountains;
+    state.viewMode = preset.id;
+    presetHint(T('Пресет «{name}» обновлён текущим видом.', { name: preset.name }));
+    renderPresetList();
+    renderModeSelect();
+    saveMapViewSoon();
+  }
+
+  function deletePreset(id) {
+    const i = state.viewPresets.findIndex((p) => p.id === id);
+    if (i < 0) return;
+    const [gone] = state.viewPresets.splice(i, 1);
+    if (state.presetConfirmId === gone.id) clearPresetConfirm();
+    presetHint(T('Пресет удалён.'));
+    if (state.viewMode === gone.id) {
+      // вид остаётся на экране; режим становится «Своей» или совпавшим пресетом
+      markViewCustom();
+    } else {
+      renderModeSelect();
+      saveMapViewSoon();
+    }
+    renderPresetList();
+  }
+
+  function bindPresetDialog() {
+    if (!el.presetDialog) return;
+    el.presetCreate.addEventListener('click', createPreset);
+    el.presetName.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        createPreset();
+      }
+    });
+    el.presetList.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-preset-del]');
+      if (del) {
+        deletePreset(del.dataset.presetDel);
+        return;
+      }
+      const upd = e.target.closest('[data-preset-upd]');
+      if (upd) askUpdatePreset(upd.dataset.presetUpd);
+    });
+    el.presetConfirmOk.addEventListener('click', () => {
+      const id = state.presetConfirmId;
+      clearPresetConfirm();
+      if (id) updatePreset(id);
+    });
+    el.presetConfirmCancel.addEventListener('click', clearPresetConfirm);
+    el.presetList.addEventListener('change', (e) => {
+      const input = e.target.closest('[data-preset-id]');
+      if (input) renamePreset(input.dataset.presetId, input.value);
+    });
+    el.presetDialog.addEventListener('click', (e) => {
+      if (e.target === el.presetDialog) closePresetDialog();
+    });
+    el.presetDialog.querySelectorAll('[data-action="close-presets"]').forEach((btn) => {
+      btn.addEventListener('click', closePresetDialog);
+    });
   }
 
   function openVisibilityPanel() {
@@ -7133,6 +7704,7 @@
         syncClimatePanel();
         state.seed = doc.world && doc.world.seed != null ? doc.world.seed : 0;
         state.palette = doc.palette;
+        state.gen.shore = clamp(Math.round(state.palette.shore == null ? 40 : state.palette.shore), 0, 200);
         state.stamps = [];
         state.sel = [];
         state.waterSel = null;
@@ -7731,6 +8303,15 @@
     state.layers.rivers = layerOn(params.rivers);
     state.layers.islands = layerOn(params.islands);
     state.layers.coast = layerOn(params.coast);
+    // Климат и озёрность появились на старте позже старых карт.
+    const cp = params.climate;
+    if (cp && typeof cp === 'object') {
+      if (Number.isFinite(Number(cp.equator))) state.gen.climateEq = Math.round(clamp(Number(cp.equator), 0.15, 0.85) * 100);
+      if (Number.isFinite(Number(cp.heat))) state.gen.climateHeat = Math.round(clamp(Number(cp.heat), -10, 10));
+      if (Number.isFinite(Number(cp.wet))) state.gen.climateWet = Math.round(clamp(Number(cp.wet), 0.4, 1.8) * 100);
+      if (Number.isFinite(Number(cp.band))) state.gen.climateBand = Math.round(clamp(Number(cp.band), 0.4, 2.5) * 100);
+    }
+    if (Number.isFinite(Number(params.lakes))) state.gen.lakes = Math.round(clamp(Number(params.lakes), 0, 100));
   }
 
   function syncGenUI() {
@@ -7740,7 +8321,10 @@
     el.startScreen.querySelectorAll('[data-gen-val]').forEach((label) => {
       const key = label.dataset.genVal;
       const v = state.gen[key];
-      label.textContent = key === 'continents' || key === 'plates' || key === 'clusters' ? String(v) : v + '%';
+      if (key === 'continents' || key === 'plates' || key === 'clusters') label.textContent = String(v);
+      else if (key === 'climateHeat') label.textContent = (v > 0 ? '+' : '') + v + ' °C';
+      else if (key === 'shore') label.textContent = v + ' px';
+      else label.textContent = v + '%';
     });
     el.worldTypes.querySelectorAll('.type-option').forEach((b) => {
       b.classList.toggle('active', b.dataset.type === state.gen.type);
@@ -7803,6 +8387,10 @@
     state.seed = clampSeed(el.seedInput.value);
     state.empty = el.startEmpty.checked;
     if (state.lastAppearancePromise) await state.lastAppearancePromise;
+    // Ширина отмели — параметр палитры, но задаётся на старте вместе с миром.
+    state.palette = Object.assign({}, state.palette, {
+      shore: clamp(Math.round(state.gen.shore), 0, 200)
+    });
     hideStart();
     await newMap(s.w, s.h, state.palette, { skipWorld: state.empty });
     // Следующий мир — уже с другим seed: иначе второе «Создать» дало бы тот же
@@ -7849,7 +8437,10 @@
         const ranges = {
           land: [8, 60], clusters: [1, 5], continents: [2, 8], plates: [3, 32],
           islands: [0, 100], islandFragment: [0, 100], islandElongation: [0, 100],
-          coast: [0, 100], rivers: [0, 100]
+          coast: [0, 100], rivers: [0, 100],
+          lakes: [0, 100], shore: [0, 200],
+          climateEq: [15, 85], climateHeat: [-10, 10],
+          climateWet: [40, 180], climateBand: [40, 220]
         };
         for (const key of Object.keys(ranges)) {
           const v = Number(saved.gen[key]);
@@ -8302,6 +8893,8 @@
     bindDialogs();
     bindSettings();
     bindVisibilityPanel();
+    bindModeSelect();
+    bindPresetDialog();
     bindCanvasInput();
     bindHotkeys();
     bindShellEvents();
@@ -8758,6 +9351,17 @@
         }
         return;
       }
+      // окно «Мои пресеты» — модальное: Esc закрывает, остальные клавиши под
+      // ним не работают (у поля имени свои Enter и стрелки)
+      if (state.presetOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          // сначала отменяем подтверждение, и только потом закрываем окно
+          if (state.presetConfirmId) clearPresetConfirm();
+          else closePresetDialog();
+        }
+        return;
+      }
       // вылет «Река/Озеро» закрывается Esc, не мешая остальным горячим клавишам
       if (state.waterFlyoutOpen && e.key === 'Escape') {
         e.preventDefault();
@@ -8826,9 +9430,10 @@
       }
       // незнакомое сочетание с Ctrl/Alt не должно срабатывать как одиночная клавиша
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      // поле поиска не должно перехватываться горячими клавишами карты
+      // поле поиска и выпадающие списки не должны перехватываться
+      // горячими клавишами карты: у select свои стрелки, буквы и Esc
       const t = e.target;
-      const typing = t && (t.tagName === 'TEXTAREA' ||
+      const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
@@ -9003,6 +9608,8 @@
       // не терять последнюю правку темы и оформления, даже если окно закрывают сразу
       window.api.setTheme(state.uiTheme).catch(() => {});
       if (state.lastAppearanceLoaded) window.api.setAppearance(lastAppearancePayload()).catch(() => {});
+      // вид карты — настройка программы, но закрыть окно могут в первые 250 мс
+      if (state.viewLoaded) window.api.setMapView(mapViewPayload()).catch(() => {});
     });
 
     window.api.onMenu((action) => {
@@ -9390,6 +9997,10 @@
       const tec = params.tectonics === 1 ? 1 : 0;
       world.params.rivers = oldDensity;
       world.params.tectonics = tec;
+      // Пересборка мира не должна молча терять климат и озёрность: это
+      // параметры карты, а WorldGen о них не знает.
+      world.params.climate = params.climate;
+      world.params.lakes = params.lakes;
       doc.applyWorld(world);
       doc.plateDraft = null;
       doc.plateSel = undefined;
@@ -9407,7 +10018,9 @@
             carveLakes: true,
             tectonics: tec,
             plates: doc.world.plates,
-            hotspots: doc.world.hotspots
+            hotspots: doc.world.hotspots,
+            climate: worldClimate(doc),
+            lakeMinShare: worldLakeMinShare(doc)
           });
           if (built.carvedMask) doc.mask = built.carvedMask;
           doc.setHydro(preserveHandHydro(built, doc.hydro));
@@ -9715,6 +10328,19 @@
     el.visibilityList = $('visibility-list');
     el.visibilityToggle = $('visibility-toggle');
     el.visibilityAll = $('visibility-all');
+    el.mapMode = $('map-mode');
+    el.heightLegend = $('height-legend');
+    el.heightLegendBar = $('height-legend-bar');
+    el.heightLegendTicks = $('height-legend-ticks');
+    el.presetDialog = $('preset-dialog');
+    el.presetName = $('preset-name');
+    el.presetCreate = $('preset-create');
+    el.presetHint = $('preset-hint');
+    el.presetList = $('preset-list');
+    el.presetConfirm = $('preset-confirm');
+    el.presetConfirmText = $('preset-confirm-text');
+    el.presetConfirmOk = $('preset-confirm-ok');
+    el.presetConfirmCancel = $('preset-confirm-cancel');
     el.exitDialog = $('exit-dialog');
     el.exitDocName = $('exit-doc-name');
     el.exitSave = el.exitDialog.querySelector('[data-exit-choice="save"]');
@@ -9725,6 +10351,9 @@
     // Язык читаем до первой отрисовки: иначе подписи, собранные в JS, родятся
     // по-русски и сами не перерисуются.
     await loadLang();
+    // Вид карты — тоже до первой отрисовки: пустой лист и новая карта должны
+    // получить последний выбранный пресет, а не «Физическую» на один кадр.
+    await loadMapView();
 
     // шрифты надписей: сначала встроенные, затем пользовательские из
     // %APPDATA%\Stilus\fonts — они подгружаются асинхронно

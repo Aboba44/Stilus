@@ -173,8 +173,13 @@ function stitch(a, b, rect, axis, seam, stride) {
 
   // Гидросеть — реки-полилинии, а озёра вырезаются в маске. И то, и другое
   // пересекает шов, и он обязан рендериться одинаково.
-  const hydro = Hydro.build({ mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true });
+  const hydro = Hydro.build({
+    mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true,
+    climate: { equator: 0.5, heat: 0, wet: 1, v: 2 }
+  });
   if (hydro.carvedMask) base.mask = hydro.carvedMask;
+  // Климат v2 тоже должен давать шов = 0: поля считаются по мировым координатам.
+  base.setClimate(hydro.climate);
   // Болото через шов: сгенерированные болота могут не попасть ровно на стык,
   // поэтому добавляем явный полигон поперёк обеих границ. Он лежит на
   // заболоченной суше, но рендер сам режет его по суше (d > 0).

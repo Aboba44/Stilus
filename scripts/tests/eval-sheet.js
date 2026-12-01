@@ -26,9 +26,9 @@
   if (out.counts.aspects !== 10) fail('пропорций не 10');
   if (out.counts.steps !== 7) fail('ступеней размера не 7');
   if (out.counts.types !== 8) fail('типов мира не 8');
-  if (out.counts.layers !== 3) fail('галочек слоёв не 3');
-  // 9, а не 7: «Дробность» и «Вытянутость» островов добавили 2026-11-28.
-  if (out.counts.sliders !== 9) fail('ползунков в меню не 9');
+  if (out.counts.layers !== 4) fail('галочек слоёв не 4');
+  // 15: базовые 9 + климат (4) + озёрность + ширина отмели.
+  if (out.counts.sliders !== 15) fail('ползунков в меню не 15');
   if (out.counts.panelSliders !== 0) fail('в правой панели остались ползунки генератора');
   if (out.counts.generateButtons !== 0) fail('кнопка «Сгенерировать мир» ещё на месте');
   if (out.counts.legacy !== 5) fail('готовых размеров не 5');
@@ -125,6 +125,25 @@
   if (!out.riversOff.sliderDisabled) fail('ползунок рек не погас');
   rivers.checked = true;
   rivers.dispatchEvent(new Event('change', { bubbles: true }));
+
+  const climate = document.getElementById('layer-climate');
+  climate.checked = false;
+  climate.dispatchEvent(new Event('change', { bubbles: true }));
+  out.climateOff = {
+    eqDisabled: document.querySelector('[data-gen="climateEq"]').disabled,
+    wetDisabled: document.querySelector('[data-gen="climateWet"]').disabled,
+    rowClass: document.querySelector('[data-gen-row="climate"]').className
+  };
+  if (!out.climateOff.eqDisabled || !out.climateOff.wetDisabled) fail('ползунки климата не погасли');
+  climate.checked = true;
+  climate.dispatchEvent(new Event('change', { bubbles: true }));
+
+  // Ползунок отмели должен доходить до состояния и перерисовывать подпись.
+  const shore = document.querySelector('[data-gen="shore"]');
+  shore.value = '80';
+  shore.dispatchEvent(new Event('input', { bubbles: true }));
+  out.shore = document.querySelector('[data-gen-val="shore"]').textContent;
+  if (out.shore !== '80 px') fail('подпись отмели не обновилась: ' + out.shore);
 
   // --- пустой лист ------------------------------------------------------
   const empty = document.getElementById('start-empty');

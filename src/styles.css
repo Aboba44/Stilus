@@ -375,6 +375,20 @@ body {
 .stage.edit-tool canvas { cursor: default; }
 .stage.plate-edit canvas { cursor: default; }
 
+/* Легенда высот: включается режимом «Высоты», в `.wmap` не пишется. */
+.height-legend {
+  position: absolute; left: 14px; bottom: 14px; z-index: 4;
+  width: 168px; padding: 8px 10px 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  color: var(--text-dim); font-size: 11px; line-height: 1.3;
+  pointer-events: none; user-select: none;
+}
+.height-legend[hidden] { display: none; }
+.height-legend-title { color: var(--text); font-size: 11px; font-weight: 600; margin-bottom: 5px; }
+.height-legend-bar { height: 10px; border-radius: 3px; border: 1px solid var(--line); }
+.height-legend-ticks { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
 .busy {
   position: absolute; inset: 0; display: none; place-items: center; gap: 10px;
   background: var(--overlay); color: var(--text-dim); font-size: 13px;
@@ -973,6 +987,24 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 .status-vis:hover { background: var(--panel-2); color: var(--text); }
 .status-vis.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
 .status-vis svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+
+/* Вид карты: пресет видимости слоёв рядом с «Видимостью». Внутри — обычный
+   select, но обёртка держит его в строку статусбара и даёт подпись «Карта». */
+.status-mode {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  height: 22px; padding: 0 2px 0 7px; border: 1px solid transparent; border-radius: 5px;
+  color: var(--text-dim); font-size: 11px;
+}
+.status-mode:hover { background: var(--panel-2); color: var(--text); }
+.status-mode-label { color: var(--text-faint); }
+.status-mode-select {
+  appearance: none; height: 20px; padding: 0 17px 0 3px; border: 0; border-radius: 4px;
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%238a94a3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 5px center;
+  color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
+}
+.status-mode-select option { background: var(--panel-2); color: var(--text); }
 .saved { color: var(--teal); }
 .unsaved { color: var(--accent); }
 
@@ -1406,6 +1438,81 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 .vis-count { flex: none; font-size: 10px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .vis-foot { border-top: 1px solid var(--line-soft); padding: 7px; display: flex; justify-content: flex-end; }
 .vis-foot .btn { padding: 4px 9px; font-size: 11px; }
+
+/* --------------------------------------------------- свои пресеты вида */
+
+.preset-dialog {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center;
+  padding: 24px; background: var(--overlay); backdrop-filter: blur(7px);
+}
+.preset-dialog[hidden] { display: none; }
+.preset-card {
+  width: min(470px, 100%);
+  background-color: var(--card);
+  background-image: var(--ui-veil-card), var(--ui-texture);
+  background-size: cover, 420px auto; background-repeat: repeat;
+  border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: var(--shadow); overflow: hidden;
+}
+.preset-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; padding: 19px 16px 0 20px;
+}
+.preset-copy { min-width: 0; }
+.preset-kicker {
+  display: block; font-size: 10px; font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.preset-title { margin: 3px 0 0; font-size: 16px; line-height: 1.3; font-weight: 600; color: var(--text); }
+.preset-sub { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--text-dim); }
+.preset-body { padding: 14px 20px 0; }
+.preset-create { display: flex; gap: 8px; }
+.preset-input {
+  flex: 1; min-width: 0; height: 30px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: var(--input); color: var(--text); font: inherit; font-size: 12.5px;
+}
+.preset-input:focus { outline: none; border-color: var(--accent); }
+.preset-create .btn { flex: none; padding: 0 11px; font-size: 11.5px; }
+.preset-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.4; color: var(--accent); }
+.preset-hint[hidden] { display: none; }
+.preset-list {
+  margin: 12px 0 0; display: grid; gap: 6px;
+  max-height: min(40vh, 320px); overflow-y: auto;
+}
+.preset-list::-webkit-scrollbar { width: 8px; }
+.preset-list::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; }
+.preset-confirm {
+  margin: 12px 0 0; padding: 9px 10px;
+  display: flex; align-items: center; gap: 8px;
+  border: 1px solid var(--accent-line); border-radius: 8px;
+  background: var(--accent-soft);
+}
+.preset-confirm[hidden] { display: none; }
+.preset-confirm-text {
+  flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--text);
+}
+.preset-confirm .btn { flex: none; padding: 4px 9px; font-size: 11px; }
+.preset-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 6px 6px 9px; border: 1px solid var(--line-soft);
+  border-radius: 8px; background: var(--panel-2);
+}
+.preset-row.active { border-color: var(--accent-line); background: var(--accent-soft); }
+.preset-row-name {
+  flex: 1; min-width: 0; border: 0; background: transparent;
+  color: var(--text); font: inherit; font-size: 12px;
+}
+.preset-row-name:focus { outline: none; }
+.preset-del, .preset-upd {
+  flex: none; width: 22px; height: 22px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-dim);
+  font: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+}
+.preset-del:hover { color: var(--danger); background: var(--panel); }
+.preset-upd:hover { color: var(--accent); background: var(--panel); }
+.preset-empty { margin: 0; font-size: 11.5px; color: var(--text-faint); }
+.preset-foot { display: flex; justify-content: flex-end; padding: 14px 20px 18px; }
 
 /* ------------------------------------------ выход с несохранённой картой */
 

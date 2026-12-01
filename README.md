@@ -35,6 +35,10 @@ Windows builds are unsigned, so SmartScreen says "unknown publisher": choose
   sea ice, drying rivers and salt lakes; equator and belt width are adjustable.
 - **Countries** — draw borders freehand or with a brush, snap them to the coast,
   neighbours share one border line; thickness, dash, colour, nodes.
+- **Map views** — one-click presets in the status bar: physical, political,
+  biomes, hydrology, land only; save your own named presets, then rename, update
+  or delete them. The view is remembered in the app settings, never written to
+  the map file.
 - **Symbols, labels, layers** — 11 bundled OFL fonts plus your own files, label
   bones (rotation, scale, curved baseline), layers with visibility and locks.
 - **Editing** — undo, visibility panel, PNG export, `.wmap` project files that open

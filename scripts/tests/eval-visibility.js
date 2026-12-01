@@ -4,6 +4,16 @@
   const out = {};
   // панель не должна зависеть от стартового экрана
   document.getElementById('start-screen').hidden = true;
+  // тест ждёт полный вид: прошлый прогон мог запомнить в настройках «Свою»
+  // и скрытые категории символов (вид карты теперь переживает перезапуск)
+  const modeSel = document.getElementById('map-mode');
+  if (modeSel) {
+    modeSel.value = 'physical';
+    modeSel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  state.hiddenGroups.length = 0;
+  state.view.invalidateSprites();
+  await wait(60);
 
   const panel = document.getElementById('visibility-panel');
   const toggle = document.getElementById('visibility-toggle');

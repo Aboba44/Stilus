@@ -53,6 +53,9 @@ const fail = (m) => fails.push(m);
   if (hydro.carvedMask) doc.mask = hydro.carvedMask;
   doc.setHydro(hydro);
   doc.setClimate(hydro.climate);
+  // Течения и экватор по умолчанию выключены (это диагностические слои),
+  // поэтому тест включает их явно — иначе проверять нечего.
+  doc.setVisibility({ ...doc.visibility, currents: true, equator: true });
   doc.rebuildSdfAll();
 
   const render = (wx0, w, h) => {
@@ -63,13 +66,15 @@ const fail = (m) => fails.push(m);
   const same = (a, b, ia, ib) => a[ia] === b[ib] && a[ia + 1] === b[ib + 1] && a[ia + 2] === b[ib + 2];
 
   // 1. кадр не зависит от начала координат: общая часть двух кадров совпадает
-  const A = render(600, 260, H);
+  // Кадр A шире сравниваемой полосы: стрелка у правого края B может
+  // вылезти за границу кадра A, и это не шов, а обрезка кадра.
+  const A = render(600, 280, H);
   const B = render(700, 260, H);
   let diff = 0;
   let first = null;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < 160; x++) {
-      const ia = (y * 260 + x + 100) * 4;
+      const ia = (y * 280 + x + 100) * 4;
       const ib = (y * 260 + x) * 4;
       if (same(A.data, B.data, ia, ib)) continue;
       diff++;
@@ -80,13 +85,13 @@ const fail = (m) => fails.push(m);
 
   // 2. слой вообще есть и его можно выключить
   doc.setVisibility({ ...doc.visibility, currents: false });
-  const off = render(600, 260, H);
+  const off = render(600, 280, H);
   doc.setVisibility({ ...doc.visibility, currents: true });
   let arrows = 0;
   let onLand = 0;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < 260; x++) {
-      const i = (y * 260 + x) * 4;
+      const i = (y * 280 + x) * 4;
       if (same(A.data, off.data, i, i)) continue;
       arrows++;
       if (doc.mask[y * W + (x + 600)] >= 128) onLand++;

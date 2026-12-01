@@ -115,6 +115,12 @@ const typeFlag = flags.find((f) => f.startsWith('--type='));
 const worldType = typeFlag ? typeFlag.slice('--type='.length) : null;
 const presetFlag = flags.find((f) => f.startsWith('--preset='));
 const presetIndex = presetFlag ? Number(presetFlag.slice('--preset='.length)) || 0 : 0;
+// --strength=0…1: сила цвета биомов. Без флага — как в палитре (пергамент 0.55).
+// Нужен, чтобы сравнить, насколько читаются оттенки, не трогая стиль.
+const strengthFlag = flags.find((f) => f.startsWith('--strength='));
+const strengthOverride = strengthFlag ? Number(strengthFlag.slice('--strength='.length)) : null;
+// --heights: режим «Высоты» (суша красится высотой, а не биомом).
+const withHeights = flags.includes('--heights');
 
 (async () => {
   const t0 = Date.now();
@@ -150,10 +156,14 @@ const presetIndex = presetFlag ? Number(presetFlag.slice('--preset='.length)) ||
       tectonics: 1,
       plates: world.plates,
       hotspots: world.hotspots,
-      climate: { equator: 0.5, heat: 0, wet: 1 }
+      climate: { equator: 0.5, heat: 0, wet: 1, v: 2 }
     });
     if (hydro.carvedMask) doc.mask = hydro.carvedMask;
     doc.setHydro(hydro);
+    if (hydro.climate && Number.isFinite(strengthOverride)) {
+      hydro.climate.strength = Math.max(0, Math.min(1, strengthOverride));
+    }
+    if (withHeights) doc.visibility.heights = true;
     doc.setClimate(hydro.climate);
     doc.rebuildSdfAll();
     climateMs = Date.now() - t;

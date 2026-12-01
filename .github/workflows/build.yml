@@ -76,6 +76,12 @@ jobs:
       - name: Климат
         run: node scripts/tests/climate.js
 
+      - name: Кромка пакового льда
+        run: node scripts/tests/ice-edge.js
+
+      - name: Снег на суше
+        run: node scripts/tests/snowline.js
+
       - name: Страны
         run: node scripts/tests/countries.js
 

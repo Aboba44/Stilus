@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('api', {
   getHotkeys: () => ipcRenderer.invoke('settings:hotkeys'),
   setHotkeys: (map) => ipcRenderer.invoke('settings:hotkeys:set', map),
 
+  // Вид карты — пресет видимости слоёв, настройка программы, а не карты.
+  getMapView: () => ipcRenderer.invoke('settings:mapview'),
+  setMapView: (view) => ipcRenderer.invoke('settings:mapview:set', view),
+
   // Язык интерфейса — настройка программы, как и клавиши: 'auto' | 'ru' | 'en'.
   getLang: () => ipcRenderer.invoke('settings:lang'),
   setLang: (value) => ipcRenderer.invoke('settings:lang:set', value),

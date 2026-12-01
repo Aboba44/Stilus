@@ -32,6 +32,10 @@
   const seedEl = document.getElementById('seed-input');
   seedEl.value = '4242';
   seedEl.dispatchEvent(new Event('change', { bubbles: true }));
+  // Озёрность — стартовый параметр гидросети; проверяем, что он доходит.
+  const lakesEl = document.querySelector('[data-gen="lakes"]');
+  lakesEl.value = '80';
+  lakesEl.dispatchEvent(new Event('input', { bubbles: true }));
   document.getElementById('start-create').click();
   await wait(250);
   await idle(240000);
@@ -47,6 +51,10 @@
   out.climateField = !!doc.climate;
   out.hasSst = !!doc.climate.sst;
   if (!out.climateField) fail('климат не посчитан');
+  out.lakesParam = doc.world.params.lakes;
+  out.lakesCarved = doc.hydro && doc.hydro.stats ? doc.hydro.stats.lakesCarved : null;
+  if (Number(out.lakesParam) !== 80) fail('стартовая озёрность не дошла до параметров: ' + out.lakesParam);
+  if (!Number.isFinite(Number(out.lakesCarved))) fail('озёрность не дошла до гидросети');
 
   // --- 2. кнопка в шапке открывает панель
   const btn = document.getElementById('climate-toggle');
@@ -206,8 +214,14 @@
   out.iceRow = !!iceRow && !iceRow.disabled;
   if (!out.curRow) fail('в «Видимости» нет включённой строки «Течения»');
   if (!out.iceRow) fail('в «Видимости» нет включённой строки «Лёд»');
+  // Течения по умолчанию выключены (диагностический слой). Сначала включаем,
+  // чтобы проверить именно гашение, а не исходное состояние.
+  if (state.visibility.currents === false) {
+    visRow('currents').click();
+    await wait(40);
+  }
   // панель перерисовывается после каждого клика — строку берём заново
-  curRow.click();
+  visRow('currents').click();
   await wait(40);
   visRow('ice').click();
   await wait(60);

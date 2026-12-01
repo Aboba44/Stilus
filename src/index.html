@@ -78,6 +78,11 @@
   <main class="workspace">
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
+      <div class="height-legend" id="height-legend" hidden>
+        <div class="height-legend-title" data-i18n="Высоты">Высоты</div>
+        <div class="height-legend-bar" id="height-legend-bar"></div>
+        <div class="height-legend-ticks" id="height-legend-ticks"></div>
+      </div>
       <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text" data-i18n="Строим карту…">Строим карту…</span></div>
     </section>
 
@@ -484,6 +489,10 @@
     <span id="status-coords">0, 0</span>
     <span class="dot"></span>
     <span class="status-hint" id="status-hint" data-i18n="ЛКМ — суша · ПКМ — вода · Пробел — сдвиг">ЛКМ — суша · ПКМ — вода · Пробел — сдвиг</span>
+    <label class="status-mode" title="Вид карты: что показывать" data-i18n-title="Вид карты: что показывать">
+      <span class="status-mode-label" data-i18n="Карта">Карта</span>
+      <select id="map-mode" class="status-mode-select" aria-label="Вид карты" data-i18n-aria="Вид карты"></select>
+    </label>
     <button class="status-vis" id="visibility-toggle" data-action="toggle-visibility" title="Видимость слоёв" data-i18n-title="Видимость слоёв" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12s3.5-6 9.4-6 9.4 6 9.4 6-3.5 6-9.4 6-9.4-6-9.4-6z"/><circle cx="12" cy="12" r="2.7"/></svg>
       <span data-i18n="Видимость">Видимость</span>
@@ -631,6 +640,35 @@
     </footer>
   </div>
 
+  <div class="preset-dialog" id="preset-dialog" hidden>
+    <div class="preset-card" role="dialog" aria-modal="true" aria-labelledby="preset-title">
+      <header class="preset-head">
+        <div class="preset-copy">
+          <span class="preset-kicker" data-i18n="Вид карты">Вид карты</span>
+          <h2 class="preset-title" id="preset-title" data-i18n="Мои пресеты">Мои пресеты</h2>
+          <p class="preset-sub" data-i18n="Пресет запоминает, что видно на карте: слои, значки гор и скрытые категории символов. Имя в списке правится, ↻ заменяет вид текущим, ✕ удаляет; в файл карты пресет не пишется.">Пресет запоминает, что видно на карте: слои, значки гор и скрытые категории символов. Имя в списке правится, ↻ заменяет вид текущим, ✕ удаляет; в файл карты пресет не пишется.</p>
+        </div>
+        <button class="icon-btn" data-action="close-presets" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
+      </header>
+      <div class="preset-body">
+        <div class="preset-create">
+          <input class="preset-input" id="preset-name" type="text" maxlength="40" placeholder="Название пресета" data-i18n-ph="Название пресета" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-accent" id="preset-create" data-i18n="Сохранить текущий вид">Сохранить текущий вид</button>
+        </div>
+        <p class="preset-hint" id="preset-hint" hidden></p>
+        <div class="preset-list" id="preset-list"></div>
+        <div class="preset-confirm" id="preset-confirm" hidden>
+          <span class="preset-confirm-text" id="preset-confirm-text"></span>
+          <button class="btn btn-ghost" id="preset-confirm-cancel" data-i18n="Отмена">Отмена</button>
+          <button class="btn btn-accent" id="preset-confirm-ok" data-i18n="Заменить">Заменить</button>
+        </div>
+      </div>
+      <footer class="preset-foot">
+        <button class="btn btn-ghost" data-action="close-presets" data-i18n="Готово">Готово</button>
+      </footer>
+    </div>
+  </div>
+
   <div class="start" id="start-screen" hidden>
     <div class="start-card">
       <header class="start-head">
@@ -707,7 +745,16 @@
                 <label class="field" data-gen-row="islands"><span data-i18n-label="Дробность островов">Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
                 <label class="field" data-gen-row="islands"><span data-i18n-label="Вытянутость островов">Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
                 <label class="field" data-gen-row="coast"><span data-i18n-label="Изрезанность">Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
+                <div class="start-caption" data-i18n="Вода">Вода</div>
                 <label class="field" data-gen-row="rivers"><span data-i18n-label="Реки">Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
+                <label class="field" data-gen-row="rivers"><span data-i18n-label="Озёрность">Озёрность <b data-gen-val="lakes">50%</b></span><input type="range" data-gen="lakes" min="0" max="100" step="1" value="50" /></label>
+                <label class="field"><span data-i18n-label="Ширина отмели">Ширина отмели <b data-gen-val="shore">34 px</b></span><input type="range" data-gen="shore" min="0" max="200" step="1" value="34" /></label>
+                <div class="start-caption" data-i18n="Климат">Климат</div>
+                <label class="field" data-gen-row="climate"><span data-i18n-label="Экватор">Экватор <b data-gen-val="climateEq">50%</b></span><input type="range" data-gen="climateEq" min="15" max="85" step="1" value="50" /></label>
+                <label class="field" data-gen-row="climate"><span data-i18n-label="Тепло">Тепло <b data-gen-val="climateHeat">0 °C</b></span><input type="range" data-gen="climateHeat" min="-10" max="10" step="1" value="0" /></label>
+                <label class="field" data-gen-row="climate"><span data-i18n-label="Влажность">Влажность <b data-gen-val="climateWet">100%</b></span><input type="range" data-gen="climateWet" min="40" max="180" step="1" value="100" /></label>
+                <label class="field" data-gen-row="climate"><span data-i18n-label="Ширина пояса">Ширина пояса <b data-gen-val="climateBand">100%</b></span><input type="range" data-gen="climateBand" min="40" max="220" step="1" value="100" /></label>
+                <p class="panel-note" data-i18n="Климат применяется при создании мира; потом его можно менять в панели «Климат». Озёрность — сколько мелких впадин считать озёрами; ширина отмели — полоса мелководья у берега.">Климат применяется при создании мира; потом его можно менять в панели «Климат». Озёрность — сколько мелких впадин считать озёрами; ширина отмели — полоса мелководья у берега.</p>
                 <p class="panel-note" data-i18n="Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.">Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.</p>
                 <p class="panel-note" data-i18n="Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
               </div>
@@ -766,6 +813,7 @@
   <script src="js/worlddoc.js"></script>
   <script src="js/fonts.js"></script>
   <script src="js/hotkeys.js"></script>
+  <script src="js/viewmodes.js"></script>
   <script src="js/view.js"></script>
   <script src="js/app.js"></script>
 </body>

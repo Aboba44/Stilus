@@ -62,10 +62,28 @@ const SEED = 20261127;
     if (per < 50) fails.push(`контуры подозрительно короткие: ${per} точек`);
   }
 
+  // Озёрность на старте: порог впадины. Меньше порог — больше мелких озёр.
+  const few = Hydro.build({
+    mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true,
+    lakeMinShare: 0.005
+  });
+  const many = Hydro.build({
+    mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true,
+    lakeMinShare: 0.00005
+  });
+  if (!(few.stats.lakesCarved <= hydro.stats.lakesCarved)) {
+    fails.push(`высокий порог дал больше озёр: ${few.stats.lakesCarved} > ${hydro.stats.lakesCarved}`);
+  }
+  if (!(many.stats.lakesCarved >= hydro.stats.lakesCarved)) {
+    fails.push(`низкий порог дал меньше озёр: ${many.stats.lakesCarved} < ${hydro.stats.lakesCarved}`);
+  }
+
   console.log(JSON.stringify({
     ok: fails.length === 0,
     seed: SEED,
     lakesCarved: hydro.stats.lakesCarved,
+    lakesFew: few.stats.lakesCarved,
+    lakesMany: many.stats.lakesCarved,
     carvedWater: added,
     shapes: shapes.length,
     fails
