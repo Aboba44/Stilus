@@ -351,6 +351,46 @@
           takenX.push(x);
           takenY.push(y);
           reliefCount++;
+
+          // Группа-пик: у крупного знака 1–2 поменьше у основания, сбоку.
+          // Одиночный треугольник читается как значок на карте, группа — как
+          // горный узел; спутники стоят почти на той же линии основания.
+          const peers = 1 + Math.round(hash2(gx, gy, seed + 1201));
+          const side0 = hash2(gx, gy, seed + 1223) < 0.5 ? -1 : 1;
+          for (let p = 1; p <= peers; p++) {
+            const side = p === 1 ? side0 : -side0;
+            const r1 = hash2(gx + p * 7, gy + p * 11, seed + 1409);
+            const sx = x + side * triW * grow * (0.7 + 0.22 * r1);
+            const sy = y + (hash2(gx + p * 3, gy + p * 5, seed + 1447) - 0.5) * triH * grow * 0.16;
+            if (sx < margin || sy < margin || sx > w - margin || sy > h - margin) continue;
+            const sgx = clamp(Math.floor(sx / cell), 0, gw - 1);
+            const sgy = clamp(Math.floor(sy / cell), 0, gh - 1);
+            const si = sgy * gw + sgx;
+            // Спутник остаётся в горах: та же высотная ступень и не вода.
+            if (!land[si] || dist[si] < seaGap || elev[si] < thr) continue;
+            let clash2 = false;
+            for (let k = 0; k < takenX.length; k++) {
+              if (Math.abs(takenX[k] - sx) < triW * 0.5 && Math.abs(takenY[k] - sy) < triH * 0.35) {
+                clash2 = true;
+                break;
+              }
+            }
+            if (clash2) continue;
+            const small = 0.55 + 0.2 * hash2(sgx, sgy, seed + 1511);
+            triangles.push({
+              x: +sx.toFixed(1),
+              y: +sy.toFixed(1),
+              w: +(triW * grow * small).toFixed(2),
+              h: +(triH * grow * small).toFixed(2),
+              rot: +((jitter + (hash2(sgx, sgy, seed + 1601) - 0.5) * 0.4) * 0.12).toFixed(3),
+              chain: -1,
+              rank: +((0.2 + 0.6 * t) * 0.75).toFixed(3),
+              src: 'relief'
+            });
+            takenX.push(sx);
+            takenY.push(sy);
+            reliefCount++;
+          }
         }
       }
     }
