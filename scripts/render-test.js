@@ -100,7 +100,8 @@ function profile(ctx, data, w, y) {
   return row;
 }
 
-// Флаги: --climate (климат и биомы), --type=clusters|supercontinent|… (тип мира).
+// Флаги: --climate (климат и биомы), --type=clusters|supercontinent|… (тип мира),
+// --strength=0…1 (сила цвета биомов), --heights (режим высот), --contours (горизонтали).
 // Позиционные аргументы — путь, ширина, высота, затем кроп.
 const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
 const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -121,6 +122,7 @@ const strengthFlag = flags.find((f) => f.startsWith('--strength='));
 const strengthOverride = strengthFlag ? Number(strengthFlag.slice('--strength='.length)) : null;
 // --heights: режим «Высоты» (суша красится высотой, а не биомом).
 const withHeights = flags.includes('--heights');
+const withContours = flags.includes('--contours');
 
 (async () => {
   const t0 = Date.now();
@@ -164,6 +166,7 @@ const withHeights = flags.includes('--heights');
       hydro.climate.strength = Math.max(0, Math.min(1, strengthOverride));
     }
     if (withHeights) doc.visibility.heights = true;
+    if (withContours) doc.visibility.contours = true;
     doc.setClimate(hydro.climate);
     doc.rebuildSdfAll();
     climateMs = Date.now() - t;

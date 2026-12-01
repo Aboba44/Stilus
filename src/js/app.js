@@ -6613,6 +6613,8 @@
     // Высоты — тот же слой климата, но суша красится высотой: подменяет
     // цвет биомов, поэтому «Климат» при этом не гасится.
     push('base', 'heights', T('Высоты (рельеф)'), hasClimate && v.heights === true, { disabled: !hasClimate });
+    // Горизонтали: линии по высоте. Работают и без цветовой шкалы.
+    push('base', 'contours', T('Горизонтали'), hasClimate && v.contours === true, { disabled: !hasClimate });
     // Течения — тоже вид: стрелки по воде из полей климата.
     push('base', 'currents', T('Течения'), hasClimate && v.currents !== false, { disabled: !hasClimate });
     // Лёд — тоже вид: паковый лёд у полюсов и лёд на озёрах/реках.

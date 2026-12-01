@@ -8,9 +8,9 @@
 
 | Файл | Строк | Символов | ≈токенов целиком |
 |---|---|---|---|
-| `app.js` | 10436 | 374478 | ~104022 |
+| `app.js` | 10438 | 374656 | ~104071 |
 | `hydro.js` | 2390 | 87854 | ~24404 |
-| `mapdoc.js` | 2261 | 95999 | ~26666 |
+| `mapdoc.js` | 2349 | 97649 | ~27125 |
 | `worldgen.js` | 1948 | 79146 | ~21985 |
 | `view.js` | 1327 | 47627 | ~13230 |
 | `climate.js` | 972 | 36785 | ~10218 |
@@ -20,12 +20,12 @@
 | `hotkeys.js` | 350 | 13488 | ~3747 |
 | `mountains.js` | 333 | 11520 | ~3200 |
 | `coastsnap.js` | 324 | 11354 | ~3154 |
-| `viewmodes.js` | 316 | 10218 | ~2838 |
+| `viewmodes.js` | 318 | 10374 | ~2882 |
 | `worlddoc.js` | 246 | 8950 | ~2486 |
 | `i18n.js` | 196 | 6714 | ~1865 |
 | `fonts.js` | 164 | 5556 | ~1543 |
 
-## app.js — 10436 строк
+## app.js — 10438 строк
 
 - 310–462 (153 стр.) **утилиты** — `setDirty`:312, `busy`:320, `setBusyText`:325, `idle`:329, `updateMeta`:333, `unionRect`:361, `requestFlush`:372, `flush`:378, `drawScene`:402
 - 463–702 (240 стр.) **карта** — `extractRect`:465, `restoreRect`:476, `newMap`:484, `commitStroke`:547, `undo`:570, `redo`:579, `applyEntry`:588
@@ -52,19 +52,19 @@
 - 6051–6145 (95 стр.) **синхронизация UI** — `syncMapStyleControls`:6053, `syncTextureCards`:6073, `syncMapControls`:6085, `syncUiControls`:6107, `syncCustomizer`:6139
 - 6146–6236 (91 стр.) **превью** — `schedulePreview`:6148, `renderMapPreview`:6154, `renderMapPreviewInner`:6165, `switchCustomizeTab`:6200, `openCustomize`:6217, `closeCustomize`:6230
 - 6237–6560 (324 стр.) **настройки** — `hotkeyStatus`:6243, `renderHotkeyList`:6248, `startHotkeyCapture`:6276, `onHotkeyCapture`:6285, `afterHotkeysChanged`:6328, `applyHotkeyTitles`:6335, `saveHotkeys`:6355, `loadHotkeys`:6363, `renderLangChips`:6374, `refreshTranslatedUi`:6392, `loadLang`:6444, `setUiLang`:6456, `openSettings`:6467, `closeSettings`:6481 … ещё 2
-- 6561–6755 (195 стр.) **видимость** — `stampCategory`:6571, `visibilityGroupCounts`:6576, `renderVisibilityList`:6585, `applyBaseVisibility`:6642, `applySymbolVisibility`:6649, `syncHeightLegend`:6658, `toggleVisibilityItem`:6687, `showAllVisibility`:6710, `resetVisibility`:6732
-- 6756–6931 (176 стр.) **вид карты** — `viewModeLabel`:6764, `renderModeSelect`:6778, `applyViewMode`:6801, `markViewCustom`:6828, `mapViewPayload`:6843, `saveMapViewSoon`:6861, `saveMapViewNow`:6870, `loadMapView`:6882, `bindModeSelect`:6913
-- 6932–7245 (314 стр.) **свои пресеты вида** — `currentViewMountains`:6938, `presetNameDefault`:6945, `presetHint`:6954, `nextPresetId`:6961, `renderPresetList`:6971, `openPresetDialog`:7016, `closePresetDialog`:7045, `createPreset`:7055, `renamePreset`:7091, `askUpdatePreset`:7115, `clearPresetConfirm`:7126, `updatePreset`:7134, `deletePreset`:7154, `bindPresetDialog`:7170 … ещё 4
-- 7246–7279 (34 стр.) **выход из программы** — `openExitPrompt`:7248, `closeExitPrompt`:7261, `answerExit`:7267
-- 7280–7364 (85 стр.) **кнопки окна в шапке** — `setWindowMaximized`:7282, `updateHint`:7314
-- 7365–7487 (123 стр.) **инструменты и режимы** — `syncPanelModes`:7394, `setToolsOpen`:7411, `setWaterFlyout`:7420, `setTool`:7428, `updateZoomLabel`:7478, `zoomBy`:7482
-- 7488–7924 (437 стр.) **файлы** — `terrainCoarsePayload`:7494, `saveMap`:7506, `openMapData`:7594, `openMap`:7832, `openMapFromShell`:7842, `exportPng`:7850
-- 7925–8009 (85 стр.) **старт-экран математика листа** — `fitSheet`:7934, `sheetFromArea`:7957, `matchAspect`:7962, `matchStep`:7971, `ratioLabel`:7986, `mpLabel`:8001, `estimateSeconds`:8006
-- 8010–8404 (395 стр.) **построение и синхронизация стартового экрана** — `makeChip`:8012, `renderStartScreen`:8020, `applyAspect`:8082, `applyStep`:8094, `applyLegacy`:8105, `applyType`:8117, `onSheetInput`:8130, `commitSheet`:8161, `swapSheet`:8175, `syncSheetChips`:8185, `syncSheetPreview`:8199, `sheetInvalid`:8217, `syncSheetNote`:8223, `syncLayerUI`:8248 … ещё 9
-- 8405–8460 (56 стр.) **память настроек новой карты (%APPDATA%\Stilus\settings.json)** — `saveNewMapOptions`:8407, `loadNewMapOptions`:8422
-- 8461–8877 (417 стр.) **инициализация панели «Надписи» и «Слои»** — `populateFontOptions`:8468, `renderUserFonts`:8494, `addUserFonts`:8519, `removeUserFont`:8557, `syncLabelPanel`:8576, `renderLayerPanel`:8632, `setActiveLayer`:8724, `renameLayer`:8731, `addLayer`:8774, `moveLayer`:8793, `deleteLayer`:8807, `moveSelectionToLayer`:8847
-- 8878–9741 (864 стр.) **обработчики интерфейса** — `bind`:8882, `bindToolbar`:8904, `bindBrushes`:8951, `bindPlateEditor`:9041, `bindLabelPanel`:9092, `bindLayerPanel`:9217, `bindAssetPanel`:9242, `bindStartScreen`:9268, `bindDialogs`:9299, `bindCanvasInput`:9310, `bindHotkeys`:9334, `bindShellEvents`:9605, `setBrushSize`:9629, `adjustBrush`:9644 … ещё 3
-- 9742–10436 (695 стр.) **плиты** — `plateSpeed`:9746, `plateAngleDeg`:9750, `syncPlatePanel`:9754, `selectPlate`:9805, `openPlateEditor`:9816, `closePlateEditor`:9849, `plateHitAt`:9874, `movePlateDrag`:9900, `addPlate`:9925, `deletePlate`:9950, `applyPlateEdits`:9966, `togglePlates`:10074, `fitView`:10091, `handleAction`:10097 … ещё 1
+- 6561–6757 (197 стр.) **видимость** — `stampCategory`:6571, `visibilityGroupCounts`:6576, `renderVisibilityList`:6585, `applyBaseVisibility`:6644, `applySymbolVisibility`:6651, `syncHeightLegend`:6660, `toggleVisibilityItem`:6689, `showAllVisibility`:6712, `resetVisibility`:6734
+- 6758–6933 (176 стр.) **вид карты** — `viewModeLabel`:6766, `renderModeSelect`:6780, `applyViewMode`:6803, `markViewCustom`:6830, `mapViewPayload`:6845, `saveMapViewSoon`:6863, `saveMapViewNow`:6872, `loadMapView`:6884, `bindModeSelect`:6915
+- 6934–7247 (314 стр.) **свои пресеты вида** — `currentViewMountains`:6940, `presetNameDefault`:6947, `presetHint`:6956, `nextPresetId`:6963, `renderPresetList`:6973, `openPresetDialog`:7018, `closePresetDialog`:7047, `createPreset`:7057, `renamePreset`:7093, `askUpdatePreset`:7117, `clearPresetConfirm`:7128, `updatePreset`:7136, `deletePreset`:7156, `bindPresetDialog`:7172 … ещё 4
+- 7248–7281 (34 стр.) **выход из программы** — `openExitPrompt`:7250, `closeExitPrompt`:7263, `answerExit`:7269
+- 7282–7366 (85 стр.) **кнопки окна в шапке** — `setWindowMaximized`:7284, `updateHint`:7316
+- 7367–7489 (123 стр.) **инструменты и режимы** — `syncPanelModes`:7396, `setToolsOpen`:7413, `setWaterFlyout`:7422, `setTool`:7430, `updateZoomLabel`:7480, `zoomBy`:7484
+- 7490–7926 (437 стр.) **файлы** — `terrainCoarsePayload`:7496, `saveMap`:7508, `openMapData`:7596, `openMap`:7834, `openMapFromShell`:7844, `exportPng`:7852
+- 7927–8011 (85 стр.) **старт-экран математика листа** — `fitSheet`:7936, `sheetFromArea`:7959, `matchAspect`:7964, `matchStep`:7973, `ratioLabel`:7988, `mpLabel`:8003, `estimateSeconds`:8008
+- 8012–8406 (395 стр.) **построение и синхронизация стартового экрана** — `makeChip`:8014, `renderStartScreen`:8022, `applyAspect`:8084, `applyStep`:8096, `applyLegacy`:8107, `applyType`:8119, `onSheetInput`:8132, `commitSheet`:8163, `swapSheet`:8177, `syncSheetChips`:8187, `syncSheetPreview`:8201, `sheetInvalid`:8219, `syncSheetNote`:8225, `syncLayerUI`:8250 … ещё 9
+- 8407–8462 (56 стр.) **память настроек новой карты (%APPDATA%\Stilus\settings.json)** — `saveNewMapOptions`:8409, `loadNewMapOptions`:8424
+- 8463–8879 (417 стр.) **инициализация панели «Надписи» и «Слои»** — `populateFontOptions`:8470, `renderUserFonts`:8496, `addUserFonts`:8521, `removeUserFont`:8559, `syncLabelPanel`:8578, `renderLayerPanel`:8634, `setActiveLayer`:8726, `renameLayer`:8733, `addLayer`:8776, `moveLayer`:8795, `deleteLayer`:8809, `moveSelectionToLayer`:8849
+- 8880–9743 (864 стр.) **обработчики интерфейса** — `bind`:8884, `bindToolbar`:8906, `bindBrushes`:8953, `bindPlateEditor`:9043, `bindLabelPanel`:9094, `bindLayerPanel`:9219, `bindAssetPanel`:9244, `bindStartScreen`:9270, `bindDialogs`:9301, `bindCanvasInput`:9312, `bindHotkeys`:9336, `bindShellEvents`:9607, `setBrushSize`:9631, `adjustBrush`:9646 … ещё 3
+- 9744–10438 (695 стр.) **плиты** — `plateSpeed`:9748, `plateAngleDeg`:9752, `syncPlatePanel`:9756, `selectPlate`:9807, `openPlateEditor`:9818, `closePlateEditor`:9851, `plateHitAt`:9876, `movePlateDrag`:9902, `addPlate`:9927, `deletePlate`:9952, `applyPlateEdits`:9968, `togglePlates`:10076, `fitView`:10093, `handleAction`:10099 … ещё 1
 
 ## hydro.js — 2390 строк
 
@@ -88,33 +88,34 @@
 - 1842–2338 (497 стр.) **склейка участков в речные системы.** — `makeFeature`:1899, `terrain`:2130, `cleanTinyWater`:2186, `carveMask`:2258, `buildClimate`:2309
 - 2339–2390 (52 стр.) **файл** — `toJSON`:2341, `fromJSON`:2363
 
-## mapdoc.js — 2261 строк
+## mapdoc.js — 2349 строк
 
 - 16–53 (38 стр.) **оттенки биомов**
 - 54–98 (45 стр.) **гипсометрическая шкала** — `heightRampColor`:85
 - 99–173 (75 стр.) **шум** — `hash2`:101, `smoothStep01`:108, `noise2`:112, `fbm2`:126, `sampleTexture`:134, `blendChannel`:164
 - 174–204 (31 стр.) **преобразование** — `dt1d`:180
 - 205–261 (57 стр.) **палитры** — `hexToRgb`:214, `mixRgb`:221, `shade`:225, `blurRgb`:230
-- 262–643 (382 стр.) **MapDoc**
-- 644–819 (176 стр.) **рендер**
-- 820–1489 (670 стр.) **вода**
-- 1490–1543 (54 стр.) **рябь воды**
-- 1544–1567 (24 стр.) **рваный край: пиксель за контуром листа просто прозрачен**
-- 1568–1639 (72 стр.) **вода: море, озёра, реки — одна вода, потому что озеро в маске**
-- 1640–1750 (111 стр.) **море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов**
-- 1751–1778 (28 стр.) **солёное озеро: молочный оттенок по клеткам гидросети.**
-- 1779–1871 (93 стр.) **суша**
-- 1872–1885 (14 стр.) **течения: стрелки поверх воды, под болотом и реками**
-- 1886–1899 (14 стр.) **болото: поверх суши, под реками и линией берега**
-- 1900–1915 (16 стр.) **горы: поверх суши и болота, под реками**
-- 1916–1931 (16 стр.) **страны: поверх гор и болота, под реками**
-- 1932–1945 (14 стр.) **вода: реки и озёра поверх суши, под линией берега**
-- 1946–1955 (10 стр.) **линия берега**
-- 1956–1968 (13 стр.) **линия экватора: тёплый пунктир по миру, толщина ~1.5 px.**
-- 1969–2012 (44 стр.) **виньетка по краям листа**
-- 2013–2105 (93 стр.) **кисть**
-- 2106–2148 (43 стр.) **служебное**
-- 2149–2261 (113 стр.) **вода (гидросеть)** — `hydroUnion`:2157, `hydroUnion2`:2166, `hydroStroke`:2173
+- 262–688 (427 стр.) **MapDoc**
+- 689–864 (176 стр.) **рендер**
+- 865–1540 (676 стр.) **вода**
+- 1541–1594 (54 стр.) **рябь воды**
+- 1595–1618 (24 стр.) **рваный край: пиксель за контуром листа просто прозрачен**
+- 1619–1690 (72 стр.) **вода: море, озёра, реки — одна вода, потому что озеро в маске**
+- 1691–1801 (111 стр.) **море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов**
+- 1802–1829 (28 стр.) **солёное озеро: молочный оттенок по клеткам гидросети.**
+- 1830–1886 (57 стр.) **суша**
+- 1887–1959 (73 стр.) **горизонтали: линии по высоте, тонкие, в экранных пикселях.**
+- 1960–1973 (14 стр.) **течения: стрелки поверх воды, под болотом и реками**
+- 1974–1987 (14 стр.) **болото: поверх суши, под реками и линией берега**
+- 1988–2003 (16 стр.) **горы: поверх суши и болота, под реками**
+- 2004–2019 (16 стр.) **страны: поверх гор и болота, под реками**
+- 2020–2033 (14 стр.) **вода: реки и озёра поверх суши, под линией берега**
+- 2034–2043 (10 стр.) **линия берега**
+- 2044–2056 (13 стр.) **линия экватора: тёплый пунктир по миру, толщина ~1.5 px.**
+- 2057–2100 (44 стр.) **виньетка по краям листа**
+- 2101–2193 (93 стр.) **кисть**
+- 2194–2236 (43 стр.) **служебное**
+- 2237–2349 (113 стр.) **вода (гидросеть)** — `hydroUnion`:2245, `hydroUnion2`:2254, `hydroStroke`:2261
 
 ## worldgen.js — 1948 строк
 
@@ -187,9 +188,9 @@
 
 - 1–324 (324 стр.) начало файла — `pointInContours`:26, `touchesWater`:42, `regionHasWater`:63, `shoelace`:115, `smoothLoop`:123, `dedupe`:140, `snap`:158
 
-## viewmodes.js — 316 строк
+## viewmodes.js — 318 строк
 
-- 1–316 (316 стр.) начало файла — `flags`:54, `cleanName`:122, `cleanGroups`:127, `cleanVisibility`:143, `sameGroups`:153, `idTaken`:162, `cleanPresets`:170, `userMode`:192, `modes`:204, `byId`:209, `flagsOf`:215, `mountainsOn`:221, `hiddenGroupsOf`:227, `defaults`:233 … ещё 3
+- 1–318 (318 стр.) начало файла — `flags`:54, `cleanName`:124, `cleanGroups`:129, `cleanVisibility`:145, `sameGroups`:155, `idTaken`:164, `cleanPresets`:172, `userMode`:194, `modes`:206, `byId`:211, `flagsOf`:217, `mountainsOn`:223, `hiddenGroupsOf`:229, `defaults`:235 … ещё 3
 
 ## worlddoc.js — 246 строк
 

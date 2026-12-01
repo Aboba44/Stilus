@@ -254,6 +254,7 @@
   'Биомы': 'Biomes',
   'Высоты': 'Elevation',
   'Высоты (рельеф)': 'Elevation (relief)',
+  'Горизонтали': 'Contours',
   'Гидрография': 'Hydrology',
   'Только суша': 'Land only',
   '＋ Сохранить текущий вид…': '＋ Save current view…',

@@ -60,6 +60,9 @@
   out.modeSet = state.viewMode === 'heights';
   out.visOn = state.visibility.heights === true && doc.visibility.heights === true;
   if (!out.visOn) fail('режим не дошёл до документа');
+  // в режиме «Высоты» горизонтали включены по умолчанию
+  out.contoursOn = state.visibility.contours === true && doc.visibility.contours === true;
+  if (!out.contoursOn) fail('в режиме «Высоты» не включились горизонтали');
 
   // --- 2. легенда: видна, 4 подписи в метрах
   out.legendVisible = !legend.hidden;
@@ -85,6 +88,8 @@
   const row = document.querySelector('#visibility-list [data-vis-kind="base"][data-vis-key="heights"]');
   out.hasRow = !!row;
   if (!row) fail('в «Видимости» нет строки «Высоты (рельеф)»');
+  out.hasContourRow = !!document.querySelector('#visibility-list [data-vis-kind="base"][data-vis-key="contours"]');
+  if (!out.hasContourRow) fail('в «Видимости» нет строки «Горизонтали»');
   else {
     row.click();
     await wait(120);

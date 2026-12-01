@@ -310,7 +310,7 @@
       // в документе сессии и намеренно не попадают ни в `.wmap`, ни в историю.
       // Течения и экватор — диагностические слои: по умолчанию выключены,
       // иначе новая карта сразу покрыта стрелками и пунктиром.
-      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false };
+      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false, contours: false };
 
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
@@ -390,8 +390,53 @@
       this.climate = climate || null;
       this._climColors = null;
       this._heightRamp = null;
+      this._contourField = null;
       this._sstSmooth = null;
       this.buildClimateColors();
+    }
+
+    /**
+     * Поле высот для горизонталей: сглаженная копия `climate.alt`.
+     * Рельеф на сетке климата шумит на масштабе клетки (2 px), и горизонтали
+     * по нему идут «пузырями». Три прохода 3×3 только по суше: у воды высота
+     * ноль, и без маски берег подтягивал бы линии к морю.
+     */
+    contourField() {
+      const cl = this.climate;
+      if (!cl || !cl.alt || !cl.land) return null;
+      if (this._contourField && this._contourField.cl === cl) return this._contourField.data;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const land = cl.land;
+      let a = Float32Array.from(cl.alt);
+      let b = new Float32Array(a.length);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let y = 0; y < gh; y++) {
+          const y0 = y > 0 ? y - 1 : 0;
+          const y1 = y + 1 < gh ? y + 1 : gh - 1;
+          for (let x = 0; x < gw; x++) {
+            const x0 = x > 0 ? x - 1 : 0;
+            const x1 = x + 1 < gw ? x + 1 : gw - 1;
+            let sum = 0;
+            let n = 0;
+            for (let dy = y0; dy <= y1; dy++) {
+              for (let dx = x0; dx <= x1; dx++) {
+                const j = dy * gw + dx;
+                if (!land[j]) continue;
+                sum += a[j];
+                n++;
+              }
+            }
+            const i = y * gw + x;
+            b[i] = n ? sum / n : a[i];
+          }
+        }
+        const t = a;
+        a = b;
+        b = t;
+      }
+      this._contourField = { cl, data: a };
+      return a;
     }
 
     /**
@@ -884,7 +929,7 @@
       if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
       if (!flags) return;
       let relight = false;
-      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights']) {
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours']) {
         if (flags[key] === undefined) continue;
         const value = flags[key] !== false;
         // «Высоты» меняют не прозрачность, а палитру суши: цвета надо
@@ -1449,6 +1494,12 @@
       const climCell = this._climCell || 1;
       const climGw = this._climGw || 0;
       const climGh = this._climGh || 0;
+      // Горизонтали: линии по высоте, отдельный вид. Шаг 250 м на близком
+      // зуме и 1000 м на дальнем — иначе при отдалении линии сливаются в фон.
+      const contourOn = vis.contours === true && !!(this.climate && this.climate.alt);
+      const clAlt = contourOn ? this.contourField() : null;
+      const contourStep = stride > 3 ? 1000 : 250;
+      const contourCol = c.contour || shade(c.landMid, -0.62);
       const climMaxX = Math.max(0, climGw - 1.002);
       const climMaxY = Math.max(0, climGh - 1.002);
       // Солёные озёра: маска на сетке гидросети (мелкая, мягкая подсветка).
@@ -1789,10 +1840,14 @@
               // на стыке видно шов. Рельеф мира (world.shade) входит множителем;
               // пока генератор держит его ровным, это просто 1.
               const wShade = world && world.shade ? world.shade[i] / 128 : 1;
-              if (climCols) {
-                // Цвет биома билинейно по сетке климата: шаг сетки мельче любого
-                // пятна, поэтому границы биомов — плавные, без квадратов и без
-                // шва на стыке тайлов (координаты мировые).
+              // Координаты сетки климата нужны и цвету биома, и горизонталям:
+              // считаем их один раз.
+              let cw00 = 0;
+              let cw10 = 0;
+              let cw01 = 0;
+              let cw11 = 0;
+              let cBase = -1;
+              if (climCols || contourOn) {
                 let u = x / climCell - 0.5;
                 let v = y / climCell - 0.5;
                 if (u < 0) u = 0;
@@ -1803,24 +1858,57 @@
                 const y0 = v | 0;
                 const uf = u - x0;
                 const vf = v - y0;
-                const i00 = (y0 * climGw + x0) * 3;
+                cw00 = (1 - uf) * (1 - vf);
+                cw10 = uf * (1 - vf);
+                cw01 = (1 - uf) * vf;
+                cw11 = uf * vf;
+                cBase = y0 * climGw + x0;
+              }
+              if (climCols) {
+                // Цвет биома билинейно по сетке климата: шаг сетки мельче любого
+                // пятна, поэтому границы биомов — плавные, без квадратов и без
+                // шва на стыке тайлов (координаты мировые).
+                const i00 = cBase * 3;
                 const i10 = i00 + 3;
                 const i01 = i00 + climGw * 3;
                 const i11 = i01 + 3;
-                const w00 = (1 - uf) * (1 - vf);
-                const w10 = uf * (1 - vf);
-                const w01 = (1 - uf) * vf;
-                const w11 = uf * vf;
-                lr0 = (climCols[i00] * w00 + climCols[i10] * w10 +
-                  climCols[i01] * w01 + climCols[i11] * w11) * wShade;
-                lg0 = (climCols[i00 + 1] * w00 + climCols[i10 + 1] * w10 +
-                  climCols[i01 + 1] * w01 + climCols[i11 + 1] * w11) * wShade;
-                lb0 = (climCols[i00 + 2] * w00 + climCols[i10 + 2] * w10 +
-                  climCols[i01 + 2] * w01 + climCols[i11 + 2] * w11) * wShade;
+                lr0 = (climCols[i00] * cw00 + climCols[i10] * cw10 +
+                  climCols[i01] * cw01 + climCols[i11] * cw11) * wShade;
+                lg0 = (climCols[i00 + 1] * cw00 + climCols[i10 + 1] * cw10 +
+                  climCols[i01 + 1] * cw01 + climCols[i11 + 1] * cw11) * wShade;
+                lb0 = (climCols[i00 + 2] * cw00 + climCols[i10 + 2] * cw10 +
+                  climCols[i01 + 2] * cw01 + climCols[i11 + 2] * cw11) * wShade;
               } else {
                 lr0 = lMid[0] * wShade;
                 lg0 = lMid[1] * wShade;
                 lb0 = lMid[2] * wShade;
+              }
+
+              // --- горизонтали: линии по высоте, тонкие, в экранных пикселях.
+              // Расстояние до уровня считается в метрах, а переводится в
+              // пиксели через местный уклон — поэтому линия везде одной
+              // толщины, и на плоском месте её просто нет.
+              if (contourOn && cBase >= 0 && d > 0 && mask[i] > 127) {
+                const h = clAlt[cBase] * cw00 + clAlt[cBase + 1] * cw10 +
+                  clAlt[cBase + climGw] * cw01 + clAlt[cBase + climGw + 1] * cw11;
+                const gx = Math.abs(clAlt[cBase + 1] - clAlt[cBase]) +
+                  Math.abs(clAlt[cBase + climGw + 1] - clAlt[cBase + climGw]);
+                const gy = Math.abs(clAlt[cBase + climGw] - clAlt[cBase]) +
+                  Math.abs(clAlt[cBase + climGw + 1] - clAlt[cBase + 1]);
+                const mPerPx = Math.max(0.08, ((gx + gy) * 0.5 / climCell) * stride);
+                const f = h / contourStep;
+                const fr = f - Math.floor(f);
+                const level = Math.round(f) * contourStep;
+                // индексная (каждая 1000 м) — толще и темнее
+                const isIndex = level % 1000 === 0;
+                const halfPx = isIndex ? 0.75 : 0.5;
+                const distPx = Math.min(fr, 1 - fr) * contourStep / mPerPx;
+                if (distPx < halfPx) {
+                  const ca = (1 - distPx / halfPx) * (isIndex ? 0.42 : 0.22);
+                  lr0 += (contourCol[0] - lr0) * ca;
+                  lg0 += (contourCol[1] - lg0) * ca;
+                  lb0 += (contourCol[2] - lb0) * ca;
+                }
               }
 
               // Зерно берётся от пикселя ВСЕЙ карты, а не от пикселя куска:
