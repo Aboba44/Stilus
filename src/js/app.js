@@ -138,6 +138,10 @@
     // Кисть озера живёт отдельно: у неё свои шероховатость и детализация
     // (изрезанность берега), чтобы не ломать настройки обычной кисти воды.
     lakeBrush: { size: 180, strength: 0.8, soft: 0.6, rough: 0.5, detail: 4 },
+    // Кисть высоты: правит грубую высоту мира, из которой считается климат.
+    heightBrush: { size: 160, strength: 0.4, soft: 0.6, raise: true, landOnly: true },
+    heightStroke: null,
+    heightStale: false,
     palette: PRESETS[0],
     mapStyle: Appearance.normalizeMapStyle(),
     textures: { land: null, water: null },
@@ -408,7 +412,7 @@
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     // кисть видна только у инструментов, которые действительно рисуют маску
     const showBrush = state.pointer.inside && !state.panning && !state.spaceDown &&
-      (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake');
+      (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' || state.tool === 'height');
     let ghost = null;
     if (state.tool === 'stamp' && state.selectedAsset && state.selectedAsset.img && state.pointer.inside) {
       ghost = {
@@ -520,6 +524,8 @@
     resetMapLayers();
     state.undo = [];
     state.redo = [];
+    state.heightStale = false;
+    state.heightStroke = null;
     state.palette = doc.palette;
     state.gen.shore = clamp(Math.round(state.palette.shore == null ? 40 : state.palette.shore), 0, 200);
     scheduleLastAppearanceSave();
@@ -612,6 +618,21 @@
       }
       syncWaterPanel();
       syncMarshPanel();
+      updateMeta();
+      drawScene();
+      return;
+    }
+
+    if (entry.type === 'height') {
+      // Высота живёт байтами: снимок возвращаем целиком и пересчитываем
+      // климат, иначе карта останется от старой высоты.
+      const ec = doc.hydro && doc.hydro.elevCoarse;
+      if (ec && ec.data) {
+        ec.data.set(reverse ? entry.before : entry.after);
+        recalcClimateFromHeights();
+        state.heightStale = false;
+        syncHeightPanel();
+      }
       updateMeta();
       drawScene();
       return;
@@ -3419,9 +3440,11 @@
     state.pointer.inside = true;
   }
 
-  /** Какая кисть активна: у «Озера» своя, у остальных — обычная. */
+  /** Какая кисть активна: у «Озера» и «Высоты» свои, у остальных — обычная. */
   function activeBrush() {
-    return state.tool === 'lake' ? state.lakeBrush : state.brush;
+    if (state.tool === 'lake') return state.lakeBrush;
+    if (state.tool === 'height') return state.heightBrush;
+    return state.brush;
   }
 
   function brushOpts(mode) {
@@ -3434,6 +3457,130 @@
       detail: b.detail || 1,
       mode
     };
+  }
+
+  // ---------------------------------------------------------- кисть высоты
+  //
+  // Правит `hydro.elevCoarse` — 1 байт высоты на клетку климата. Климат, реки
+  // и горы зависят от неё, но пересчитывать их на каждый мазок нельзя:
+  // мазок меняет данные и помечает их устаревшими, климат считает кнопка.
+  const HEIGHT_STEP = 10; // байт высоты на полную силу за шаг
+
+  function heightAmount() {
+    const b = state.heightBrush;
+    const invert = !!(state.heightStroke && state.heightStroke.invert);
+    const up = invert ? !b.raise : b.raise;
+    return (up ? 1 : -1) * b.strength * HEIGHT_STEP;
+  }
+
+  function startHeightStroke(world, invert) {
+    const doc = state.doc;
+    const ec = doc && doc.hydro && doc.hydro.elevCoarse;
+    if (!ec || !ec.data) return false;
+    state.heightStroke = { before: Uint8Array.from(ec.data), last: world, invert: !!invert };
+    state.drawing = true;
+    heightStrokeTo(world);
+    return true;
+  }
+
+  /** Мазок по отрезку: шаги вдоль линии, чтобы быстрый жест не рвал пятно. */
+  function heightStrokeTo(world) {
+    const doc = state.doc;
+    const st = state.heightStroke;
+    if (!doc || !st) return;
+    const b = state.heightBrush;
+    const from = st.last || world;
+    const dx = world.x - from.x;
+    const dy = world.y - from.y;
+    const dist = Math.hypot(dx, dy);
+    const spacing = Math.max(4, b.size * 0.2);
+    const steps = Math.max(1, Math.ceil(dist / spacing));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      doc.stampHeight({
+        x: from.x + dx * t,
+        y: from.y + dy * t,
+        radius: b.size / 2,
+        amount: heightAmount(),
+        softness: b.soft,
+        landOnly: b.landOnly
+      });
+    }
+    st.last = world;
+    syncHeightPanel();
+  }
+
+  function commitHeightStroke() {
+    const st = state.heightStroke;
+    state.heightStroke = null;
+    state.drawing = false;
+    const doc = state.doc;
+    if (!st || !doc) return;
+    const ec = doc.hydro && doc.hydro.elevCoarse;
+    if (!ec || !ec.data) return;
+    const after = Uint8Array.from(ec.data);
+    let changed = false;
+    for (let i = 0; i < after.length; i++) if (after[i] !== st.before[i]) { changed = true; break; }
+    if (!changed) {
+      syncHeightPanel();
+      return;
+    }
+    state.undo.push({ type: 'height', before: st.before, after });
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+    state.heightStale = true;
+    setDirty(true);
+    updateMeta();
+    syncHeightPanel();
+  }
+
+  /**
+   * Пересчёт климата из правленых высот. Реки и горы не пересобираются: для
+   * них есть отдельные шаги, иначе один мазок тянул бы за собой весь мир.
+   */
+  function recalcClimateFromHeights() {
+    const doc = state.doc;
+    const ec = doc && doc.hydro && doc.hydro.elevCoarse;
+    if (!ec || !ec.data || !doc.world) return false;
+    const params = doc.world.params && doc.world.params.climate;
+    const out = Hydro.buildClimate({
+      mask: (doc.hydro && doc.hydro.carvedMask) || doc.mask,
+      w: doc.w,
+      h: doc.h,
+      seed: doc.seed,
+      cell: ec.cell,
+      elev: ec.data,
+      max: ec.max,
+      params
+    });
+    if (!out || !out.climate) return false;
+    doc.hydro.elevCoarse = out.elevCoarse || ec;
+    doc.setClimate(out.climate);
+    state.heightStale = false;
+    if (state.view) {
+      state.view.resetTiles();
+      state.view.clearScratch();
+    }
+    drawScene();
+    syncHeightPanel();
+    return true;
+  }
+
+  function syncHeightPanel() {
+    if (!el.heightState) return;
+    const b = state.heightBrush;
+    const doc = state.doc;
+    const ready = !!(doc && doc.hydro && doc.hydro.elevCoarse);
+    if (!ready) {
+      el.heightState.textContent = T('нет высот');
+    } else if (state.heightStale) {
+      el.heightState.textContent = T('есть правки');
+    } else {
+      el.heightState.textContent = T('OK');
+    }
+    if (el.heightRecalc) el.heightRecalc.disabled = !ready || !state.heightStale;
+    if (el.heightRaise) el.heightRaise.classList.toggle('active', b.raise);
+    if (el.heightLower) el.heightLower.classList.toggle('active', !b.raise);
   }
 
   function startPaint(world, mode, pressure) {
@@ -3712,6 +3859,19 @@
       return;
     }
 
+    if (state.tool === 'height') {
+      if (!(state.doc && state.doc.hydro && state.doc.hydro.elevCoarse)) {
+        updateHint();
+        return;
+      }
+      try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+      startHeightStroke(world, e.altKey);
+      updateHint();
+      drawScene();
+      e.preventDefault();
+      return;
+    }
+
     const mode = state.tool === 'water' || state.tool === 'lake' ? 'water' : 'land';
     try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
     startPaint(world, mode, pressure);
@@ -3838,6 +3998,12 @@
       return;
     }
 
+    if (state.heightStroke) {
+      heightStrokeTo(worldFromEvent(e));
+      drawScene();
+      return;
+    }
+
     if (state.drawing) {
       const world = worldFromEvent(e);
       const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.08, 1) : 1;
@@ -3940,6 +4106,12 @@
       const drag = state.dragStamp;
       state.dragStamp = null;
       if (drag.moved) commitStamps(drag.before);
+      updateHint();
+      drawScene();
+      return;
+    }
+    if (state.heightStroke) {
+      commitHeightStroke();
       updateHint();
       drawScene();
       return;
@@ -7296,6 +7468,7 @@
     water: 'Кисть воды',
     river: 'Река',
     lake: 'Озеро',
+    height: 'Высота',
     marsh: 'Болото',
     country: 'Страны',
     stamp: 'Символ',
@@ -7309,6 +7482,7 @@
     water: 'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг',
     river: 'ЛКМ — провести русло, конец сам дойдёт до воды · [ ] — ширина · V — выбрать, двойной клик — узел',
     lake: 'ЛКМ — вырезать воду (озеро) · [ ] — размер · B — суша',
+    height: 'ЛКМ — поднять, Alt — опустить · [ ] — размер · климат пересчитывается кнопкой справа',
     marsh: 'Клики/протяжка — контур · замкнуть: у первой точки, двойной клик или Enter · Backspace — убрать точку · V — выбрать, двойной клик по кромке — узел',
     country: 'Зажмите и ведите по кромке — страна замкнётся у начала · клики тоже работают · берег обхватывается сам · толщина/шероховатость/сглаживание справа · V у кромки — выбрать и тянуть',
     text: 'ЛКМ — поставить надпись · текст справа · V — двигать · Del — удалить',
@@ -7375,6 +7549,7 @@
     climate: 'climate-block',
     brush: 'brush-block',
     lakeBrush: 'lake-block',
+    height: 'height-block',
     water: 'water-block',
     marsh: 'marsh-block',
     country: 'country-block',
@@ -7387,6 +7562,7 @@
     water: ['brush', 'water'],
     river: ['water'],
     lake: ['lakeBrush'],
+    height: ['height'],
     marsh: ['marsh'],
     country: ['country'],
     stamp: ['assets', 'layers'],
@@ -7475,6 +7651,7 @@
     syncPanelModes();
     syncMarshPanel();
     syncCountryPanel();
+    syncHeightPanel();
     updateHint();
     drawScene();
   }
@@ -8990,6 +9167,37 @@
       el.lakeSoftVal.textContent = el.lakeSoft.value + '%';
     });
 
+    // Кисть высоты: размер, сила, мягкость, режим и «только суша».
+    if (el.heightSize) {
+      el.heightSize.addEventListener('input', () => {
+        state.heightBrush.size = Number(el.heightSize.value);
+        el.heightSizeVal.textContent = String(state.heightBrush.size);
+        drawScene();
+      });
+      el.heightStrength.addEventListener('input', () => {
+        state.heightBrush.strength = Number(el.heightStrength.value) / 100;
+        el.heightStrengthVal.textContent = el.heightStrength.value + '%';
+      });
+      el.heightSoft.addEventListener('input', () => {
+        state.heightBrush.soft = Number(el.heightSoft.value) / 100;
+        el.heightSoftVal.textContent = el.heightSoft.value + '%';
+      });
+      el.heightLandOnly.addEventListener('change', () => {
+        state.heightBrush.landOnly = !!el.heightLandOnly.checked;
+      });
+      el.heightRaise.addEventListener('click', () => {
+        state.heightBrush.raise = true;
+        syncHeightPanel();
+      });
+      el.heightLower.addEventListener('click', () => {
+        state.heightBrush.raise = false;
+        syncHeightPanel();
+      });
+      el.heightRecalc.addEventListener('click', () => {
+        if (recalcClimateFromHeights()) setDirty(true);
+      });
+    }
+
     el.waterWidth.addEventListener('input', () => setWaterWidth(Number(el.waterWidth.value), false));
     el.waterWidth.addEventListener('change', () => setWaterWidth(Number(el.waterWidth.value), true));
     el.waterName.addEventListener('change', () => renameWater(el.waterName.value));
@@ -10198,6 +10406,17 @@
     el.brushSoft = $('brush-soft');
     el.lakeSize = $('lake-size');
     el.lakeSizeVal = $('lake-size-val');
+    el.heightSize = $('height-size');
+    el.heightSizeVal = $('height-size-val');
+    el.heightStrength = $('height-strength');
+    el.heightStrengthVal = $('height-strength-val');
+    el.heightSoft = $('height-soft');
+    el.heightSoftVal = $('height-soft-val');
+    el.heightLandOnly = $('height-land-only');
+    el.heightRaise = $('height-raise');
+    el.heightLower = $('height-lower');
+    el.heightRecalc = $('height-recalc');
+    el.heightState = $('height-state');
     el.lakeCount = $('lake-count');
     el.lakeRough = $('lake-rough');
     el.lakeRoughVal = $('lake-rough-val');

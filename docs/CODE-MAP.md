@@ -8,8 +8,8 @@
 
 | Файл | Строк | Символов | ≈токенов целиком |
 |---|---|---|---|
-| `app.js` | 10440 | 374823 | ~104118 |
-| `mapdoc.js` | 2420 | 101050 | ~28069 |
+| `app.js` | 10659 | 382304 | ~106196 |
+| `mapdoc.js` | 2487 | 103700 | ~28806 |
 | `hydro.js` | 2390 | 87854 | ~24404 |
 | `worldgen.js` | 1948 | 79146 | ~21985 |
 | `view.js` | 1327 | 47627 | ~13230 |
@@ -18,83 +18,84 @@
 | `mountains.js` | 453 | 16848 | ~4680 |
 | `tectonics.js` | 403 | 14951 | ~4153 |
 | `appearance.js` | 366 | 12043 | ~3345 |
-| `hotkeys.js` | 350 | 13488 | ~3747 |
+| `hotkeys.js` | 351 | 13601 | ~3778 |
 | `coastsnap.js` | 324 | 11354 | ~3154 |
 | `viewmodes.js` | 318 | 10423 | ~2895 |
 | `worlddoc.js` | 246 | 8950 | ~2486 |
 | `i18n.js` | 196 | 6714 | ~1865 |
 | `fonts.js` | 164 | 5556 | ~1543 |
 
-## app.js — 10440 строк
+## app.js — 10659 строк
 
-- 310–462 (153 стр.) **утилиты** — `setDirty`:312, `busy`:320, `setBusyText`:325, `idle`:329, `updateMeta`:333, `unionRect`:361, `requestFlush`:372, `flush`:378, `drawScene`:402
-- 463–702 (240 стр.) **карта** — `extractRect`:465, `restoreRect`:476, `newMap`:484, `commitStroke`:547, `undo`:570, `redo`:579, `applyEntry`:588
-- 703–936 (234 стр.) **генератор** — `generateWorld`:710, `worldTectonics`:766, `worldClimate`:772, `lakeMinShareFrom`:783, `worldLakeMinShare`:789, `buildWorldHydro`:798, `buildWorldMountains`:879, `syncMountainsToggle`:912, `toggleMountains`:923
-- 937–1146 (210 стр.) **климат** — `rebuildClimateNow`:943, `readClimateSliders`:980, `syncClimatePanel`:991, `openClimatePanel`:1024, `closeClimatePanel`:1049, `bindClimatePanel`:1060, `rebuildHydro`:1100
-- 1147–1416 (270 стр.) **ручная вода** — `cloneHydro`:1154, `ensureHydro`:1159, `nextHydroId`:1177, `widthSpan`:1184, `updateHydroStats`:1193, `preserveHandHydro`:1233, `markHydroStale`:1258, `hydroFeature`:1268, `selectedWater`:1277, `hydroBounds`:1283, `distToSegmentSq`:1301, `pointInPolygon`:1312, `waterHitAt`:1327, `selectWater`:1369 … ещё 2
-- 1417–1631 (215 стр.) **болото** — `startMarshDraw`:1420, `appendMarshPoint`:1434, `marshNearFirst`:1446, `finishMarshDraw`:1455, `cancelMarshDraw`:1494, `insertMarshNode`:1503, `deleteMarshNode`:1545, `setMarshDensity`:1579, `syncMarshPanel`:1608
-- 1632–1846 (215 стр.) **страны** — `countryList`:1641, `cloneCountries`:1647, `selectedCountry`:1651, `countryById`:1657, `countryBoundsOf`:1663, `selectCountry`:1668, `countryHitAt`:1680, `countryNodeAt`:1706, `commitCountries`:1727, `countryBlockerParts`:1748, `countrySnapTolerance`:1764, `conformCountryParts`:1773, `clipCountryToNeighbors`:1796, `stitchCountryBorders`:1814
-- 1847–2013 (167 стр.) **список стран, порядок старшинства и проверка границ** — `countryNameOf`:1849, `renderCountryList`:1855, `moveCountryOrder`:1918, `focusCountryOnMap`:1932, `countryIssueText`:1947, `renderCountryIssues`:1959, `focusCountryIssue`:1986, `checkCountryBorders`:1998, `clearCountryIssues`:2007
-- 2014–2193 (180 стр.) **контур: клики или протяжка, замыкание у первой точки** — `startCountryDraw`:2016, `appendCountryPoint`:2030, `countryNearFirst`:2042, `finishCountryDraw`:2051, `cancelCountryDraw`:2124, `insertCountryNode`:2133, `deleteCountryNode`:2172
-- 2194–2554 (361 стр.) **перетаскивание: страна целиком или один узел** — `beginCountryDrag`:2196, `moveCountryDrag`:2215, `endCountryDrag`:2263, `setCountryName`:2289, `setCountryStyle`:2303, `setCountryBrush`:2339, `snapCountryToCoast`:2352, `deleteCountry`:2374, `syncCountryPanel`:2393, `countryEditState`:2450, `bindCountryPanel`:2466, `waterMouthAt`:2549
-- 2555–2785 (231 стр.) **рельеф для редактора** — `ensureTerrain`:2557, `waterKindAt`:2582, `nearestRiverHit`:2607, `waterParentField`:2643, `extendWaterDownhill`:2673
-- 2786–3407 (622 стр.) **проверка физики и правка** — `segmentsCross`:2788, `computeWaterIssues`:2798, `refreshWaterIssues`:2863, `insertWaterNode`:2867, `deleteWaterNode`:2913, `splitWater`:2948, `reverseWater`:2992, `finishWaterDraw`:3013, `beginWaterDrag`:3057, `moveWaterDrag`:3092, `endWaterDrag`:3136, `commitHydro`:3155, `deleteWater`:3171, `renameWater`:3191 … ещё 8
-- 3408–3459 (52 стр.) **кисть** — `worldFromEvent`:3410, `trackPointer`:3415, `activeBrush`:3423, `brushOpts`:3427, `startPaint`:3439, `paintTo`:3448
-- 3460–3979 (520 стр.) **события** — `onPointerDown`:3462, `onPointerMove`:3721, `onPointerUp`:3849, `onWheel`:3954, `wheelBrush`:3974
-- 3980–4196 (217 стр.) **штампы** — `snapshotStamps`:3984, `commitStamps`:3989, `stampIndexAt`:3999, `selectedStamp`:4021, `isSelected`:4026, `selectedStamps`:4030, `pruneSelection`:4037, `stampBounds`:4044, `stampsInRect`:4066, `addStamp`:4076, `editSelected`:4104, `selectionCenter`:4117, `transformSelected`:4128, `deleteSelection`:4155 … ещё 2
-- 4197–4996 (800 стр.) **слои и надписи** — `normalizeMapLayers`:4201, `layerName`:4229, `resetMapLayers`:4236, `nextLayerIdFromLayers`:4241, `layerById`:4250, `layerOf`:4255, `activeMapLayer`:4259, `layerForNewObject`:4266, `labelMeasure`:4273, `measureLabelDim`:4278, `normalizeBones`:4282, `boneRange`:4291, `labelFrameDims`:4301, `labelBounds`:4316 … ещё 34
-- 4997–5082 (86 стр.) **оформление** — `paletteColor`:5004, `queueAppearance`:5024, `setMapPalette`:5041, `setMapColor`:5054, `applyMapPreset`:5064, `setMapShore`:5068, `applyMapStyle`:5076
-- 5083–5151 (69 стр.) **текстуры карты** — `loadImage`:5085, `normalizeTextureImage`:5098, `makeTextureEntry`:5131, `applyTexturesToDoc`:5145
-- 5152–5340 (189 стр.) **личная библиотека текстур** — `loadTextureLibrary`:5154, `saveTextureToLibrary`:5167, `libraryItemById`:5186, `applyLibraryTexture`:5190, `deleteLibraryTexture`:5224, `chooseLibraryTexture`:5239, `renderTextureLibrary`:5258
-- 5341–5463 (123 стр.) **последнее оформление карты** — `lastAppearancePayload`:5343, `scheduleLastAppearanceSave`:5362, `saveLastAppearanceNow`:5371, `loadLastAppearance`:5382, `chooseMapTexture`:5429, `clearMapTexture`:5455
-- 5464–5624 (161 стр.) **тема интерфейса** — `updateViewTheme`:5466, `applyUiThemeToApp`:5478, `setUiColor`:5484, `applyUiPreset`:5496, `scheduleThemeSave`:5508, `saveThemeNow`:5516, `loadTheme`:5526, `chooseUiTexture`:5539, `clearUiTexture`:5565, `resetMapAppearance`:5577, `resetUiAppearance`:5595, `applyLoadedAppearance`:5604
-- 5625–6050 (426 стр.) **разметка ателье** — `fillSection`:5627, `makeColorRow`:5648, `makeRange`:5676, `makeSelect`:5709, `makeTextureCard`:5730, `buildMapPresets`:5770, `buildMapPreview`:5800, `buildMapColors`:5824, `buildMapTextures`:5850, `buildAtmosphere`:5898, `buildUiPresets`:5938, `buildUiColors`:5968, `buildUiTexture`:5980, `buildCustomizer`:6039
-- 6051–6145 (95 стр.) **синхронизация UI** — `syncMapStyleControls`:6053, `syncTextureCards`:6073, `syncMapControls`:6085, `syncUiControls`:6107, `syncCustomizer`:6139
-- 6146–6236 (91 стр.) **превью** — `schedulePreview`:6148, `renderMapPreview`:6154, `renderMapPreviewInner`:6165, `switchCustomizeTab`:6200, `openCustomize`:6217, `closeCustomize`:6230
-- 6237–6560 (324 стр.) **настройки** — `hotkeyStatus`:6243, `renderHotkeyList`:6248, `startHotkeyCapture`:6276, `onHotkeyCapture`:6285, `afterHotkeysChanged`:6328, `applyHotkeyTitles`:6335, `saveHotkeys`:6355, `loadHotkeys`:6363, `renderLangChips`:6374, `refreshTranslatedUi`:6392, `loadLang`:6444, `setUiLang`:6456, `openSettings`:6467, `closeSettings`:6481 … ещё 2
-- 6561–6759 (199 стр.) **видимость** — `stampCategory`:6571, `visibilityGroupCounts`:6576, `renderVisibilityList`:6585, `applyBaseVisibility`:6646, `applySymbolVisibility`:6653, `syncHeightLegend`:6662, `toggleVisibilityItem`:6691, `showAllVisibility`:6714, `resetVisibility`:6736
-- 6760–6935 (176 стр.) **вид карты** — `viewModeLabel`:6768, `renderModeSelect`:6782, `applyViewMode`:6805, `markViewCustom`:6832, `mapViewPayload`:6847, `saveMapViewSoon`:6865, `saveMapViewNow`:6874, `loadMapView`:6886, `bindModeSelect`:6917
-- 6936–7249 (314 стр.) **свои пресеты вида** — `currentViewMountains`:6942, `presetNameDefault`:6949, `presetHint`:6958, `nextPresetId`:6965, `renderPresetList`:6975, `openPresetDialog`:7020, `closePresetDialog`:7049, `createPreset`:7059, `renamePreset`:7095, `askUpdatePreset`:7119, `clearPresetConfirm`:7130, `updatePreset`:7138, `deletePreset`:7158, `bindPresetDialog`:7174 … ещё 4
-- 7250–7283 (34 стр.) **выход из программы** — `openExitPrompt`:7252, `closeExitPrompt`:7265, `answerExit`:7271
-- 7284–7368 (85 стр.) **кнопки окна в шапке** — `setWindowMaximized`:7286, `updateHint`:7318
-- 7369–7491 (123 стр.) **инструменты и режимы** — `syncPanelModes`:7398, `setToolsOpen`:7415, `setWaterFlyout`:7424, `setTool`:7432, `updateZoomLabel`:7482, `zoomBy`:7486
-- 7492–7928 (437 стр.) **файлы** — `terrainCoarsePayload`:7498, `saveMap`:7510, `openMapData`:7598, `openMap`:7836, `openMapFromShell`:7846, `exportPng`:7854
-- 7929–8013 (85 стр.) **старт-экран математика листа** — `fitSheet`:7938, `sheetFromArea`:7961, `matchAspect`:7966, `matchStep`:7975, `ratioLabel`:7990, `mpLabel`:8005, `estimateSeconds`:8010
-- 8014–8408 (395 стр.) **построение и синхронизация стартового экрана** — `makeChip`:8016, `renderStartScreen`:8024, `applyAspect`:8086, `applyStep`:8098, `applyLegacy`:8109, `applyType`:8121, `onSheetInput`:8134, `commitSheet`:8165, `swapSheet`:8179, `syncSheetChips`:8189, `syncSheetPreview`:8203, `sheetInvalid`:8221, `syncSheetNote`:8227, `syncLayerUI`:8252 … ещё 9
-- 8409–8464 (56 стр.) **память настроек новой карты (%APPDATA%\Stilus\settings.json)** — `saveNewMapOptions`:8411, `loadNewMapOptions`:8426
-- 8465–8881 (417 стр.) **инициализация панели «Надписи» и «Слои»** — `populateFontOptions`:8472, `renderUserFonts`:8498, `addUserFonts`:8523, `removeUserFont`:8561, `syncLabelPanel`:8580, `renderLayerPanel`:8636, `setActiveLayer`:8728, `renameLayer`:8735, `addLayer`:8778, `moveLayer`:8797, `deleteLayer`:8811, `moveSelectionToLayer`:8851
-- 8882–9745 (864 стр.) **обработчики интерфейса** — `bind`:8886, `bindToolbar`:8908, `bindBrushes`:8955, `bindPlateEditor`:9045, `bindLabelPanel`:9096, `bindLayerPanel`:9221, `bindAssetPanel`:9246, `bindStartScreen`:9272, `bindDialogs`:9303, `bindCanvasInput`:9314, `bindHotkeys`:9338, `bindShellEvents`:9609, `setBrushSize`:9633, `adjustBrush`:9648 … ещё 3
-- 9746–10440 (695 стр.) **плиты** — `plateSpeed`:9750, `plateAngleDeg`:9754, `syncPlatePanel`:9758, `selectPlate`:9809, `openPlateEditor`:9820, `closePlateEditor`:9853, `plateHitAt`:9878, `movePlateDrag`:9904, `addPlate`:9929, `deletePlate`:9954, `applyPlateEdits`:9970, `togglePlates`:10078, `fitView`:10095, `handleAction`:10101 … ещё 1
+- 314–466 (153 стр.) **утилиты** — `setDirty`:316, `busy`:324, `setBusyText`:329, `idle`:333, `updateMeta`:337, `unionRect`:365, `requestFlush`:376, `flush`:382, `drawScene`:406
+- 467–723 (257 стр.) **карта** — `extractRect`:469, `restoreRect`:480, `newMap`:488, `commitStroke`:553, `undo`:576, `redo`:585, `applyEntry`:594
+- 724–957 (234 стр.) **генератор** — `generateWorld`:731, `worldTectonics`:787, `worldClimate`:793, `lakeMinShareFrom`:804, `worldLakeMinShare`:810, `buildWorldHydro`:819, `buildWorldMountains`:900, `syncMountainsToggle`:933, `toggleMountains`:944
+- 958–1167 (210 стр.) **климат** — `rebuildClimateNow`:964, `readClimateSliders`:1001, `syncClimatePanel`:1012, `openClimatePanel`:1045, `closeClimatePanel`:1070, `bindClimatePanel`:1081, `rebuildHydro`:1121
+- 1168–1437 (270 стр.) **ручная вода** — `cloneHydro`:1175, `ensureHydro`:1180, `nextHydroId`:1198, `widthSpan`:1205, `updateHydroStats`:1214, `preserveHandHydro`:1254, `markHydroStale`:1279, `hydroFeature`:1289, `selectedWater`:1298, `hydroBounds`:1304, `distToSegmentSq`:1322, `pointInPolygon`:1333, `waterHitAt`:1348, `selectWater`:1390 … ещё 2
+- 1438–1652 (215 стр.) **болото** — `startMarshDraw`:1441, `appendMarshPoint`:1455, `marshNearFirst`:1467, `finishMarshDraw`:1476, `cancelMarshDraw`:1515, `insertMarshNode`:1524, `deleteMarshNode`:1566, `setMarshDensity`:1600, `syncMarshPanel`:1629
+- 1653–1867 (215 стр.) **страны** — `countryList`:1662, `cloneCountries`:1668, `selectedCountry`:1672, `countryById`:1678, `countryBoundsOf`:1684, `selectCountry`:1689, `countryHitAt`:1701, `countryNodeAt`:1727, `commitCountries`:1748, `countryBlockerParts`:1769, `countrySnapTolerance`:1785, `conformCountryParts`:1794, `clipCountryToNeighbors`:1817, `stitchCountryBorders`:1835
+- 1868–2034 (167 стр.) **список стран, порядок старшинства и проверка границ** — `countryNameOf`:1870, `renderCountryList`:1876, `moveCountryOrder`:1939, `focusCountryOnMap`:1953, `countryIssueText`:1968, `renderCountryIssues`:1980, `focusCountryIssue`:2007, `checkCountryBorders`:2019, `clearCountryIssues`:2028
+- 2035–2214 (180 стр.) **контур: клики или протяжка, замыкание у первой точки** — `startCountryDraw`:2037, `appendCountryPoint`:2051, `countryNearFirst`:2063, `finishCountryDraw`:2072, `cancelCountryDraw`:2145, `insertCountryNode`:2154, `deleteCountryNode`:2193
+- 2215–2575 (361 стр.) **перетаскивание: страна целиком или один узел** — `beginCountryDrag`:2217, `moveCountryDrag`:2236, `endCountryDrag`:2284, `setCountryName`:2310, `setCountryStyle`:2324, `setCountryBrush`:2360, `snapCountryToCoast`:2373, `deleteCountry`:2395, `syncCountryPanel`:2414, `countryEditState`:2471, `bindCountryPanel`:2487, `waterMouthAt`:2570
+- 2576–2806 (231 стр.) **рельеф для редактора** — `ensureTerrain`:2578, `waterKindAt`:2603, `nearestRiverHit`:2628, `waterParentField`:2664, `extendWaterDownhill`:2694
+- 2807–3428 (622 стр.) **проверка физики и правка** — `segmentsCross`:2809, `computeWaterIssues`:2819, `refreshWaterIssues`:2884, `insertWaterNode`:2888, `deleteWaterNode`:2934, `splitWater`:2969, `reverseWater`:3013, `finishWaterDraw`:3034, `beginWaterDrag`:3078, `moveWaterDrag`:3113, `endWaterDrag`:3157, `commitHydro`:3176, `deleteWater`:3192, `renameWater`:3212 … ещё 8
+- 3429–3461 (33 стр.) **кисть** — `worldFromEvent`:3431, `trackPointer`:3436, `activeBrush`:3444, `brushOpts`:3450
+- 3462–3606 (145 стр.) **кисть высоты** — `heightAmount`:3469, `startHeightStroke`:3476, `heightStrokeTo`:3487, `commitHeightStroke`:3513, `recalcClimateFromHeights`:3541, `syncHeightPanel`:3569, `startPaint`:3586, `paintTo`:3595
+- 3607–4151 (545 стр.) **события** — `onPointerDown`:3609, `onPointerMove`:3881, `onPointerUp`:4015, `onWheel`:4126, `wheelBrush`:4146
+- 4152–4368 (217 стр.) **штампы** — `snapshotStamps`:4156, `commitStamps`:4161, `stampIndexAt`:4171, `selectedStamp`:4193, `isSelected`:4198, `selectedStamps`:4202, `pruneSelection`:4209, `stampBounds`:4216, `stampsInRect`:4238, `addStamp`:4248, `editSelected`:4276, `selectionCenter`:4289, `transformSelected`:4300, `deleteSelection`:4327 … ещё 2
+- 4369–5168 (800 стр.) **слои и надписи** — `normalizeMapLayers`:4373, `layerName`:4401, `resetMapLayers`:4408, `nextLayerIdFromLayers`:4413, `layerById`:4422, `layerOf`:4427, `activeMapLayer`:4431, `layerForNewObject`:4438, `labelMeasure`:4445, `measureLabelDim`:4450, `normalizeBones`:4454, `boneRange`:4463, `labelFrameDims`:4473, `labelBounds`:4488 … ещё 34
+- 5169–5254 (86 стр.) **оформление** — `paletteColor`:5176, `queueAppearance`:5196, `setMapPalette`:5213, `setMapColor`:5226, `applyMapPreset`:5236, `setMapShore`:5240, `applyMapStyle`:5248
+- 5255–5323 (69 стр.) **текстуры карты** — `loadImage`:5257, `normalizeTextureImage`:5270, `makeTextureEntry`:5303, `applyTexturesToDoc`:5317
+- 5324–5512 (189 стр.) **личная библиотека текстур** — `loadTextureLibrary`:5326, `saveTextureToLibrary`:5339, `libraryItemById`:5358, `applyLibraryTexture`:5362, `deleteLibraryTexture`:5396, `chooseLibraryTexture`:5411, `renderTextureLibrary`:5430
+- 5513–5635 (123 стр.) **последнее оформление карты** — `lastAppearancePayload`:5515, `scheduleLastAppearanceSave`:5534, `saveLastAppearanceNow`:5543, `loadLastAppearance`:5554, `chooseMapTexture`:5601, `clearMapTexture`:5627
+- 5636–5796 (161 стр.) **тема интерфейса** — `updateViewTheme`:5638, `applyUiThemeToApp`:5650, `setUiColor`:5656, `applyUiPreset`:5668, `scheduleThemeSave`:5680, `saveThemeNow`:5688, `loadTheme`:5698, `chooseUiTexture`:5711, `clearUiTexture`:5737, `resetMapAppearance`:5749, `resetUiAppearance`:5767, `applyLoadedAppearance`:5776
+- 5797–6222 (426 стр.) **разметка ателье** — `fillSection`:5799, `makeColorRow`:5820, `makeRange`:5848, `makeSelect`:5881, `makeTextureCard`:5902, `buildMapPresets`:5942, `buildMapPreview`:5972, `buildMapColors`:5996, `buildMapTextures`:6022, `buildAtmosphere`:6070, `buildUiPresets`:6110, `buildUiColors`:6140, `buildUiTexture`:6152, `buildCustomizer`:6211
+- 6223–6317 (95 стр.) **синхронизация UI** — `syncMapStyleControls`:6225, `syncTextureCards`:6245, `syncMapControls`:6257, `syncUiControls`:6279, `syncCustomizer`:6311
+- 6318–6408 (91 стр.) **превью** — `schedulePreview`:6320, `renderMapPreview`:6326, `renderMapPreviewInner`:6337, `switchCustomizeTab`:6372, `openCustomize`:6389, `closeCustomize`:6402
+- 6409–6732 (324 стр.) **настройки** — `hotkeyStatus`:6415, `renderHotkeyList`:6420, `startHotkeyCapture`:6448, `onHotkeyCapture`:6457, `afterHotkeysChanged`:6500, `applyHotkeyTitles`:6507, `saveHotkeys`:6527, `loadHotkeys`:6535, `renderLangChips`:6546, `refreshTranslatedUi`:6564, `loadLang`:6616, `setUiLang`:6628, `openSettings`:6639, `closeSettings`:6653 … ещё 2
+- 6733–6931 (199 стр.) **видимость** — `stampCategory`:6743, `visibilityGroupCounts`:6748, `renderVisibilityList`:6757, `applyBaseVisibility`:6818, `applySymbolVisibility`:6825, `syncHeightLegend`:6834, `toggleVisibilityItem`:6863, `showAllVisibility`:6886, `resetVisibility`:6908
+- 6932–7107 (176 стр.) **вид карты** — `viewModeLabel`:6940, `renderModeSelect`:6954, `applyViewMode`:6977, `markViewCustom`:7004, `mapViewPayload`:7019, `saveMapViewSoon`:7037, `saveMapViewNow`:7046, `loadMapView`:7058, `bindModeSelect`:7089
+- 7108–7421 (314 стр.) **свои пресеты вида** — `currentViewMountains`:7114, `presetNameDefault`:7121, `presetHint`:7130, `nextPresetId`:7137, `renderPresetList`:7147, `openPresetDialog`:7192, `closePresetDialog`:7221, `createPreset`:7231, `renamePreset`:7267, `askUpdatePreset`:7291, `clearPresetConfirm`:7302, `updatePreset`:7310, `deletePreset`:7330, `bindPresetDialog`:7346 … ещё 4
+- 7422–7455 (34 стр.) **выход из программы** — `openExitPrompt`:7424, `closeExitPrompt`:7437, `answerExit`:7443
+- 7456–7542 (87 стр.) **кнопки окна в шапке** — `setWindowMaximized`:7458, `updateHint`:7492
+- 7543–7668 (126 стр.) **инструменты и режимы** — `syncPanelModes`:7574, `setToolsOpen`:7591, `setWaterFlyout`:7600, `setTool`:7608, `updateZoomLabel`:7659, `zoomBy`:7663
+- 7669–8105 (437 стр.) **файлы** — `terrainCoarsePayload`:7675, `saveMap`:7687, `openMapData`:7775, `openMap`:8013, `openMapFromShell`:8023, `exportPng`:8031
+- 8106–8190 (85 стр.) **старт-экран математика листа** — `fitSheet`:8115, `sheetFromArea`:8138, `matchAspect`:8143, `matchStep`:8152, `ratioLabel`:8167, `mpLabel`:8182, `estimateSeconds`:8187
+- 8191–8585 (395 стр.) **построение и синхронизация стартового экрана** — `makeChip`:8193, `renderStartScreen`:8201, `applyAspect`:8263, `applyStep`:8275, `applyLegacy`:8286, `applyType`:8298, `onSheetInput`:8311, `commitSheet`:8342, `swapSheet`:8356, `syncSheetChips`:8366, `syncSheetPreview`:8380, `sheetInvalid`:8398, `syncSheetNote`:8404, `syncLayerUI`:8429 … ещё 9
+- 8586–8641 (56 стр.) **память настроек новой карты (%APPDATA%\Stilus\settings.json)** — `saveNewMapOptions`:8588, `loadNewMapOptions`:8603
+- 8642–9058 (417 стр.) **инициализация панели «Надписи» и «Слои»** — `populateFontOptions`:8649, `renderUserFonts`:8675, `addUserFonts`:8700, `removeUserFont`:8738, `syncLabelPanel`:8757, `renderLayerPanel`:8813, `setActiveLayer`:8905, `renameLayer`:8912, `addLayer`:8955, `moveLayer`:8974, `deleteLayer`:8988, `moveSelectionToLayer`:9028
+- 9059–9953 (895 стр.) **обработчики интерфейса** — `bind`:9063, `bindToolbar`:9085, `bindBrushes`:9132, `bindPlateEditor`:9253, `bindLabelPanel`:9304, `bindLayerPanel`:9429, `bindAssetPanel`:9454, `bindStartScreen`:9480, `bindDialogs`:9511, `bindCanvasInput`:9522, `bindHotkeys`:9546, `bindShellEvents`:9817, `setBrushSize`:9841, `adjustBrush`:9856 … ещё 3
+- 9954–10659 (706 стр.) **плиты** — `plateSpeed`:9958, `plateAngleDeg`:9962, `syncPlatePanel`:9966, `selectPlate`:10017, `openPlateEditor`:10028, `closePlateEditor`:10061, `plateHitAt`:10086, `movePlateDrag`:10112, `addPlate`:10137, `deletePlate`:10162, `applyPlateEdits`:10178, `togglePlates`:10286, `fitView`:10303, `handleAction`:10309 … ещё 1
 
-## mapdoc.js — 2420 строк
+## mapdoc.js — 2487 строк
 
 - 16–53 (38 стр.) **оттенки биомов**
 - 54–98 (45 стр.) **гипсометрическая шкала** — `heightRampColor`:85
 - 99–173 (75 стр.) **шум** — `hash2`:101, `smoothStep01`:108, `noise2`:112, `fbm2`:126, `sampleTexture`:134, `blendChannel`:164
 - 174–204 (31 стр.) **преобразование** — `dt1d`:180
 - 205–261 (57 стр.) **палитры** — `hexToRgb`:214, `mixRgb`:221, `shade`:225, `blurRgb`:230
-- 262–738 (477 стр.) **MapDoc**
-- 739–914 (176 стр.) **рендер**
-- 915–1595 (681 стр.) **вода**
-- 1596–1649 (54 стр.) **рябь воды**
-- 1650–1673 (24 стр.) **рваный край: пиксель за контуром листа просто прозрачен**
-- 1674–1745 (72 стр.) **вода: море, озёра, реки — одна вода, потому что озеро в маске**
-- 1746–1856 (111 стр.) **море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов**
-- 1857–1884 (28 стр.) **солёное озеро: молочный оттенок по клеткам гидросети.**
-- 1885–1941 (57 стр.) **суша**
-- 1942–1968 (27 стр.) **горизонтали: линии по высоте, тонкие, в экранных пикселях.**
-- 1969–2030 (62 стр.) **отмывка рельефа: склоны светлее или темнее по освещённости.**
-- 2031–2044 (14 стр.) **течения: стрелки поверх воды, под болотом и реками**
-- 2045–2058 (14 стр.) **болото: поверх суши, под реками и линией берега**
-- 2059–2074 (16 стр.) **горы: поверх суши и болота, под реками**
-- 2075–2090 (16 стр.) **страны: поверх гор и болота, под реками**
-- 2091–2104 (14 стр.) **вода: реки и озёра поверх суши, под линией берега**
-- 2105–2114 (10 стр.) **линия берега**
-- 2115–2127 (13 стр.) **линия экватора: тёплый пунктир по миру, толщина ~1.5 px.**
-- 2128–2171 (44 стр.) **виньетка по краям листа**
-- 2172–2264 (93 стр.) **кисть**
-- 2265–2307 (43 стр.) **служебное**
-- 2308–2420 (113 стр.) **вода (гидросеть)** — `hydroUnion`:2316, `hydroUnion2`:2325, `hydroStroke`:2332
+- 262–805 (544 стр.) **MapDoc**
+- 806–981 (176 стр.) **рендер**
+- 982–1662 (681 стр.) **вода**
+- 1663–1716 (54 стр.) **рябь воды**
+- 1717–1740 (24 стр.) **рваный край: пиксель за контуром листа просто прозрачен**
+- 1741–1812 (72 стр.) **вода: море, озёра, реки — одна вода, потому что озеро в маске**
+- 1813–1923 (111 стр.) **море по климату: бирюза в тепле, свинец в холоде, лёд у полюсов**
+- 1924–1951 (28 стр.) **солёное озеро: молочный оттенок по клеткам гидросети.**
+- 1952–2008 (57 стр.) **суша**
+- 2009–2035 (27 стр.) **горизонтали: линии по высоте, тонкие, в экранных пикселях.**
+- 2036–2097 (62 стр.) **отмывка рельефа: склоны светлее или темнее по освещённости.**
+- 2098–2111 (14 стр.) **течения: стрелки поверх воды, под болотом и реками**
+- 2112–2125 (14 стр.) **болото: поверх суши, под реками и линией берега**
+- 2126–2141 (16 стр.) **горы: поверх суши и болота, под реками**
+- 2142–2157 (16 стр.) **страны: поверх гор и болота, под реками**
+- 2158–2171 (14 стр.) **вода: реки и озёра поверх суши, под линией берега**
+- 2172–2181 (10 стр.) **линия берега**
+- 2182–2194 (13 стр.) **линия экватора: тёплый пунктир по миру, толщина ~1.5 px.**
+- 2195–2238 (44 стр.) **виньетка по краям листа**
+- 2239–2331 (93 стр.) **кисть**
+- 2332–2374 (43 стр.) **служебное**
+- 2375–2487 (113 стр.) **вода (гидросеть)** — `hydroUnion`:2383, `hydroUnion2`:2392, `hydroStroke`:2399
 
 ## hydro.js — 2390 строк
 
@@ -176,15 +177,15 @@
 - 84–189 (106 стр.) **рваный край** — `hash1`:86, `noise1`:93, `tearAmount`:101, `tearInset`:108, `isTornOut`:118, `traceTear`:136, `applyTearMask`:177
 - 190–366 (177 стр.) **тема интерфейса** — `normalizeUiTheme`:255, `themeCss`:272, `applyUiTheme`:333
 
-## hotkeys.js — 350 строк
+## hotkeys.js — 351 строк
 
 - 33–39 (7 стр.) **файл**
 - 40–44 (5 стр.) **правка**
 - 45–53 (9 стр.) **вид**
-- 54–68 (15 стр.) **инструменты**
-- 69–77 (9 стр.) **программа**
-- 78–191 (114 стр.) **разбор клавиш** — `canonicalKey`:106, `eventKey`:118, `eventCombo`:143, `parseCombo`:159, `isBindable`:188
-- 192–350 (159 стр.) **привязки** — `rebuild`:194, `apply`:210, `defaults`:231, `serialize`:238, `keysOf`:247, `hasBinding`:251, `labelOf`:255, `display`:261, `assign`:271, `clear`:291, `resetOne`:297, `resetAll`:311, `resolve`:321
+- 54–69 (16 стр.) **инструменты**
+- 70–78 (9 стр.) **программа**
+- 79–192 (114 стр.) **разбор клавиш** — `canonicalKey`:107, `eventKey`:119, `eventCombo`:144, `parseCombo`:160, `isBindable`:189
+- 193–351 (159 стр.) **привязки** — `rebuild`:195, `apply`:211, `defaults`:232, `serialize`:239, `keysOf`:248, `hasBinding`:252, `labelOf`:256, `display`:262, `assign`:272, `clear`:292, `resetOne`:298, `resetAll`:312, `resolve`:322
 
 ## coastsnap.js — 324 строк
 

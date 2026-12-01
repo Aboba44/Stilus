@@ -125,6 +125,11 @@
           </div>
         </div>
 
+        <button class="tool" data-tool="height" title="Кисть высоты (G)" data-i18n-title="Кисть высоты (G)">
+          <svg viewBox="0 0 24 24"><path d="M3 18.5 8.4 9.8l3.4 2.6 3.2-5.2 6 11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span data-i18n="Высота">Высота</span>
+        </button>
+
         <button class="tool" data-tool="country" title="Границы стран (C)" data-i18n-title="Границы стран (C)">
           <svg viewBox="0 0 24 24"><path d="M4.4 3.4v17.2M19.6 3.4v17.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.4 6.6c3.6 0 3.6 2.8 7.6 2.8s4-2.8 7.6-2.8M4.4 12.2c3.2 0 3.2 2.8 7.6 2.8s4.4-2.8 7.6-2.8M4.4 17.4c2.6 0 2.6 2.2 6 2.2s3.4-2.2 6-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="2 2.4"/></svg>
           <span data-i18n="Страны">Страны</span>
@@ -225,6 +230,35 @@
           <input type="range" id="lake-soft" min="0" max="100" step="1" value="60" />
         </label>
         <p class="panel-note" data-i18n="Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.">Шероховатость изрезает берег, детализация добавляет мелкие заливы и мысы. Кисть «Суша» вернёт землю на место.</p>
+      </section>
+
+      <section class="panel-block" id="height-block">
+        <h3>
+          <span data-i18n="Кисть высоты">Кисть высоты</span>
+          <span class="hint" id="height-state">—</span>
+        </h3>
+        <div class="height-modes">
+          <button type="button" class="btn btn-ghost active" id="height-raise" data-i18n="Поднять">Поднять</button>
+          <button type="button" class="btn btn-ghost" id="height-lower" data-i18n="Опустить">Опустить</button>
+        </div>
+        <label class="field">
+          <span data-i18n-label="Размер">Размер <b id="height-size-val">160</b></span>
+          <input type="range" id="height-size" min="10" max="600" step="2" value="160" />
+        </label>
+        <label class="field">
+          <span data-i18n-label="Сила">Сила <b id="height-strength-val">40%</b></span>
+          <input type="range" id="height-strength" min="1" max="100" step="1" value="40" />
+        </label>
+        <label class="field">
+          <span data-i18n-label="Мягкость">Мягкость <b id="height-soft-val">60%</b></span>
+          <input type="range" id="height-soft" min="0" max="100" step="1" value="60" />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="height-land-only" checked />
+          <span data-i18n="Только суша (дно моря не трогать)">Только суша (дно моря не трогать)</span>
+        </label>
+        <button type="button" class="btn btn-accent btn-wide" id="height-recalc" disabled data-i18n="Пересчитать климат">Пересчитать климат</button>
+        <p class="panel-note" data-i18n="Мазок меняет высоту сразу. Климат, реки и горы зависят от неё — кнопка считает климат заново; реки и горы пересоберутся отдельно.">Мазок меняет высоту сразу. Климат, реки и горы зависят от неё — кнопка считает климат заново; реки и горы пересоберутся отдельно.</p>
       </section>
 
       <section class="panel-block" id="water-block">

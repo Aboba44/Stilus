@@ -56,6 +56,7 @@
     { id: 'tool-water', group: 'Инструменты', label: 'Кисть воды', keys: ['E'], selector: '[data-tool="water"]' },
     { id: 'tool-river', group: 'Инструменты', label: 'Река', keys: ['R'], selector: '[data-tool="river"]' },
     { id: 'tool-lake', group: 'Инструменты', label: 'Озеро', keys: ['L'], selector: '[data-tool="lake"]' },
+    { id: 'tool-height', group: 'Инструменты', label: 'Высота', keys: ['G'], selector: '[data-tool="height"]' },
     { id: 'tool-marsh', group: 'Инструменты', label: 'Болото', keys: ['M'], selector: '[data-tool="marsh"]' },
     { id: 'tool-country', group: 'Инструменты', label: 'Границы стран', keys: ['C'], selector: '[data-tool="country"]' },
     { id: 'tool-stamp', group: 'Инструменты', label: 'Символ', keys: ['S'], selector: '[data-tool="stamp"]' },

@@ -490,6 +490,73 @@
     }
 
     /**
+     * Кисть высоты: меняет байты `hydro.elevCoarse` — ту самую высоту, из
+     * которой считается климат. Ничего не пересчитывает: климат, реки и горы
+     * после правки устаревают, их обновляют отдельно.
+     *
+     * `amount` — прибавка в байтах (0…255 на всю шкалу высот), со знаком;
+     * `softness` 0 — жёсткий край, 1 — плавный к центру; `landOnly` не даёт
+     * поднимать дно моря.
+     *
+     * Возвращает прямоугольник в мировых px или null.
+     */
+    stampHeight(opts) {
+      const h = this.hydro;
+      const ec = h && h.elevCoarse;
+      if (!ec || !ec.data || !ec.data.length) return null;
+      const x = opts.x;
+      const y = opts.y;
+      const radius = Math.max(1, opts.radius || 1);
+      const amount = opts.amount || 0;
+      if (!amount) return null;
+      const soft = clamp(opts.softness == null ? 0.6 : opts.softness, 0, 1);
+      const landOnly = !!opts.landOnly;
+      const cell = ec.cell || 1;
+      const gw = ec.gw;
+      const gh = ec.gh;
+      const data = ec.data;
+      const mask = this.mask;
+      const mw = this.w;
+      const x0 = Math.max(0, Math.floor((x - radius) / cell));
+      const y0 = Math.max(0, Math.floor((y - radius) / cell));
+      const x1 = Math.min(gw - 1, Math.ceil((x + radius) / cell));
+      const y1 = Math.min(gh - 1, Math.ceil((y + radius) / cell));
+      let changed = false;
+      for (let gy = y0; gy <= y1; gy++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const cx = (gx + 0.5) * cell;
+          const cy = (gy + 0.5) * cell;
+          const d = Math.hypot(cx - x, cy - y);
+          if (d > radius) continue;
+          // Маска — по центру клетки: поднимать море можно, если галочка снята.
+          if (landOnly && mask) {
+            const px = Math.min(mw - 1, Math.max(0, cx | 0));
+            const py = Math.min(this.h - 1, Math.max(0, cy | 0));
+            if (mask[py * mw + px] <= 127) continue;
+          }
+          // Край: при softness = 0 — жёсткий, иначе плавное затухание.
+          let w = 1 - d / radius;
+          if (soft > 0.01) w = clamp(w / Math.max(0.02, soft), 0, 1);
+          w = w * w * (3 - 2 * w);
+          const i = gy * gw + gx;
+          const v = data[i] + amount * w;
+          const nv = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+          if (nv !== data[i]) {
+            data[i] = nv;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) return null;
+      return {
+        x0: Math.max(0, Math.floor(x - radius)),
+        y0: Math.max(0, Math.floor(y - radius)),
+        x1: Math.min(this.w, Math.ceil(x + radius)),
+        y1: Math.min(this.h, Math.ceil(y + radius))
+      };
+    }
+
+    /**
      * Шкала высот для режима «Высоты»: LUT «номер корзины высоты → цвет» и
      * подписи легенды.
      *
