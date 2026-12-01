@@ -15,10 +15,10 @@
 | `view.js` | 1327 | 47627 | ~13230 |
 | `climate.js` | 972 | 36785 | ~10218 |
 | `countries.js` | 892 | 29631 | ~8231 |
+| `mountains.js` | 413 | 14850 | ~4125 |
 | `tectonics.js` | 403 | 14951 | ~4153 |
 | `appearance.js` | 366 | 12043 | ~3345 |
 | `hotkeys.js` | 350 | 13488 | ~3747 |
-| `mountains.js` | 333 | 11520 | ~3200 |
 | `coastsnap.js` | 324 | 11354 | ~3154 |
 | `viewmodes.js` | 318 | 10374 | ~2882 |
 | `worlddoc.js` | 246 | 8950 | ~2486 |
@@ -153,6 +153,14 @@
 - 741–847 (107 стр.) **штрих** — `hash2`:751, `smoothNoise`:759, `wobbleClosed`:773, `dashRuns`:808
 - 848–892 (45 стр.) **файл** — `toJSON`:850, `fromJSON`:867
 
+## mountains.js — 413 строк
+
+- 36–45 (10 стр.) **шум** — `hash2`:38
+- 46–84 (39 стр.) **расстояние** — `distanceToSea`:49
+- 85–285 (201 стр.) **геометрия** — `simplify`:87, `smooth`:121, `polylineLength`:138, `build`:151
+- 286–384 (99 стр.) **рельефные горы: высокие места вне поясов** — `now`:381
+- 385–413 (29 стр.) **файл** — `toJSON`:387, `fromJSON`:399
+
 ## tectonics.js — 403 строк
 
 - 33–72 (40 стр.) **шум** — `hash2`:37, `vnoise`:45, `fbm`:59
@@ -176,13 +184,6 @@
 - 69–77 (9 стр.) **программа**
 - 78–191 (114 стр.) **разбор клавиш** — `canonicalKey`:106, `eventKey`:118, `eventCombo`:143, `parseCombo`:159, `isBindable`:188
 - 192–350 (159 стр.) **привязки** — `rebuild`:194, `apply`:210, `defaults`:231, `serialize`:238, `keysOf`:247, `hasBinding`:251, `labelOf`:255, `display`:261, `assign`:271, `clear`:291, `resetOne`:297, `resetAll`:311, `resolve`:321
-
-## mountains.js — 333 строк
-
-- 30–39 (10 стр.) **шум** — `hash2`:32
-- 40–78 (39 стр.) **расстояние** — `distanceToSea`:43
-- 79–304 (226 стр.) **геометрия** — `simplify`:81, `smooth`:115, `polylineLength`:132, `build`:145, `now`:301
-- 305–333 (29 стр.) **файл** — `toJSON`:307, `fromJSON`:319
 
 ## coastsnap.js — 324 строк
 

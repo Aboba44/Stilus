@@ -18,11 +18,17 @@
    * островов и через проливы горы остаются отдельными цепями, а не летят по
    * морю.
    *
+   * Второй источник — **рельефные горы**: высокие гряды базового рельефа вне
+   * поясов (верхние 15 % суши по высоте). Без них пятно выше 900 м оставалось
+   * без единого значка: пояс — не единственное место, где на карте горы.
+   * У таких знаков `src:'relief'` и `chain:-1`, размер — от высоты, густота
+   * падает с высотой.
+   *
    * Рендер рисует только контур (три ребра), без заливки — так знак читается
    * как линия гор, а не как тёмное пятно. Геометрия в мировых px, поэтому
    * тайл и монолит дают один и тот же пиксель на стыке.
    *
-   * Данные: `{ version, cell, triangles: [{x,y,w,h,rot,chain,rank}] }`.
+   * Данные: `{ version, cell, triangles: [{x,y,w,h,rot,chain,rank,src}] }`.
    */
   const AF = (window.AF = window.AF || {});
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -262,7 +268,8 @@
             h: +(triH * grow).toFixed(2),
             rot: +(jitter * 0.12).toFixed(3),
             chain: chain.id,
-            rank: 0
+            rank: 0,
+            src: 'belt'
           });
           if (chain.last) chain.length += Math.hypot(x - chain.last[0], y - chain.last[1]);
           chain.last = [x, y];
@@ -274,6 +281,78 @@
         if (chain && chain.pts < 1) chain = null;
       }
       if (chain) chains.push(chain);
+    }
+
+    // --- рельефные горы: высокие места вне поясов
+    // Пояса поднятия — не единственный источник гор: базовый рельеф тоже даёт
+    // хребты, и на карте они выглядят горами, но оставались без значка (пятно
+    // выше 900 м без единого треугольника). Берём верхние 15 % суши по высоте
+    // и ставим знак на сетке с шагом в полтора размера, не ближе `spacing` к
+    // поясным — там уже стоят их знаки.
+    let reliefCount = 0;
+    if (terrain && terrain.elev) {
+      const elev = terrain.elev;
+      const BINS = 256;
+      const hist = new Uint32Array(BINS);
+      let landN = 0;
+      for (let i = 0; i < elev.length; i++) {
+        if (!land[i]) continue;
+        landN++;
+        hist[Math.round(clamp(elev[i], 0, 1) * (BINS - 1))]++;
+      }
+      let thr = 0.7;
+      if (landN) {
+        let acc = 0;
+        for (let k = 0; k < BINS; k++) {
+          acc += hist[k];
+          if (acc >= landN * 0.85) { thr = k / (BINS - 1); break; }
+        }
+      }
+      const stepCells = Math.max(2, Math.round((spacing * 1.6) / cell));
+      const stepPx = stepCells * cell;
+      const minGap = spacing * 0.95;
+      const takenX = [];
+      const takenY = [];
+      for (const t of triangles) { takenX.push(t.x); takenY.push(t.y); }
+      for (let gy = 1; gy < gh - 1; gy += stepCells) {
+        for (let gx = 1; gx < gw - 1; gx += stepCells) {
+          const i = gy * gw + gx;
+          if (!land[i] || dist[i] < seaGap || elev[i] < thr) continue;
+          const t = clamp((elev[i] - thr) / Math.max(0.05, 1 - thr), 0, 1);
+          // Не ровная сетка: выше — гуще. На плато знаки реже, на гребнях —
+          // почти в каждом узле, иначе получается решётка, а не горы.
+          const keep = hash2(gx * 3 + 1, gy * 5 + 7, seed + 533);
+          if (keep > 0.35 + 0.65 * t) continue;
+          const jx = (hash2(gx, gy, seed + 733) - 0.5) * stepPx * 0.9;
+          const jy = (hash2(gx, gy, seed + 977) - 0.5) * stepPx * 0.9;
+          const x = gx * cell + cell * 0.5 + jx;
+          const y = gy * cell + cell * 0.5 + jy;
+          if (x < margin || y < margin || x > w - margin || y > h - margin) continue;
+          let clash = false;
+          for (let k = 0; k < takenX.length; k++) {
+            if (Math.abs(takenX[k] - x) < minGap && Math.abs(takenY[k] - y) < minGap) {
+              clash = true;
+              break;
+            }
+          }
+          if (clash) continue;
+          const grow = 0.6 + 0.5 * t;
+          const jitter = hash2(gx * 7 + 3, gy * 13 + 5, seed + 811) - 0.5;
+          triangles.push({
+            x: +x.toFixed(1),
+            y: +y.toFixed(1),
+            w: +(triW * grow).toFixed(2),
+            h: +(triH * grow).toFixed(2),
+            rot: +(jitter * 0.12).toFixed(3),
+            chain: -1,
+            rank: +(0.2 + 0.6 * t).toFixed(3),
+            src: 'relief'
+          });
+          takenX.push(x);
+          takenY.push(y);
+          reliefCount++;
+        }
+      }
     }
 
     // Важность цепи для LOD: длина + сила. На общем плане остаются крупные.
@@ -291,6 +370,7 @@
     out.stats = {
       chains: chains.length,
       triangles: triangles.length,
+      relief: reliefCount,
       length: +chains.reduce((s, c) => s + c.length, 0).toFixed(0),
       belts: belts.length,
       buildMs: Math.round(now() - t0)

@@ -78,7 +78,7 @@ function makeDoc(width, height, presetIndex) {
   };
 
   // генератор живёт в worldgen.js, документ — в mapdoc.js; оформление — в appearance.js
-  for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js']) {
+  for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js', 'mountains.js']) {
     const code = fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8');
     vm.runInThisContext(code, { filename: file });
   }
@@ -162,6 +162,20 @@ const withContours = flags.includes('--contours');
     });
     if (hydro.carvedMask) doc.mask = hydro.carvedMask;
     doc.setHydro(hydro);
+    // Горы — векторный слой, строится отдельно (как в приложении).
+    if (AF.Mountains && AF.Mountains.build) {
+      doc.setMountains(AF.Mountains.build({
+        w: W,
+        h: H,
+        seed: doc.seed,
+        mask: hydro.carvedMask || world.mask,
+        tectonics: 1,
+        plates: world.plates,
+        hotspots: world.hotspots,
+        terrain: hydro.terrain || null,
+        tectonicData: hydro.tectonic || null
+      }));
+    }
     if (hydro.climate && Number.isFinite(strengthOverride)) {
       hydro.climate.strength = Math.max(0, Math.min(1, strengthOverride));
     }
