@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -275,6 +275,279 @@ function writeSettings(patch) {
   return next;
 }
 
+// ------------------------------------- настройки: сброс, резервная копия, перенос
+//
+// Реестр разделов живёт в renderer (`src/js/prefs.js`); здесь — только файлы.
+// Сброс не пишет значение по умолчанию, а **удаляет ключ**: значение вернёт
+// тот модуль, который настройку читает. Поэтому обновление программы улучшает
+// и умолчания, а старый файл настроек не тянет их назад.
+
+/** Раздел реестра → где он лежит. Должно совпадать с `AF.Prefs.SECTIONS`. */
+const PREF_SECTIONS = {
+  hotkeys: { storage: 'settings', key: 'hotkeys' },
+  mapview: { storage: 'settings', key: 'mapView' },
+  newmap: { storage: 'settings', key: 'newMap' },
+  worldtypes: { storage: 'settings', key: 'worldTypes' },
+  lang: { storage: 'settings', key: 'lang' },
+  controls: { storage: 'settings', key: 'controls' },
+  ui: { storage: 'settings', key: 'ui' },
+  tools: { storage: 'settings', key: 'tools' },
+  theme: { storage: 'theme' },
+  appearance: { storage: 'appearance' }
+};
+
+/** Что сбрасывает «Сбросить всё». Избранное и папка ассетов — данные, не настройки. */
+const PREF_RESET_KEYS = ['hotkeys', 'mapView', 'newMap', 'worldTypes', 'lang', 'controls', 'ui', 'tools'];
+
+/** Пределы переноса: файл настроек не должен превращаться в свалку. */
+const PREF_EXPORT_LIMIT = 16 * 1024 * 1024;
+const PREF_THEME_LIMIT = 4_500_000;
+const PREF_APPEARANCE_LIMIT = 9_000_000;
+const PREF_BACKUP_KEEP = 10;
+
+function backupsDir() {
+  return path.join(app.getPath('userData'), 'backups');
+}
+
+/** Запись через временный файл: оборванное сохранение не оставит половину JSON. */
+function writeJsonAtomic(file, value) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  const tmp = file + '.tmp';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(tmp, text, 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function hasOwn(obj, key) {
+  return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/** Оставить последние PREF_BACKUP_KEEP копий: имена начинаются с даты. */
+function pruneBackups(dir) {
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((name) => /^prefs-.*\.json$/.test(name))
+      .sort();
+    for (const name of files.slice(0, Math.max(0, files.length - PREF_BACKUP_KEEP))) {
+      fs.unlinkSync(path.join(dir, name));
+    }
+  } catch (err) {
+    console.error('Не удалось почистить резервные копии:', err.message);
+  }
+}
+
+/**
+ * Снимок всех настроек перед разрушительным действием. Это не «карта» и не
+ * библиотека — только три файла настроек; карты, шрифты и текстуры не трогаем.
+ */
+function snapshotPrefs(reason) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const file = path.join(ensureDir(backupsDir()), `prefs-${stamp}.json`);
+  try {
+    writeJsonAtomic(file, {
+      app: 'stilus-prefs-backup',
+      version: 1,
+      reason: String(reason || ''),
+      at: new Date().toISOString(),
+      settings: readSettings(),
+      theme: readTheme(),
+      appearance: readAppearance()
+    });
+    pruneBackups(backupsDir());
+    return file;
+  } catch (err) {
+    console.error('Не удалось сохранить резервную копию настроек:', err.message);
+    return '';
+  }
+}
+
+/** Удалить ключ из settings.json. true — ключ был. */
+function deleteSetting(key) {
+  const all = readSettings();
+  if (!hasOwn(all, key)) return false;
+  delete all[key];
+  try {
+    writeJsonAtomic(settingsPath(), all);
+    return true;
+  } catch (err) {
+    console.error('Не удалось сбросить настройку', key + ':', err.message);
+    return false;
+  }
+}
+
+/** Удалить файл настроек. true — файл был. Ошибку не глотаем. */
+function deletePrefFile(file) {
+  try {
+    fs.unlinkSync(file);
+    return true;
+  } catch (err) {
+    if (err.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+function applyLangSideEffects() {
+  uiLang = resolveUiLang(readSettings().lang);
+  if (process.platform === 'darwin') buildMenu();
+}
+
+function resetPrefSection(id) {
+  const section = PREF_SECTIONS[id];
+  if (!section) return { ok: false, error: 'section' };
+  const backup = snapshotPrefs('reset:' + id);
+  const cleared = [];
+  try {
+    if (section.storage === 'settings') {
+      if (deleteSetting(section.key)) cleared.push(section.key);
+    } else {
+      const file = section.storage === 'theme' ? themePath() : appearancePath();
+      if (deletePrefFile(file)) cleared.push(section.storage);
+    }
+  } catch (err) {
+    console.error('Сброс раздела', id + ':', err.message);
+    return { ok: false, error: err.message, backup };
+  }
+  if (section.key === 'lang') applyLangSideEffects();
+  return { ok: true, id, cleared, backup };
+}
+
+function resetAllPrefs() {
+  const backup = snapshotPrefs('reset-all');
+  const cleared = [];
+  try {
+    for (const key of PREF_RESET_KEYS) {
+      if (deleteSetting(key)) cleared.push(key);
+    }
+    if (deletePrefFile(themePath())) cleared.push('theme');
+    if (deletePrefFile(appearancePath())) cleared.push('appearance');
+  } catch (err) {
+    console.error('Сброс всех настроек:', err.message);
+    return { ok: false, error: err.message, backup };
+  }
+  applyLangSideEffects();
+  return { ok: true, cleared, backup };
+}
+
+/** Разделы реестра, которые реально есть в файле — для отчёта окну. */
+function prefIdsInSettings(settings) {
+  const ids = [];
+  for (const [id, section] of Object.entries(PREF_SECTIONS)) {
+    if (section.storage !== 'settings') continue;
+    if (hasOwn(settings, section.key)) ids.push(id);
+  }
+  return ids;
+}
+
+/** Настройки для переноса: без путей и избранного, они привязаны к машине. */
+function exportPayload() {
+  const settings = readSettings();
+  delete settings.assetsDir;
+  delete settings.favorites;
+  return {
+    app: 'stilus-settings',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings,
+    theme: readTheme(),
+    appearance: readAppearance()
+  };
+}
+
+/** Проверить и разложить импорт по файлам. Возвращает `{ ok, sections }`. */
+function importPrefs(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'format' };
+  if (data.app !== 'stilus-settings') return { ok: false, error: 'format' };
+  if (Number(data.version) > 1) return { ok: false, error: 'version' };
+
+  const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
+    ? data.settings : null;
+  const theme = data.theme && typeof data.theme === 'object' && !Array.isArray(data.theme) ? data.theme : null;
+  const appearance = data.appearance && typeof data.appearance === 'object' && !Array.isArray(data.appearance)
+    ? data.appearance : null;
+  if (!settings && !theme && !appearance) return { ok: false, error: 'empty' };
+
+  // Сначала проверяем всё, потом пишем: половина импорта хуже отказа.
+  const next = readSettings();
+  const imported = [];
+  if (settings) {
+    if (hasOwn(settings, 'lang')) {
+      const lang = settings.lang;
+      if (lang !== 'auto' && lang !== 'ru' && lang !== 'en') return { ok: false, error: 'lang' };
+      next.lang = lang;
+      imported.push('lang');
+    }
+    for (const [id, key, limit] of [
+      ['hotkeys', 'hotkeys', 20000],
+      ['mapview', 'mapView', 20000],
+      ['newmap', 'newMap', 4000],
+      ['controls', 'controls', 4000],
+      ['ui', 'ui', 2000],
+      ['tools', 'tools', 8000]
+    ]) {
+      if (!hasOwn(settings, key)) continue;
+      const value = settings[key];
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: id };
+      let json;
+      try {
+        json = JSON.stringify(value);
+      } catch {
+        return { ok: false, error: id };
+      }
+      if (json.length > limit) return { ok: false, error: id };
+      next[key] = JSON.parse(json);
+      imported.push(id);
+    }
+    // Свои типы мира — массив, а не объект, поэтому отдельной веткой.
+    if (hasOwn(settings, 'worldTypes')) {
+      const list = settings.worldTypes;
+      if (!Array.isArray(list)) return { ok: false, error: 'worldtypes' };
+      let json;
+      try {
+        json = JSON.stringify(list);
+      } catch {
+        return { ok: false, error: 'worldtypes' };
+      }
+      if (json.length > 12000) return { ok: false, error: 'worldtypes' };
+      next.worldTypes = JSON.parse(json);
+      imported.push('worldtypes');
+    }
+  }
+  let themeJson = null;
+  if (theme) {
+    try {
+      themeJson = JSON.stringify(theme);
+    } catch {
+      return { ok: false, error: 'theme' };
+    }
+    if (themeJson.length > PREF_THEME_LIMIT) return { ok: false, error: 'theme' };
+    imported.push('theme');
+  }
+  let appearanceJson = null;
+  if (appearance) {
+    try {
+      appearanceJson = JSON.stringify(appearance);
+    } catch {
+      return { ok: false, error: 'appearance' };
+    }
+    if (appearanceJson.length > PREF_APPEARANCE_LIMIT) return { ok: false, error: 'appearance' };
+    imported.push('appearance');
+  }
+
+  const backup = snapshotPrefs('import');
+  try {
+    if (settings) writeJsonAtomic(settingsPath(), next);
+    if (themeJson) writeJsonAtomic(themePath(), themeJson);
+    else if (data.theme === null) deletePrefFile(themePath());
+    if (appearanceJson) writeJsonAtomic(appearancePath(), appearanceJson);
+    else if (data.appearance === null) deletePrefFile(appearancePath());
+  } catch (err) {
+    console.error('Импорт настроек:', err.message);
+    return { ok: false, error: err.message, backup };
+  }
+  if (settings && hasOwn(settings, 'lang')) applyLangSideEffects();
+  return { ok: true, sections: imported, backup };
+}
+
 /**
  * Демо-символы в упакованном виде лежат рядом с asar (extraResources),
  * в исходниках — в папке проекта.
@@ -309,11 +582,24 @@ function ensureDir(dir) {
 function createWindow() {
   // STILUS_WIN_SIZE=1120x700 пригодится, чтобы проверять вёрстку на минимальном окне
   const custom = /^(\d{3,4})x(\d{3,4})$/.exec(process.env.STILUS_WIN_SIZE || '');
+  // Окно не должно быть больше рабочего стола. При масштабе Windows 125–150 %
+  // 1500 «точек» не помещаются на экран 1366, и правый край — панель свойств,
+  // кнопки окна — уезжал за границу экрана; человек видел обрезанную панель.
+  let area = null;
+  try {
+    area = screen.getPrimaryDisplay().workAreaSize;
+  } catch {
+    area = null;
+  }
+  const wantWidth = custom ? Number(custom[1]) : 1500;
+  const wantHeight = custom ? Number(custom[2]) : 950;
+  const width = area ? Math.min(wantWidth, area.width) : wantWidth;
+  const height = area ? Math.min(wantHeight, area.height) : wantHeight;
   win = new BrowserWindow({
-    width: custom ? Number(custom[1]) : 1500,
-    height: custom ? Number(custom[2]) : 950,
-    minWidth: 1120,
-    minHeight: 700,
+    width,
+    height,
+    minWidth: Math.min(1120, width),
+    minHeight: Math.min(700, height),
     backgroundColor: '#11141a',
     title: APP_NAME,
     // Логотип в панели задач и alt-tab. В собранной версии тот же знак
@@ -548,6 +834,16 @@ ipcMain.handle('window:control', (_e, action) => {
 ipcMain.handle('window:state', () => ({
   maximized: !!(win && win.isMaximized())
 }));
+
+// Масштаб оболочки: зум страницы Electron. Вместе с интерфейсом растёт и
+// холст (devicePixelRatio), поэтому карта остаётся резкой. Пределы 80–150 %.
+ipcMain.handle('window:zoom', (_e, factor) => {
+  if (!win) return false;
+  const n = Number(factor);
+  const value = Number.isFinite(n) ? Math.min(1.5, Math.max(0.8, n)) : 1;
+  win.webContents.setZoomFactor(value);
+  return value;
+});
 
 // ------------------------------------------------------- IPC: сжатие маски
 
@@ -957,10 +1253,88 @@ ipcMain.handle('settings:newmap:set', (_e, options) => {
   }
 });
 
+// Мышь и жесты: инверсия и скорость зума, кисть по Ctrl+колесу, панорама
+// правой кнопкой. Такая же настройка программы, как клавиши.
+ipcMain.handle('settings:controls', () => {
+  const saved = readSettings().controls;
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:controls:set', (_e, controls) => {
+  if (!controls || typeof controls !== 'object' || Array.isArray(controls)) return false;
+  try {
+    const json = JSON.stringify(controls);
+    if (json.length > 4000) return false;
+    writeSettings({ controls: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить настройки мыши:', err.message);
+    return false;
+  }
+});
+
+// Режим интерфейса и масштаб: { mode: 'simple'|'full', scale: 80…150 }.
+ipcMain.handle('settings:ui', () => {
+  const saved = readSettings().ui;
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:ui:set', (_e, ui) => {
+  if (!ui || typeof ui !== 'object' || Array.isArray(ui)) return false;
+  try {
+    const json = JSON.stringify(ui);
+    if (json.length > 2000) return false;
+    writeSettings({ ui: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить настройки интерфейса:', err.message);
+    return false;
+  }
+});
+
+// Инструменты: кисти, перо, ширина реки, болото, штамп и умолчания подписей.
+// Это память программы, а не данные карты: следующий запуск начинается с них.
+ipcMain.handle('settings:tools', () => {
+  const saved = readSettings().tools;
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:tools:set', (_e, tools) => {
+  if (!tools || typeof tools !== 'object' || Array.isArray(tools)) return false;
+  try {
+    const json = JSON.stringify(tools);
+    if (json.length > 8000) return false;
+    writeSettings({ tools: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить настройки инструментов:', err.message);
+    return false;
+  }
+});
+
+// Свои типы мира: имя + снимок ползунков формы. Настройка программы, а в
+// карте остаются сами числа (`world.params.profile`).
+ipcMain.handle('settings:worldtypes', () => {
+  const saved = readSettings().worldTypes;
+  return Array.isArray(saved) ? saved : null;
+});
+
+ipcMain.handle('settings:worldtypes:set', (_e, list) => {
+  if (!Array.isArray(list)) return false;
+  try {
+    const json = JSON.stringify(list);
+    if (json.length > 12000) return false;
+    writeSettings({ worldTypes: JSON.parse(json) });
+    return true;
+  } catch (err) {
+    console.error('Не удалось сохранить свои типы мира:', err.message);
+    return false;
+  }
+});
+
 // Привязки горячих клавиш: настройка программы, а не карты. Храним только
 // отличия от значений по умолчанию (это решает renderer), поэтому файл маленький.
-ipcMain.handle('settings:hotkeys', () => {
-  const saved = readSettings().hotkeys;
+ipcMain.handle('settings:hotkeys', () => {  const saved = readSettings().hotkeys;
   return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
 });
 
@@ -1012,6 +1386,72 @@ ipcMain.handle('settings:lang:set', (_e, value) => {
   uiLang = resolveUiLang(next);
   if (process.platform === 'darwin') buildMenu();
   return next;
+});
+
+// Сброс настроек и перенос: раздел выбирает renderer (`AF.Prefs`), здесь —
+// удаление ключа/файла и один JSON на все три файла. Перед разрушительным
+// действием кладём копию в %APPDATA%\Stilus\backups.
+ipcMain.handle('prefs:reset', (_e, id) => resetPrefSection(String(id || '')));
+
+ipcMain.handle('prefs:reset-all', () => resetAllPrefs());
+
+ipcMain.handle('prefs:export', async () => {
+  const payload = exportPayload();
+  let json;
+  try {
+    json = JSON.stringify(payload, null, 2);
+  } catch {
+    return { ok: false, error: 'json' };
+  }
+  if (json.length > PREF_EXPORT_LIMIT) return { ok: false, error: 'size' };
+  let target = fixedPath('settings-export.json');
+  if (!target) {
+    const res = await dialog.showSaveDialog(win, {
+      title: t('Экспорт настроек'),
+      defaultPath: path.join(app.getPath('documents'), 'stilus-settings.json'),
+      filters: [{ name: t('Настройки Stilus'), extensions: ['json'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    target = res.filePath;
+  }
+  try {
+    writeJsonAtomic(target, json);
+  } catch (err) {
+    console.error('Экспорт настроек:', err.message);
+    return { ok: false, error: err.message };
+  }
+  const sections = prefIdsInSettings(payload.settings);
+  if (payload.theme) sections.push('theme');
+  if (payload.appearance) sections.push('appearance');
+  return { ok: true, path: target, sections };
+});
+
+ipcMain.handle('prefs:import', async () => {
+  let source = fixedPath('settings-import.json');
+  if (!source) {
+    const res = await dialog.showOpenDialog(win, {
+      title: t('Импорт настроек'),
+      filters: [{ name: t('Настройки Stilus'), extensions: ['json'] }],
+      properties: ['openFile']
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+    source = res.filePaths[0];
+  }
+  let raw;
+  try {
+    raw = await fsp.readFile(source, 'utf8');
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  if (raw.length > PREF_EXPORT_LIMIT) return { ok: false, error: 'size' };
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'json' };
+  }
+  const result = importPrefs(data);
+  return result.ok ? { ok: true, path: source, sections: result.sections, backup: result.backup } : result;
 });
 
 // ---------------------------------------------------------------- lifecycle

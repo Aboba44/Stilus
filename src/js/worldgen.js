@@ -702,7 +702,22 @@
     const coastComplexity = clamp(opts.coast == null ? 0.6 : opts.coast, 0, 1);
     const riverDensity = clamp(opts.rivers == null ? 0.6 : opts.rivers, 0, 1);
     const typeKey = WORLD_TYPES[opts.worldType] ? opts.worldType : 'clusters';
-    const wt = WORLD_TYPES[typeKey];
+    // Свой профиль (см. `AF.WorldTypePresets`) перекрывает поля типа по одному.
+    // Без профиля объект пустой, и мир строится точно как раньше — это важно
+    // для старых карт и проверок, которые сравнивают маски побитово.
+    const profile = opts.profile && typeof opts.profile === 'object' && !Array.isArray(opts.profile)
+      ? opts.profile : {};
+    const pickProfile = (key, min, max, fallback) => {
+      const v = Number(profile[key]);
+      return Number.isFinite(v) ? clamp(v, min, max) : fallback;
+    };
+    const wt = Object.assign({}, WORLD_TYPES[typeKey], {
+      massDecay: pickProfile('massDecay', 0.3, 1.2, WORLD_TYPES[typeKey].massDecay),
+      mainSize: pickProfile('mainSize', 0.3, 3, WORLD_TYPES[typeKey].mainSize),
+      islandGain: pickProfile('islandGain', 0, 3, WORLD_TYPES[typeKey].islandGain),
+      islandShare: pickProfile('islandShare', 0, 0.7, WORLD_TYPES[typeKey].islandShare),
+      islandSize: pickProfile('islandSize', 0.5, 3, WORLD_TYPES[typeKey].islandSize)
+    });
 
     const N = w * h;
     const { noise2, fbm2 } = window.AF.noise;

@@ -410,3 +410,42 @@ git push --follow-tags     # тег v<версия> запускает сбор�
 Linux отвечает `bad interpreter`). Иконки, шрифты и `.wmap` помечены `binary`,
 поэтому git их не «нормализует». Если правите эти файлы вручную на Windows,
 не пересохраняйте их с другими переводами строк.
+
+## Настройки и кастомизация (2026-12-02)
+
+Шесть шагов кастомизации: реестр настроек и сброс, управление (клавиши и мышь),
+память инструментов, оформление (цвета, биомы, шкала высот), генерация (форма
+мира и свои типы), режим интерфейса и масштаб. Механика — `docs/PREFS.md`.
+
+Headless-проверки:
+
+```powershell
+node scripts/tests/prefs.js            # реестр разделов и мост
+node scripts/tests/controls.js         # мышь: пределы и формулы колеса
+node scripts/tests/tools.js            # память инструментов
+node scripts/tests/ui.js               # режим интерфейса и масштаб
+node scripts/tests/worldtypes.js       # свои типы мира
+node scripts/tests/palette-biomes.js   # биомы и высота из палитры
+node scripts/tests/gen-profile.js      # профиль генератора побитово
+```
+
+Окно запускается с отдельной папкой настроек, иначе сценарий перепишет личные
+привязки:
+
+```powershell
+$env:STILUS_EVAL_FILE="scripts/tests/eval-prefs.js"
+$env:STILUS_USER_DATA="shots/prefstest/userdata"
+$env:STILUS_TEST_DIR="shots/prefstest/files"
+node scripts/launch.js
+```
+
+Так же проверяются `eval-controls.js`, `eval-tools-save.js` + `eval-tools-restore.js`
+(два запуска с одной папкой), `eval-ui-mode.js`, `eval-worldtypes.js`,
+`eval-palette-extra.js`, `eval-palette-biomes.js`, `eval-appearance-undo.js`.
+Ошибки раскладки ловят `eval-narrow.js` (шапка не шире окна),
+`eval-country-width.js` («Страны» не распирают `body`), `eval-tools-drawer.js`
+(стык ящика с панелью).
+
+Сброс не трогает карты, шрифты и текстуры: тест проверяет, что избранное
+остаётся, а удаляются только ключи `settings.json`, `theme.json` и
+`appearance.json`.

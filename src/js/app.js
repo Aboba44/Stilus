@@ -4,7 +4,7 @@
  * Stilus — связка интерфейса, инструментов, истории и файлов.
  */
 (() => {
-  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys } = window.AF;
+  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys, Tools } = window.AF;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   /**
@@ -117,6 +117,51 @@
     { key: 'frame', label: 'Рамка листа' }
   ];
 
+  /**
+   * Производные цвета, которые `MapDoc.rebuildColors` и так умеет читать из
+   * палитры, но в окне их не было. Лежат под раскрытием «Ещё цвета»: без
+   * надобности они не нужны, а со надобностью — есть. Ключи совпадают с
+   * `doc.colors`, поэтому пустое поле показывает настоящий оттенок, а не чёрный.
+   */
+  const MAP_EXTRA_COLOR_FIELDS = [
+    { key: 'landLo', label: 'Суша: низины' },
+    { key: 'landHi', label: 'Суша: возвышенности' },
+    { key: 'landDry', label: 'Суша: сухие места' },
+    { key: 'seaDeep', label: 'Море: глубина' },
+    { key: 'seaShadow', label: 'Море: тень у берега' },
+    { key: 'seaWarm', label: 'Море: тёплое' },
+    { key: 'seaCold', label: 'Море: холодное' },
+    { key: 'ice', label: 'Лёд' },
+    { key: 'riverDry', label: 'Русло: пересохшее' },
+    { key: 'riverMud', label: 'Река: мутная' },
+    { key: 'riverDeep', label: 'Река: тёмная' },
+    { key: 'salt', label: 'Солёное озеро' },
+    { key: 'currentWarm', label: 'Течение: тёплое' },
+    { key: 'currentCold', label: 'Течение: холодное' },
+    { key: 'equatorLine', label: 'Линия экватора' }
+  ];
+
+  /**
+   * Цвета биомов в порядке `Climate.BIOME` и шкала высот. Ключи `biomeN` и
+   * `heightN` ложатся в палитру карты рядом с остальными цветами; без ключа
+   * `MapDoc` берёт зашитый оттенок, поэтому старые карты не меняются.
+   */
+  const BIOME_FIELD_LABELS = [
+    'Ледник', 'Тундра', 'Тайга', 'Холодная степь',
+    'Умеренный лес', 'Степь', 'Холодная пустыня', 'Саванна',
+    'Сухой тропический лес', 'Пустыня', 'Тропический лес', 'Высокогорье',
+    'Полупустыня', 'Лесостепь', 'Умеренный дождевой лес', 'Горный пояс',
+    'Тропический листопадный лес'
+  ];
+  const MAP_BIOME_FIELDS = BIOME_FIELD_LABELS.map((label, i) => ({
+    key: 'biome' + i,
+    label: 'Биом: ' + label
+  }));
+
+  const MAP_HEIGHT_FIELDS = [
+    'Низина', 'Равнина', 'Холмы', 'Предгорья', 'Горы', 'Высокогорье'
+  ].map((label, i) => ({ key: 'height' + i, label: 'Высота: ' + label }));
+
   // Поля темы интерфейса: хранятся в theme.json, а не в карте.
   const UI_COLOR_FIELDS = [
     { key: 'bg', label: 'Фон приложения' },
@@ -134,12 +179,12 @@
     doc: null,
     view: null,
     tool: 'land',
-    brush: { size: 120, strength: 0.7, soft: 0.6, rough: 0.5, detail: 3 },
+    brush: Object.assign({}, Tools.DEFAULTS.brush),
     // Кисть озера живёт отдельно: у неё свои шероховатость и детализация
     // (изрезанность берега), чтобы не ломать настройки обычной кисти воды.
-    lakeBrush: { size: 180, strength: 0.8, soft: 0.6, rough: 0.5, detail: 4 },
+    lakeBrush: Object.assign({}, Tools.DEFAULTS.lake),
     // Кисть высоты: правит грубую высоту мира, из которой считается климат.
-    heightBrush: { size: 160, strength: 0.4, soft: 0.6, raise: true, landOnly: true },
+    heightBrush: Object.assign({ raise: true }, Tools.DEFAULTS.height),
     heightStroke: null,
     heightStale: false,
     palette: PRESETS[0],
@@ -152,6 +197,14 @@
     // не работают, а нажатие после клика по строке записывается в привязку.
     settingsOpen: false,
     hotkeyCapture: null,
+    // true — нажатие добавляет комбинацию к команде, false — заменяет все.
+    hotkeyAppend: false,
+    // Мышь и жесты: значения из настроек, см. `AF.Controls`.
+    controls: window.AF && window.AF.Controls ? window.AF.Controls.normalize(null) : {},
+    // Режим интерфейса и масштаб: см. `AF.UiMode`.
+    ui: window.AF && window.AF.UiMode
+      ? window.AF.UiMode.normalize(null)
+      : { mode: 'full', scale: 100 },
     // окно «сохранить перед выходом»: main присылает запрос вместо нативного
     // message box, решение принимает эта разметка
     exitPromptOpen: false,
@@ -192,15 +245,7 @@
     // и замок для символов и надписей; карта (суша/вода/реки) лежит под ними.
     labels: [],
     labelSel: null,
-    labelDefaults: {
-      size: 48,
-      font: 'serif',
-      color: null,
-      halo: true,
-      haloColor: null,
-      bold: false,
-      italic: false
-    },
+    labelDefaults: Object.assign({}, Tools.DEFAULTS.label),
     labelEditBefore: null,
     dragLabel: null,
     labelHandleDrag: null,
@@ -215,8 +260,12 @@
     assetGroup: 'all',
     assetQuery: '',
     selectedAsset: null,
-    stampSize: 120,
-    stampJitter: false,
+    stampSize: Tools.DEFAULTS.stamp.size,
+    stampJitter: Tools.DEFAULTS.stamp.jitter,
+    // Память инструментов: загружена ли секция `tools` и подпись последнего
+    // сохранённого снимка — чтобы не писать файл на каждый мазок.
+    toolsLoaded: false,
+    toolsSignature: '',
     sel: [],
     nextStampId: 1,
     dragStamp: null,
@@ -228,11 +277,16 @@
       type: 'clusters', land: 22, clusters: 3, continents: 5, plates: 12,
       islands: 55, islandFragment: 60, islandElongation: 55,
       coast: 65, rivers: 40,
+      // Скрытая форма мира (профиль типа): в процентах, как ползунки.
+      massDecay: 75, mainSize: 100, islandGain: 100, islandShare: 12, islandSize: 145,
       // Новые параметры старта: климат сразу при создании, озёрность и отмель.
       lakes: 50,
       shore: PRESETS[0].shore == null ? 40 : PRESETS[0].shore,
       climateEq: 50, climateHeat: 0, climateWet: 100, climateBand: 100
     },
+    // Свои типы мира: { id, name, values } — настройка программы.
+    worldTypes: [],
+    worldTypesReady: false,
     generating: false,
     undo: [],
     redo: [],
@@ -262,19 +316,19 @@
     // тянут ли линию экватора мышью (только при открытой панели «Климат»)
     equatorDrag: false,
     // Ручная вода: ширина новой реки, выбранная фича и незаконченный жест.
-    waterWidth: 4,
+    waterWidth: Tools.DEFAULTS.water.width,
     waterSel: null,
     waterDraw: null,
     waterDrag: null,
     waterWidthEdit: null,
-    waterSnap: true,
-    waterPhysics: false,
+    waterSnap: Tools.DEFAULTS.water.snap,
+    waterPhysics: Tools.DEFAULTS.water.physics,
     waterIssues: null,
     waterNodeSel: null,
     // Болото: незаконченный контур, перетаскивание и плотность.
     marshDraw: null,
     marshDrawing: false,
-    marshDensity: 55,
+    marshDensity: Tools.DEFAULTS.marsh.density,
     marshEdit: null,
     // Страны: незаконченный контур, выбранная страна и перетаскивание.
     // Сами страны живут на документе (`doc.countries`), как гидросеть.
@@ -289,14 +343,14 @@
     // Перо границы: толщина будущей страны (или выбранной — ползунок общий),
     // дрожание «от руки» и сглаживание. Это настройка инструмента, не карты,
     // поэтому в историю и файл не попадает.
-    countryBrush: { width: 2, rough: 0, smooth: 60 },
+    countryBrush: Object.assign({}, Tools.DEFAULTS.country),
     // Обхват берега: новая страна ложится только на сушу, граница идёт по
     // берегу. Настройка инструмента, в файл не пишется; у страны остаётся
     // флаг `coast` — признак, что контур снят с берега.
-    coastSnap: true,
+    coastSnap: Tools.DEFAULTS.coastSnap,
     // Прилипание к границам соседей: зазор в несколько пикселей закрывается,
     // и кромки становятся общими. Тоже настройка инструмента, не карты.
-    countrySnap: true,
+    countrySnap: Tools.DEFAULTS.countrySnap,
     pendingRect: null,
     rafId: 0,
     // Лист новой карты. Единственный источник правды — пара w×h;
@@ -308,6 +362,13 @@
     empty: false,
     hasMap: false
   };
+
+  // Значения по умолчанию новой карты — снимок стартового состояния. Нужны
+  // сбросу раздела «Новая карта»: после удаления settings.json загрузчик
+  // ничего не находит и просто оставил бы прежние числа.
+  const GEN_DEFAULTS = Object.assign({}, state.gen);
+  const SHEET_DEFAULTS = Object.assign({}, state.sheet);
+  const LAYERS_DEFAULTS = Object.assign({}, state.layers);
 
   const el = {};
   const $ = (id) => document.getElementById(id);
@@ -655,6 +716,28 @@
       }
       syncCountryPanel();
       updateHint();
+      drawScene();
+      updateMeta();
+      return;
+    }
+
+    if (entry.type === 'appearance') {
+      // Оформление — данные карты: палитра, стиль и текстуры. Держим ссылки на
+      // готовые снимки, а не копии текстур: объекты не меняются на месте.
+      const snap = reverse ? entry.before : entry.after;
+      state.palette = Object.assign({}, snap.palette);
+      state.mapStyle = Appearance.normalizeMapStyle(snap.style);
+      state.textures = snap.textures || { land: null, water: null };
+      doc.setPalette(state.palette);
+      state.palette = doc.palette;
+      doc.setStyle(state.mapStyle);
+      doc.setTextures(state.textures);
+      if (state.view) {
+        state.view.resetTiles();
+        state.view.clearScratch();
+      }
+      scheduleLastAppearanceSave();
+      syncCustomizer();
       drawScene();
       updateMeta();
       return;
@@ -3414,7 +3497,16 @@
       islandElongation: state.gen.islandElongation / 100,
       coast: state.layers.coast ? state.gen.coast / 100 : 0,
       rivers: state.layers.rivers ? state.gen.rivers / 100 : 0,
-      lakes: state.gen.lakes
+      lakes: state.gen.lakes,
+      // Скрытая форма мира: едет в параметрах карты, поэтому «Пересобрать мир»
+      // и открытие старой карты дают тот же силуэт без своих типов в настройках.
+      profile: {
+        massDecay: state.gen.massDecay / 100,
+        mainSize: state.gen.mainSize / 100,
+        islandGain: state.gen.islandGain / 100,
+        islandShare: state.gen.islandShare / 100,
+        islandSize: state.gen.islandSize / 100
+      }
     };
   }
 
@@ -3478,7 +3570,7 @@
     const doc = state.doc;
     const ec = doc && doc.hydro && doc.hydro.elevCoarse;
     if (!ec || !ec.data) return false;
-    state.heightStroke = { before: Uint8Array.from(ec.data), last: world, invert: !!invert };
+    state.heightStroke = { before: Uint8Array.from(ec.data), last: world, invert: !!invert, rect: null, pending: null };
     state.drawing = true;
     heightStrokeTo(world);
     return true;
@@ -3506,16 +3598,23 @@
         softness: b.soft,
         landOnly: b.landOnly
       });
-      if (rect) st.rect = unionRect(st.rect, rect);
+      if (rect) {
+        st.rect = unionRect(st.rect, rect);
+        // Показываем только то, что изменилось с прошлого кадра: длинный мазок
+        // не должен превращаться в пересчёт всего Union-прямоугольника.
+        st.pending = unionRect(st.pending, rect);
+      }
     }
     st.last = world;
     // Показываем правку сразу: пересчитываем только высоты, климат — по кнопке.
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-    if (st.rect && (!st.lastPaint || now - st.lastPaint > 150)) {
+    if (st.pending && (!st.lastPaint || now - st.lastPaint > 150)) {
       st.lastPaint = now;
-      doc.refreshHeights();
-      if (state.view) state.view.invalidateRect(st.rect);
-      requestFlush(st.rect);
+      const paintRect = st.pending;
+      st.pending = null;
+      doc.refreshHeights(paintRect);
+      if (state.view) state.view.invalidateRect(paintRect);
+      requestFlush(paintRect);
       drawScene();
     }
     syncHeightPanel();
@@ -3623,7 +3722,8 @@
 
   function onPointerDown(e) {
     trackPointer(e);
-    if (e.button === 1 || state.tool === 'pan' || state.spaceDown) {
+    if (e.button === 1 || (e.button === 2 && state.controls && state.controls.rightPan) ||
+      state.tool === 'pan' || state.spaceDown) {
       state.panning = true;
       state.panStart = { x: e.clientX, y: e.clientY };
       el.stage.classList.add('panning');
@@ -4140,14 +4240,16 @@
 
   function onWheel(e) {
     e.preventDefault();
-    // Ctrl+колесо — размер активной кисти. Обычное колесо по-прежнему зумит,
-    // Shift+колесо — панорама; так зум не пропадает и не конфликтует с кистью.
-    if (e.ctrlKey || e.metaKey) {
+    // Ctrl+колесо — размер активной кисти (если не выключено в настройках мыши).
+    // Обычное колесо зумит с учётом скорости и инверсии, Shift+колесо — панорама.
+    const C = window.AF.Controls;
+    const controls = C ? C.normalize(state.controls) : null;
+    if ((e.ctrlKey || e.metaKey) && (!controls || controls.wheelBrush)) {
       wheelBrush(e.deltaY);
       return;
     }
     if (!e.shiftKey) {
-      const factor = Math.exp(-e.deltaY * 0.0016);
+      const factor = C ? C.zoomFactor(e.deltaY, controls) : Math.exp(-e.deltaY * 0.0016);
       state.view.zoomAt(state.pointer.x, state.pointer.y, factor);
       drawScene();
       updateZoomLabel();
@@ -4160,7 +4262,8 @@
   /** Размер кисти от колеса: шаг пропорционален текущему размеру, 10–700 px. */
   function wheelBrush(deltaY) {
     if (!Number.isFinite(deltaY) || deltaY === 0) return;
-    const factor = Math.exp(-deltaY * 0.0015);
+    const C = window.AF.Controls;
+    const factor = C ? C.brushFactor(deltaY, state.controls) : Math.exp(-deltaY * 0.0015);
     setBrushSize(activeBrush().size * factor);
   }
 
@@ -5194,7 +5297,19 @@
     if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) return value;
     if (key === 'frame') return '#dcc8a0';
     if (key === 'sea') return '#5f8492';
+    // Биомы и шкала высот по умолчанию лежат в MapDoc, а не в палитре.
+    const biomeMatch = /^biome(\d+)$/.exec(key);
+    if (biomeMatch) {
+      const rgb = MapDoc.BIOME_TINTS[Number(biomeMatch[1])];
+      return rgb ? Appearance.rgbToHex(rgb) : '#000000';
+    }
+    const heightMatch = /^height(\d+)$/.exec(key);
+    if (heightMatch) {
+      const rgb = MapDoc.HEIGHT_RAMP[Number(heightMatch[1])];
+      return rgb ? Appearance.rgbToHex(rgb) : '#000000';
+    }
     const colors = state.doc && state.doc.colors;
+    // Имена в `MapDoc.colors` — те же, что ключи палитры, кроме основных.
     const derived = {
       land: 'landMid',
       veg: 'veg',
@@ -5202,7 +5317,22 @@
       seaFoam: 'seaFoam',
       coast: 'coast',
       river: 'river',
-      shadow: 'shadow'
+      shadow: 'shadow',
+      landLo: 'landLo',
+      landHi: 'landHi',
+      landDry: 'landDry',
+      seaDeep: 'seaDeep',
+      seaShadow: 'seaShadow',
+      seaWarm: 'seaWarm',
+      seaCold: 'seaCold',
+      ice: 'ice',
+      riverDry: 'riverDry',
+      riverMud: 'riverMud',
+      riverDeep: 'riverDeep',
+      salt: 'salt',
+      currentWarm: 'currentWarm',
+      currentCold: 'currentCold',
+      equatorLine: 'equatorLine'
     };
     const rgb = colors && colors[derived[key]];
     return rgb ? Appearance.rgbToHex(rgb) : '#000000';
@@ -5762,6 +5892,12 @@
   }
 
   function resetMapAppearance() {
+    // Снимок до сброса: оформление карты — данные, и вернуть его можно Ctrl+Z.
+    const before = state.doc ? {
+      palette: Object.assign({}, state.palette),
+      style: Object.assign({}, state.mapStyle),
+      textures: state.textures
+    } : null;
     state.palette = Object.assign({}, PRESETS[0]);
     state.mapStyle = Appearance.normalizeMapStyle();
     state.textures = { land: null, water: null };
@@ -5770,6 +5906,19 @@
       state.palette = state.doc.palette;
       state.doc.setStyle(state.mapStyle);
       state.doc.setTextures(state.textures);
+    }
+    if (state.doc && before) {
+      state.undo.push({
+        type: 'appearance',
+        before,
+        after: {
+          palette: Object.assign({}, state.palette),
+          style: Object.assign({}, state.mapStyle),
+          textures: state.textures
+        }
+      });
+      if (state.undo.length > 40) state.undo.shift();
+      state.redo.length = 0;
     }
     if (state.view) state.view.resetTiles();
     setDirty(true);
@@ -6018,6 +6167,49 @@
       el.mapColorInputs[field.key] = makeColorRow(grid, field, 'map', setMapColor);
     }
     host.appendChild(grid);
+
+    // Производные цвета — под раскрытием: их много, а нужны они редко.
+    const more = document.createElement('details');
+    more.className = 'cust-more';
+    const summary = document.createElement('summary');
+    summary.textContent = T('Ещё цвета');
+    more.appendChild(summary);
+    const moreGrid = document.createElement('div');
+    moreGrid.className = 'cust-color-grid';
+    for (const field of MAP_EXTRA_COLOR_FIELDS) {
+      el.mapColorInputs[field.key] = makeColorRow(moreGrid, field, 'map', setMapColor);
+    }
+    more.appendChild(moreGrid);
+    host.appendChild(more);
+
+    // Биомы и шкала высот: правятся редко, поэтому тоже под раскрытием.
+    const climateColors = document.createElement('details');
+    climateColors.className = 'cust-more';
+    const climateSummary = document.createElement('summary');
+    climateSummary.textContent = T('Биомы и шкала высот');
+    climateColors.appendChild(climateSummary);
+
+    const biomeCaption = document.createElement('div');
+    biomeCaption.className = 'cust-more-caption';
+    biomeCaption.textContent = T('Биомы');
+    const biomeGrid = document.createElement('div');
+    biomeGrid.className = 'cust-color-grid';
+    for (const field of MAP_BIOME_FIELDS) {
+      el.mapColorInputs[field.key] = makeColorRow(biomeGrid, field, 'map', setMapColor);
+    }
+    climateColors.append(biomeCaption, biomeGrid);
+
+    const heightCaption = document.createElement('div');
+    heightCaption.className = 'cust-more-caption';
+    heightCaption.textContent = T('Шкала высот');
+    const heightGrid = document.createElement('div');
+    heightGrid.className = 'cust-color-grid';
+    for (const field of MAP_HEIGHT_FIELDS) {
+      el.mapColorInputs[field.key] = makeColorRow(heightGrid, field, 'map', setMapColor);
+    }
+    climateColors.append(heightCaption, heightGrid);
+    host.appendChild(climateColors);
+
     const shore = makeRange(host, {
       label: T('Ширина отмели'),
       min: 0,
@@ -6274,7 +6466,9 @@
       for (const b of el.mapPresetButtons) b.classList.toggle('active', b.dataset.preset === state.palette.id);
     }
     if (el.mapColorInputs) {
-      for (const field of MAP_COLOR_FIELDS) {
+      for (const field of MAP_COLOR_FIELDS.concat(
+        MAP_EXTRA_COLOR_FIELDS, MAP_BIOME_FIELDS, MAP_HEIGHT_FIELDS
+      )) {
         const ref = el.mapColorInputs[field.key];
         if (!ref) continue;
         const value = paletteColor(field.key);
@@ -6431,6 +6625,611 @@
     if (el.settingsStatus) el.settingsStatus.textContent = text;
   }
 
+  // ------------------------------------------ сброс и перенос настроек
+  //
+  // Реестр разделов — `AF.Prefs` (`src/js/prefs.js`). Он знает, где лежит
+  // раздел и какую поверхность перечитать; здесь — перечитывание и разметка.
+  // Сброс удаляет ключ/файл, а не пишет значение по умолчанию: умолчание
+  // живёт в коде и не тянется назад старым файлом настроек.
+
+  // Строка состояния окна настроек — та же, что у клавиш: раздел один.
+  const prefsStatus = hotkeyStatus;
+
+  /** Строки разделов: название, пояснение и своя кнопка сброса. */
+  function renderPrefsList() {
+    if (!el.prefsList || !window.AF || !window.AF.Prefs) return;
+    const rows = [];
+    for (const section of window.AF.Prefs.list()) {
+      const note = section.warn
+        ? T(section.note) + ' ' + T('Вместе с разделом удалится: {what}.', { what: T(section.warn) })
+        : T(section.note);
+      rows.push(
+        `<div class="pref-row" data-pref-row="${section.id}">` +
+        `<span class="pref-text"><b class="pref-name">${escapeHtml(T(section.title))}</b>` +
+        `<span class="pref-note">${escapeHtml(note)}</span></span>` +
+        `<button type="button" class="btn btn-ghost btn-danger" data-pref-reset="${section.id}">` +
+        `${T('Сбросить')}</button>` +
+        `</div>`
+      );
+    }
+    el.prefsList.innerHTML = rows.join('');
+  }
+
+  // --- мышь и жесты -----------------------------------------------
+  //
+  // Значения — `AF.Controls`; строка «Мышь и жесты» в реестре сбрасывает их
+  // вместе с ключом `controls`. Формулы зума и кисти тоже там, чтобы проверять
+  // их headless.
+
+  const CONTROL_ROWS = [
+    { key: 'invertZoom', kind: 'check', label: 'Инвертировать зум колесом' },
+    { key: 'wheelBrush', kind: 'check', label: 'Ctrl + колесо меняет размер кисти' },
+    { key: 'rightPan', kind: 'check', label: 'Панорама правой кнопкой мыши' },
+    {
+      key: 'zoomSpeed', kind: 'range', min: 25, max: 300, step: 5,
+      label: 'Скорость зума'
+    },
+    {
+      key: 'brushSpeed', kind: 'range', min: 25, max: 300, step: 5,
+      label: 'Шаг кисти от колеса'
+    }
+  ];
+
+  function saveControls() {
+    const api = window.api;
+    if (!api || !api.setControls) return;
+    try {
+      api.setControls(state.controls).catch(() => {});
+    } catch {
+      /* настройка проживёт до перезапуска */
+    }
+  }
+
+  /** Перестроить блок «Мышь и жесты» из `state.controls`. */
+  function renderControlsSettings() {
+    const host = el.controlsSettings;
+    const C = window.AF.Controls;
+    if (!host || !C) return;
+    const c = C.normalize(state.controls);
+    host.innerHTML = '';
+    const caption = document.createElement('div');
+    caption.className = 'controls-caption';
+    caption.textContent = T('Мышь и жесты');
+    host.appendChild(caption);
+    for (const row of CONTROL_ROWS) {
+      const label = document.createElement('label');
+      label.className = row.kind === 'check' ? 'check controls-row' : 'field controls-row';
+      const text = document.createElement('span');
+      if (row.kind === 'check') {
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = c[row.key] === true;
+        input.addEventListener('change', () => {
+          state.controls = C.normalize(Object.assign({}, state.controls, { [row.key]: input.checked }));
+          saveControls();
+        });
+        text.textContent = T(row.label);
+        label.append(input, text);
+        host.appendChild(label);
+        continue;
+      }
+      const value = document.createElement('b');
+      const shown = (v) => String(Math.round(Number(v) * 100)) + '%';
+      text.textContent = T(row.label) + ' ';
+      value.textContent = shown(c[row.key]);
+      text.appendChild(value);
+      if (row.hint) {
+        const hint = document.createElement('small');
+        hint.className = 'controls-hint';
+        hint.textContent = ' ' + T(row.hint);
+        text.appendChild(hint);
+      }
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(row.min);
+      input.max = String(row.max);
+      input.step = String(row.step);
+      input.value = String(Math.round(Number(c[row.key]) * 100));
+      input.addEventListener('input', () => {
+        state.controls = C.normalize(Object.assign({}, state.controls, {
+          [row.key]: Number(input.value) / 100
+        }));
+        value.textContent = shown(state.controls[row.key]);
+      });
+      input.addEventListener('change', saveControls);
+      label.append(text, input);
+      host.appendChild(label);
+    }
+  }
+
+  /** Мышь из настроек; null — значения по умолчанию. */
+  async function loadControls() {
+    const C = window.AF.Controls;
+    if (!C) return;
+    let saved = null;
+    try {
+      saved = await window.api.getControls();
+    } catch {
+      saved = null;
+    }
+    state.controls = C.normalize(saved);
+    renderControlsSettings();
+  }
+
+  // --- режим интерфейса и масштаб ------------------------------------
+  //
+  // `simple` прячет инструменты уровня мира (высота, плиты, климат, горы), но
+  // ничего не удаляет: данные и настройки те же, режим переключается обратно.
+  // Масштаб — зум страницы Electron, вместе с ним растёт и холст.
+
+  const UI_MODE_LABELS = { simple: 'Простой', full: 'Полный' };
+  const UI_SCALES = [80, 90, 100, 110, 125, 150];
+
+  function uiApi() {
+    return window.AF.UiMode || null;
+  }
+
+  function saveUi() {
+    const api = window.api;
+    if (!api || !api.setUi) return;
+    try {
+      api.setUi(state.ui).catch(() => {});
+    } catch {
+      /* режим проживёт до перезапуска */
+    }
+  }
+
+  function applyUiMode() {
+    const simple = state.ui.mode === 'simple';
+    document.body.classList.toggle('simple-mode', simple);
+    if (!simple) return;
+    // если человек был в «продвинутом» редакторе — выходим в обычную кисть
+    if (state.plateEdit) closePlateEditor();
+    if (state.climatePanel) closeClimatePanel();
+    if (state.tool === 'height') setTool('land');
+  }
+
+  function applyUiScale() {
+    const api = window.api;
+    if (!api || !api.setZoom) return;
+    try {
+      api.setZoom(state.ui.scale / 100).catch(() => {});
+    } catch {
+      /* масштаб проживёт до перезапуска */
+    }
+  }
+
+  function setUiMode(mode) {
+    const API = uiApi();
+    if (!API) return;
+    const next = API.normalize(Object.assign({}, state.ui, { mode }));
+    if (next.mode === state.ui.mode) return;
+    state.ui = next;
+    applyUiMode();
+    saveUi();
+    renderUiSettings();
+  }
+
+  function setUiScale(scale) {
+    const API = uiApi();
+    if (!API) return;
+    const next = API.normalize(Object.assign({}, state.ui, { scale }));
+    if (next.scale === state.ui.scale) return;
+    state.ui = next;
+    applyUiScale();
+    saveUi();
+    renderUiSettings();
+  }
+
+  /** Блок «Интерфейс» в окне настроек: режим и масштаб чипами. */
+  function renderUiSettings() {
+    const host = el.uiSettings;
+    if (!host) return;
+    host.innerHTML = '';
+    const caption = document.createElement('div');
+    caption.className = 'controls-caption';
+    caption.textContent = T('Интерфейс');
+    host.appendChild(caption);
+
+    const modeRow = document.createElement('div');
+    modeRow.className = 'ui-row';
+    const modeLabel = document.createElement('span');
+    modeLabel.className = 'ui-row-label';
+    modeLabel.textContent = T('Набор инструментов');
+    const modeChips = document.createElement('div');
+    modeChips.className = 'chips';
+    for (const mode of ['simple', 'full']) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip' + (state.ui.mode === mode ? ' active' : '');
+      btn.dataset.uiMode = mode;
+      btn.textContent = T(UI_MODE_LABELS[mode]);
+      btn.addEventListener('click', () => setUiMode(mode));
+      modeChips.appendChild(btn);
+    }
+    modeRow.append(modeLabel, modeChips);
+    host.appendChild(modeRow);
+
+    const scaleRow = document.createElement('div');
+    scaleRow.className = 'ui-row';
+    const scaleLabel = document.createElement('span');
+    scaleLabel.className = 'ui-row-label';
+    scaleLabel.textContent = T('Масштаб');
+    const scaleChips = document.createElement('div');
+    scaleChips.className = 'chips';
+    for (const scale of UI_SCALES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip' + (state.ui.scale === scale ? ' active' : '');
+      btn.dataset.uiScale = String(scale);
+      btn.textContent = scale + '%';
+      btn.addEventListener('click', () => setUiScale(scale));
+      scaleChips.appendChild(btn);
+    }
+    scaleRow.append(scaleLabel, scaleChips);
+    host.appendChild(scaleRow);
+
+    const note = document.createElement('div');
+    note.className = 'controls-hint';
+    note.textContent = T('Простой режим прячет высоту, плиты, климат и горы; карта и история не меняются.');
+    host.appendChild(note);
+  }
+
+  async function loadUi() {
+    const API = uiApi();
+    if (!API) return;
+    let saved = null;
+    try {
+      saved = await window.api.getUi();
+    } catch {
+      saved = null;
+    }
+    state.ui = API.normalize(saved);
+    applyUiMode();
+    applyUiScale();
+    renderUiSettings();
+  }
+
+  // --- память инструментов ------------------------------------------
+  //
+  // Кисти, перо границы, ширина реки, плотность болота, штамп и умолчания
+  // подписей хранятся в секции `tools` (`AF.Tools`). Снимок сравнивается с
+  // последним сохранённым, поэтому мазок кистью не пишет файл: запись идёт
+  // только когда числа действительно изменились, и с задержкой.
+
+  function toolsSnapshot() {
+    const b = state.brush;
+    const l = state.lakeBrush;
+    const h = state.heightBrush;
+    const c = state.countryBrush;
+    const lab = state.labelDefaults;
+    return {
+      brush: { size: b.size, strength: b.strength, soft: b.soft, rough: b.rough, detail: b.detail },
+      lake: { size: l.size, strength: l.strength, soft: l.soft, rough: l.rough, detail: l.detail },
+      height: { size: h.size, strength: h.strength, soft: h.soft, landOnly: !!h.landOnly },
+      country: { width: c.width, rough: c.rough, smooth: c.smooth },
+      water: { width: state.waterWidth, snap: !!state.waterSnap, physics: !!state.waterPhysics },
+      marsh: { density: state.marshDensity },
+      stamp: { size: state.stampSize, jitter: !!state.stampJitter },
+      label: {
+        size: lab.size, font: lab.font, color: lab.color, halo: lab.halo !== false,
+        haloColor: lab.haloColor, bold: !!lab.bold, italic: !!lab.italic
+      },
+      coastSnap: !!state.coastSnap,
+      countrySnap: !!state.countrySnap
+    };
+  }
+
+  function toolsSignatureOf(snapshot) {
+    return Tools ? JSON.stringify(Tools.normalize(snapshot)) : '';
+  }
+
+  function applyTools(saved) {
+    if (!Tools) return;
+    const t = Tools.normalize(saved);
+    state.brush = Object.assign({}, t.brush);
+    state.lakeBrush = Object.assign({}, t.lake);
+    state.heightBrush = Object.assign({}, state.heightBrush, t.height);
+    state.countryBrush = Object.assign({}, t.country);
+    state.waterWidth = t.water.width;
+    state.waterSnap = t.water.snap;
+    state.waterPhysics = t.water.physics;
+    state.marshDensity = t.marsh.density;
+    state.stampSize = t.stamp.size;
+    state.stampJitter = t.stamp.jitter;
+    state.labelDefaults = Object.assign({}, t.label);
+    state.coastSnap = t.coastSnap;
+    state.countrySnap = t.countrySnap;
+  }
+
+  /** Разложить загруженные значения по ползункам и галочкам. */
+  function syncToolControls() {
+    const pct = (v) => String(Math.round(Number(v) * 100));
+    if (el.brushSize) {
+      el.brushSize.value = String(state.brush.size);
+      if (el.sizeVal) el.sizeVal.textContent = String(state.brush.size);
+      el.brushStrength.value = pct(state.brush.strength);
+      if (el.strengthVal) el.strengthVal.textContent = pct(state.brush.strength) + '%';
+      el.brushSoft.value = pct(state.brush.soft);
+      if (el.softVal) el.softVal.textContent = pct(state.brush.soft) + '%';
+    }
+    if (el.lakeSize) {
+      el.lakeSize.value = String(state.lakeBrush.size);
+      el.lakeSizeVal.textContent = String(state.lakeBrush.size);
+      el.lakeRough.value = pct(state.lakeBrush.rough);
+      el.lakeRoughVal.textContent = pct(state.lakeBrush.rough) + '%';
+      el.lakeDetail.value = String(state.lakeBrush.detail);
+      el.lakeDetailVal.textContent = String(state.lakeBrush.detail);
+      el.lakeStrength.value = pct(state.lakeBrush.strength);
+      el.lakeStrengthVal.textContent = pct(state.lakeBrush.strength) + '%';
+      el.lakeSoft.value = pct(state.lakeBrush.soft);
+      el.lakeSoftVal.textContent = pct(state.lakeBrush.soft) + '%';
+    }
+    if (el.heightSize) {
+      el.heightSize.value = String(state.heightBrush.size);
+      el.heightSizeVal.textContent = String(state.heightBrush.size);
+      el.heightStrength.value = pct(state.heightBrush.strength);
+      el.heightStrengthVal.textContent = pct(state.heightBrush.strength) + '%';
+      el.heightSoft.value = pct(state.heightBrush.soft);
+      el.heightSoftVal.textContent = pct(state.heightBrush.soft) + '%';
+      el.heightLandOnly.checked = state.heightBrush.landOnly !== false;
+    }
+    if (el.waterWidth) {
+      el.waterWidth.value = String(state.waterWidth);
+      if (el.waterWidthVal) el.waterWidthVal.textContent = state.waterWidth + ' px';
+      if (el.waterSnap) el.waterSnap.checked = !!state.waterSnap;
+      if (el.waterPhysics) el.waterPhysics.checked = !!state.waterPhysics;
+    }
+    if (el.marshDensity) {
+      el.marshDensity.value = String(state.marshDensity);
+      el.marshDensityVal.textContent = state.marshDensity + '%';
+    }
+    if (el.countryWidth) {
+      el.countryWidth.value = String(state.countryBrush.width);
+      el.countryWidthVal.textContent = String(state.countryBrush.width);
+      el.countryRough.value = String(state.countryBrush.rough);
+      el.countryRoughVal.textContent = state.countryBrush.rough + '%';
+      el.countrySmooth.value = String(state.countryBrush.smooth);
+      el.countrySmoothVal.textContent = state.countryBrush.smooth + '%';
+      if (el.countryCoast) el.countryCoast.checked = !!state.coastSnap;
+      if (el.countrySnap) el.countrySnap.checked = !!state.countrySnap;
+    }
+    if (el.stampSize) {
+      el.stampSize.value = String(state.stampSize);
+      el.stampSizeVal.textContent = String(state.stampSize);
+      el.stampJitter.checked = !!state.stampJitter;
+    }
+  }
+
+  async function loadTools() {
+    let saved = null;
+    try {
+      saved = await window.api.getTools();
+    } catch {
+      saved = null;
+    }
+    applyTools(saved);
+    syncToolControls();
+    state.toolsLoaded = true;
+    state.toolsSignature = toolsSignatureOf(toolsSnapshot());
+  }
+
+  let toolsSaveTimer = 0;
+
+  function scheduleToolsSave() {
+    if (!state.toolsLoaded) return;
+    clearTimeout(toolsSaveTimer);
+    toolsSaveTimer = setTimeout(saveToolsNow, 500);
+  }
+
+  function saveToolsNow() {
+    clearTimeout(toolsSaveTimer);
+    toolsSaveTimer = 0;
+    if (!state.toolsLoaded) return;
+    try {
+      const api = window.api;
+      if (api && api.setTools) api.setTools(toolsSnapshot()).catch(() => {});
+    } catch {
+      /* настройки инструментов проживут до перезапуска */
+    }
+  }
+
+  /** Сохранить, только если снимок действительно изменился. */
+  function maybeSaveTools() {
+    if (!state.toolsLoaded || !Tools) return;
+    const signature = toolsSignatureOf(toolsSnapshot());
+    if (signature === state.toolsSignature) return;
+    state.toolsSignature = signature;
+    scheduleToolsSave();
+  }
+
+  function bindToolsMemory() {
+    // жадная фаза: правки ползунков, перетаскивание и клавиши ловятся до
+    // того, как панели успеют что-то перерисовать
+    window.addEventListener('change', maybeSaveTools, true);
+    window.addEventListener('pointerup', maybeSaveTools, true);
+    window.addEventListener('keyup', maybeSaveTools, true);
+  }
+
+  /**
+   * Перечитать один раздел после сброса или импорта. Сброс уже случился в
+   * файлах; здесь состояние в памяти приводится к тому, что теперь на диске,
+   * иначе следующий автосейв вернул бы старые значения.
+   */
+  async function reloadPref(id) {
+    const section = window.AF.Prefs && window.AF.Prefs.section(id);
+    if (!section) return;
+    switch (section.reload) {
+      case 'hotkeys':
+        await loadHotkeys();
+        break;
+      case 'mapview':
+        await reloadViewPrefs();
+        break;
+      case 'newmap':
+        await reloadNewMapPrefs();
+        break;
+      case 'worldtypes':
+        await loadWorldTypes();
+        if (!WorldTypes[state.gen.type] && !state.worldTypes.some((t) => t.id === state.gen.type)) {
+          applyType('clusters');
+        }
+        syncStartUI();
+        break;
+      case 'lang':
+        await loadLang();
+        refreshTranslatedUi();
+        break;
+      case 'controls':
+        await loadControls();
+        break;
+      case 'ui':
+        await loadUi();
+        break;
+      case 'tools':
+        await loadTools();
+        break;
+      case 'theme':
+        await reloadThemePrefs();
+        break;
+      case 'appearance':
+        await reloadAppearancePrefs();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Вид карты: файла нет — «Физическая» без своих пресетов. */
+  async function reloadViewPrefs() {
+    const M = window.AF.ViewModes;
+    if (!M) return;
+    // отложенная запись вида не должна вернуть только что сброшенный файл
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = 0;
+    let saved = null;
+    try {
+      saved = await window.api.getMapView();
+    } catch {
+      saved = null;
+    }
+    state.viewLoaded = true;
+    const view = M.restore(saved);
+    state.viewMode = view.mode;
+    state.viewPresets = view.presets;
+    state.visibility = view.visibility;
+    state.hiddenGroups = view.hiddenGroups;
+    if (state.doc) {
+      state.doc.setVisibility(state.visibility);
+      const on = M.mountainsOn(view.mode, view.presets);
+      if (state.doc.mountains && on != null) state.doc.mountains.visible = on;
+    }
+    if (state.view) {
+      state.view.resetTiles();
+      state.view.invalidateSprites();
+    }
+    syncMountainsToggle();
+    if (state.visibilityOpen) renderVisibilityList();
+    renderModeSelect();
+    drawScene();
+  }
+
+  /** Новая карта: файла нет — снимок стартовых значений, затем импорт поверх. */
+  async function reloadNewMapPrefs() {
+    state.gen = Object.assign({}, GEN_DEFAULTS);
+    state.sheet = Object.assign({}, SHEET_DEFAULTS);
+    state.layers = Object.assign({}, LAYERS_DEFAULTS);
+    state.seed = 0;
+    await loadNewMapOptions();
+    syncStartUI();
+    syncSheetChips();
+    syncSheetPreview();
+    syncLayerUI();
+    syncSeedUI();
+  }
+
+  /** Тема: файла нет — тема «Ночь» из `Appearance.DEFAULT_UI_THEME`. */
+  async function reloadThemePrefs() {
+    clearTimeout(state.themeSaveTimer);
+    state.themeSaveTimer = 0;
+    let saved = null;
+    try {
+      saved = await window.api.getTheme();
+    } catch {
+      saved = null;
+    }
+    state.uiTheme = Appearance.normalizeUiTheme(saved || Appearance.DEFAULT_UI_THEME);
+    applyUiThemeToApp();
+    syncUiControls();
+  }
+
+  /** Оформление новой карты: открытую карту сброс не трогает. */
+  async function reloadAppearancePrefs() {
+    clearTimeout(state.lastAppearanceTimer);
+    state.lastAppearanceTimer = 0;
+    state.lastAppearanceLoaded = true;
+    if (state.hasMap) return;
+    state.mapStyle = Appearance.normalizeMapStyle();
+    state.textures = { land: null, water: null };
+    state.palette = Object.assign({}, PRESETS[0]);
+    if (state.doc) {
+      state.doc.setPalette(state.palette);
+      state.palette = state.doc.palette;
+      state.doc.setStyle(state.mapStyle);
+      state.doc.setTextures(state.textures);
+    }
+    if (state.view) state.view.resetTiles();
+    syncCustomizer();
+    drawScene();
+  }
+
+  async function resetPrefSection(id) {
+    if (!window.AF.Prefs) return;
+    const section = window.AF.Prefs.section(id);
+    if (!section) return;
+    const res = await window.AF.Prefs.reset(id);
+    if (!res.ok) {
+      prefsStatus(T('Не удалось сбросить: {error}', { error: res.error || '?' }));
+      return;
+    }
+    await reloadPref(id);
+    prefsStatus(T('Раздел «{title}» вернулся к умолчаниям.', { title: T(section.title) }));
+  }
+
+  async function resetAllPrefsFromUi() {
+    if (!window.AF.Prefs) return;
+    if (!window.confirm(T('Вернуть к умолчаниям все настройки программы? Карты, шрифты, текстуры и библиотека символов не пострадают.'))) return;
+    const res = await window.AF.Prefs.resetAll();
+    if (!res.ok) {
+      prefsStatus(T('Не удалось сбросить: {error}', { error: res.error || '?' }));
+      return;
+    }
+    for (const section of window.AF.Prefs.list()) await reloadPref(section.id);
+    prefsStatus(T('Все настройки вернулись к умолчаниям. Резервная копия — в папке backups.'));
+  }
+
+  async function exportPrefsFromUi() {
+    if (!window.AF.Prefs) return;
+    const res = await window.AF.Prefs.exportFile();
+    if (!res.ok) {
+      if (!res.canceled) prefsStatus(T('Экспорт не удался: {error}', { error: res.error || '?' }));
+      return;
+    }
+    prefsStatus(T('Настройки сохранены: {path}', { path: res.path }));
+  }
+
+  async function importPrefsFromUi() {
+    if (!window.AF.Prefs) return;
+    if (!window.confirm(T('Заменить настройки программы файлом? Текущие сначала сохранятся в резервную копию.'))) return;
+    const res = await window.AF.Prefs.importFile();
+    if (!res.ok) {
+      if (!res.canceled) prefsStatus(T('Импорт не удался: {error}', { error: res.error || '?' }));
+      return;
+    }
+    for (const id of res.sections) await reloadPref(id);
+    prefsStatus(T('Настройки импортированы.'));
+  }
+
   /** Список команд с текущими клавишами. Группы идут в порядке таблицы. */
   function renderHotkeyList() {
     if (!el.settingsList) return;
@@ -6451,21 +7250,28 @@
         `<div class="hk-row" data-hk-row="${action.id}">` +
         `<span class="hk-name">${T(action.label)}</span>` +
         `<button type="button" class="${cls.join(' ')}" data-hk="${action.id}" ` +
-        `title="${T('Нажмите, чтобы назначить клавишу')}">${text}</button>` +
+        `title="${T('Заменить все клавиши команды')}">${text}</button>` +
+        `<button type="button" class="hk-add" data-hk-add="${action.id}" ` +
+        `title="${T('Добавить ещё одну клавишу')}"${capturing ? ' disabled' : ''}>+</button>` +
+        `<button type="button" class="hk-reset" data-hk-reset="${action.id}" ` +
+        `title="${T('Вернуть клавиши по умолчанию')}"${Hotkeys.isDefault(action.id) ? ' disabled' : ''}>↺</button>` +
         `<button type="button" class="hk-clear" data-hk-clear="${action.id}" ` +
-        `title="${T('Снять клавишу')}"${keys.length ? '' : ' disabled'}>×</button>` +
+        `title="${T('Снять все клавиши команды')}"${keys.length ? '' : ' disabled'}>×</button>` +
         `</div>`
       );
     }
     el.settingsList.innerHTML = rows.join('');
   }
 
-  function startHotkeyCapture(id) {
+  function startHotkeyCapture(id, append) {
     if (!state.settingsOpen) return;
     if (!Hotkeys.ACTIONS.some((a) => a.id === id)) return;
     state.hotkeyCapture = id;
+    state.hotkeyAppend = !!append;
     renderHotkeyList();
-    hotkeyStatus(T('Нажмите новую клавишу для «{label}». Esc — отмена, Backspace — снять.', { label: T(Hotkeys.labelOf(id)) }));
+    hotkeyStatus(append
+      ? T('Добавьте клавишу для «{label}»: прежние останутся. Esc — отмена, Backspace — снять все.', { label: T(Hotkeys.labelOf(id)) })
+      : T('Нажмите новую клавишу для «{label}». Esc — отмена, Backspace — снять.', { label: T(Hotkeys.labelOf(id)) }));
   }
 
   /** Нажатие во время записи: окно не должно выполнять команду карты. */
@@ -6477,8 +7283,10 @@
     // увидел бы Esc/букву и выполнил команду под окном
     e.stopImmediatePropagation();
     const id = state.hotkeyCapture;
+    const append = state.hotkeyAppend;
     if (e.key === 'Escape') {
       state.hotkeyCapture = null;
+      state.hotkeyAppend = false;
       renderHotkeyList();
       hotkeyStatus(T('Назначение отменено'));
       return;
@@ -6486,6 +7294,7 @@
     if (e.key === 'Backspace' || e.key === 'Delete') {
       Hotkeys.clear(id);
       state.hotkeyCapture = null;
+      state.hotkeyAppend = false;
       afterHotkeysChanged();
       hotkeyStatus(T('«{label}»: клавиша снята', { label: T(Hotkeys.labelOf(id)) }));
       return;
@@ -6495,13 +7304,18 @@
       hotkeyStatus(T('Эту клавишу назначить нельзя: Esc, Enter, Tab, Space и Backspace заняты программой.'));
       return;
     }
-    const res = Hotkeys.assign(id, combo);
+    const res = append ? Hotkeys.add(id, combo) : Hotkeys.assign(id, combo);
     if (!res.ok) {
       hotkeyStatus(T('Не удалось назначить клавишу'));
       return;
     }
     state.hotkeyCapture = null;
+    state.hotkeyAppend = false;
     afterHotkeysChanged();
+    if (res.duplicate) {
+      hotkeyStatus(T('«{label}»: эта комбинация уже назначена', { label: T(Hotkeys.labelOf(id)) }));
+      return;
+    }
     const freed = res.displaced.map((other) => T(Hotkeys.labelOf(other)));
     hotkeyStatus(freed.length
       ? T('{combo} теперь у «{label}»; у «{freed}» эта клавиша снята.', {
@@ -6595,6 +7409,7 @@
     safe(populateFontOptions);
     safe(renderUserFonts);
     safe(renderStartScreen);
+    safe(renderUserTypes);
     safe(syncSheetChips);
     safe(syncSheetPreview);
     safe(syncSheetNote);
@@ -6605,6 +7420,9 @@
     safe(syncStartUI);
     safe(renderLayerPanel);
     safe(renderHotkeyList);
+    safe(renderPrefsList);
+    safe(renderControlsSettings);
+    safe(renderUiSettings);
     safe(renderVisibilityList);
     safe(renderModeSelect);
     safe(renderPresetList);
@@ -6658,6 +7476,10 @@
     if (state.customizeOpen) closeCustomize();
     state.settingsOpen = true;
     state.hotkeyCapture = null;
+    state.hotkeyAppend = false;
+    renderPrefsList();
+    renderControlsSettings();
+    renderUiSettings();
     renderHotkeyList();
     hotkeyStatus(T('Изменения сохраняются сразу'));
     el.settings.hidden = false;
@@ -6669,12 +7491,16 @@
     if (!state.settingsOpen) return;
     state.settingsOpen = false;
     state.hotkeyCapture = null;
+    state.hotkeyAppend = false;
     el.settings.hidden = true;
     applyHotkeyTitles();
   }
 
   /** Выполнить команду из таблицы горячих клавиш. */
   function runHotkey(id) {
+    // Простой режим — это и доступность, а не только видимость кнопок:
+    // спрятанные инструменты не должны открываться по клавише.
+    if (state.ui && state.ui.mode === 'simple' && (id === 'tool-height' || id === 'plates')) return;
     switch (id) {
       case 'new': showStart(); break;
       case 'open': openMap(); break;
@@ -6702,7 +7528,9 @@
       case 'tool-water': setTool('water'); break;
       case 'tool-river': setTool('river'); break;
       case 'tool-lake': setTool('lake'); break;
+      case 'tool-height': setTool('height'); break;
       case 'tool-marsh': setTool('marsh'); break;
+      case 'tool-country': setTool('country'); break;
       case 'tool-stamp': setTool('stamp'); break;
       case 'tool-text': setTool('text'); break;
       case 'tool-select': setTool('select'); break;
@@ -6724,11 +7552,37 @@
         hotkeyStatus(T('Все клавиши снова по умолчанию'));
       });
     }
+    if (el.prefsList) {
+      el.prefsList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pref-reset]');
+        if (btn) resetPrefSection(btn.dataset.prefReset);
+      });
+    }
+    if (el.prefsExport) el.prefsExport.addEventListener('click', exportPrefsFromUi);
+    if (el.prefsImport) el.prefsImport.addEventListener('click', importPrefsFromUi);
+    if (el.prefsResetAll) el.prefsResetAll.addEventListener('click', resetAllPrefsFromUi);
     if (el.settingsList) {
       el.settingsList.addEventListener('click', (e) => {
         const key = e.target.closest('[data-hk]');
         if (key) {
-          startHotkeyCapture(key.dataset.hk);
+          startHotkeyCapture(key.dataset.hk, false);
+          return;
+        }
+        const add = e.target.closest('[data-hk-add]');
+        if (add) {
+          startHotkeyCapture(add.dataset.hkAdd, true);
+          return;
+        }
+        const reset = e.target.closest('[data-hk-reset]');
+        if (reset) {
+          const id = reset.dataset.hkReset;
+          Hotkeys.resetOne(id);
+          if (state.hotkeyCapture === id) {
+            state.hotkeyCapture = null;
+            state.hotkeyAppend = false;
+          }
+          afterHotkeysChanged();
+          hotkeyStatus(T('«{label}»: клавиши по умолчанию', { label: T(Hotkeys.labelOf(id)) }));
           return;
         }
         const clear = e.target.closest('[data-hk-clear]');
@@ -8337,6 +9191,12 @@
     state.gen.continents = preset.continents;
     if (preset.islandFragment != null) state.gen.islandFragment = Math.round(preset.islandFragment * 100);
     if (preset.islandElongation != null) state.gen.islandElongation = Math.round(preset.islandElongation * 100);
+    // Скрытые поля профиля: у каждого типа свои, ползунки показывают их как есть.
+    if (preset.massDecay != null) state.gen.massDecay = Math.round(preset.massDecay * 100);
+    if (preset.mainSize != null) state.gen.mainSize = Math.round(preset.mainSize * 100);
+    if (preset.islandGain != null) state.gen.islandGain = Math.round(preset.islandGain * 100);
+    if (preset.islandShare != null) state.gen.islandShare = Math.round(preset.islandShare * 100);
+    if (preset.islandSize != null) state.gen.islandSize = Math.round(preset.islandSize * 100);
     syncStartUI();
   }
 
@@ -8490,7 +9350,11 @@
    */
   function applyGenParams(params) {
     if (!params) return;
-    if (params.worldType && WorldTypes[params.worldType]) state.gen.type = params.worldType;
+    if (params.worldType) {
+      const known = WorldTypes[params.worldType] ||
+        state.worldTypes.some((t) => t.id === params.worldType);
+      if (known) state.gen.type = params.worldType;
+    }
     for (const key of ['clusters', 'continents', 'plates']) {
       const v = Number(params[key]);
       if (Number.isFinite(v)) state.gen[key] = v;
@@ -8526,6 +9390,15 @@
       if (Number.isFinite(Number(cp.band))) state.gen.climateBand = Math.round(clamp(Number(cp.band), 0.4, 2.5) * 100);
     }
     if (Number.isFinite(Number(params.lakes))) state.gen.lakes = Math.round(clamp(Number(params.lakes), 0, 100));
+    // Скрытая форма мира: старые карты поля не знают — остаются значения типа.
+    const prof = params.profile;
+    if (prof && typeof prof === 'object' && !Array.isArray(prof)) {
+      for (const key of ['massDecay', 'mainSize', 'islandGain', 'islandShare', 'islandSize']) {
+        const v = Number(prof[key]);
+        if (!Number.isFinite(v)) continue;
+        state.gen[key] = Math.round(clamp(v * 100, 1, 400));
+      }
+    }
   }
 
   function syncGenUI() {
@@ -8543,8 +9416,12 @@
     el.worldTypes.querySelectorAll('.type-option').forEach((b) => {
       b.classList.toggle('active', b.dataset.type === state.gen.type);
     });
+    const userType = state.worldTypes.find((t) => t.id === state.gen.type);
     const type = WorldTypes[state.gen.type];
-    el.worldTypeNote.textContent = type ? T(type.hint || '') : '';
+    el.worldTypeNote.textContent = userType
+      ? T('Свой тип «{name}». Ползунки можно поправить и сохранить заново.', { name: userType.name })
+      : (type ? T(type.hint || '') : '');
+    renderUserTypes();
   }
 
   /** Полная синхронизация экрана: лист, тип, слои, seed, пустой лист. */
@@ -8565,9 +9442,31 @@
     el.startScreen.querySelectorAll('[data-gen]').forEach((input) => {
       input.addEventListener('input', () => {
         state.gen[input.dataset.gen] = Number(input.value);
+        // ручная правка ползунков у своего типа делает его «настроенным»:
+        // тип остаётся выбранным, пока человек не сохранит или не выберет другой
         syncGenUI();
       });
     });
+    if (el.worldTypeSave) el.worldTypeSave.addEventListener('click', saveCurrentWorldType);
+    if (el.worldTypeName) {
+      el.worldTypeName.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveCurrentWorldType();
+        }
+      });
+    }
+    if (el.startUserTypes) {
+      el.startUserTypes.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-user-type-del]');
+        if (del) {
+          deleteUserWorldType(del.dataset.userTypeDel);
+          return;
+        }
+        const use = e.target.closest('[data-user-type]');
+        if (use) applyUserWorldType(use.dataset.userType);
+      });
+    }
   }
 
   function showStart() {
@@ -8653,6 +9552,8 @@
           islands: [0, 100], islandFragment: [0, 100], islandElongation: [0, 100],
           coast: [0, 100], rivers: [0, 100],
           lakes: [0, 100], shore: [0, 200],
+          massDecay: [30, 120], mainSize: [30, 300], islandGain: [0, 300],
+          islandShare: [2, 70], islandSize: [50, 300],
           climateEq: [15, 85], climateHeat: [-10, 10],
           climateWet: [40, 180], climateBand: [40, 220]
         };
@@ -8660,7 +9561,10 @@
           const v = Number(saved.gen[key]);
           if (Number.isFinite(v)) state.gen[key] = clamp(Math.round(v), ranges[key][0], ranges[key][1]);
         }
-        if (saved.gen.type && WorldTypes[saved.gen.type]) state.gen.type = saved.gen.type;
+        if (saved.gen.type) {
+          const userType = state.worldTypes.some((t) => t.id === saved.gen.type);
+          if (WorldTypes[saved.gen.type] || userType) state.gen.type = saved.gen.type;
+        }
       }
       if (saved.layers && typeof saved.layers === 'object') {
         for (const layer of LAYERS) state.layers[layer.id] = saved.layers[layer.id] !== false;
@@ -8670,6 +9574,111 @@
     } catch (err) {
       console.warn('Не удалось прочитать настройки новой карты:', err.message);
     }
+  }
+
+  // -------------------------------------------------------------- инициализация
+
+  // --- свои типы мира ------------------------------------------------
+  //
+  // Тип — это имя и снимок ползунков формы. Хранится в настройках программы
+  // (`worldTypes`), а в карте остаются сами числа (`world.params.profile`):
+  // карту можно открыть там, где своих типов нет, и силуэт не изменится.
+
+  const worldTypeApi = () => window.AF.WorldTypePresets || null;
+
+  function renderUserTypes() {
+    if (!el.startUserTypes) return;
+    el.startUserTypes.innerHTML = '';
+    if (!state.worldTypes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'start-note user-types-empty';
+      empty.textContent = T('Пока нет своих типов: настройте ползунки и сохраните.');
+      el.startUserTypes.appendChild(empty);
+      return;
+    }
+    for (const type of state.worldTypes) {
+      const row = document.createElement('div');
+      row.className = 'user-type-row';
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'chip user-type-name' + (state.gen.type === type.id ? ' active' : '');
+      use.dataset.userType = type.id;
+      use.textContent = type.name;
+      use.title = T('Применить свой тип мира');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-btn user-type-del';
+      remove.dataset.userTypeDel = type.id;
+      remove.title = T('Удалить свой тип');
+      remove.textContent = '×';
+      row.append(use, remove);
+      el.startUserTypes.appendChild(row);
+    }
+  }
+
+  function saveWorldTypes() {
+    const api = window.api;
+    const API = worldTypeApi();
+    if (!api || !api.setWorldTypes || !API) return;
+    try {
+      api.setWorldTypes(API.cleanList(state.worldTypes)).catch(() => {});
+    } catch {
+      /* свои типы проживут до перезапуска */
+    }
+  }
+
+  async function loadWorldTypes() {
+    const API = worldTypeApi();
+    if (!API) return;
+    let saved = null;
+    try {
+      saved = await window.api.getWorldTypes();
+    } catch {
+      saved = null;
+    }
+    state.worldTypes = API.cleanList(saved);
+    state.worldTypesReady = true;
+    renderUserTypes();
+  }
+
+  function applyUserWorldType(id) {
+    const type = state.worldTypes.find((t) => t.id === id);
+    if (!type) return;
+    state.gen.type = id;
+    Object.assign(state.gen, type.values);
+    syncStartUI();
+  }
+
+  function saveCurrentWorldType() {
+    const API = worldTypeApi();
+    if (!API || !el.worldTypeName) return;
+    const name = API.cleanName(el.worldTypeName.value);
+    if (!name) {
+      el.worldTypeName.focus();
+      el.worldTypeNote.textContent = T('Введите имя своего типа мира.');
+      return;
+    }
+    if (state.worldTypes.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+      el.worldTypeNote.textContent = T('Тип с таким именем уже есть.');
+      return;
+    }
+    const id = 'user-' + Date.now().toString(36);
+    state.worldTypes.push(API.snapshot(state.gen, name, id));
+    if (state.worldTypes.length > API.MAX) state.worldTypes.shift();
+    state.worldTypes = API.cleanList(state.worldTypes);
+    state.gen.type = id;
+    el.worldTypeName.value = '';
+    saveWorldTypes();
+    renderUserTypes();
+    syncGenUI();
+  }
+
+  function deleteUserWorldType(id) {
+    state.worldTypes = state.worldTypes.filter((t) => t.id !== id);
+    if (state.gen.type === id) applyType('clusters');
+    saveWorldTypes();
+    renderUserTypes();
+    syncGenUI();
   }
 
   // -------------------------------------------------------------- инициализация
@@ -9106,6 +10115,7 @@
     bindStartScreen();
     bindDialogs();
     bindSettings();
+    bindToolsMemory();
     bindVisibilityPanel();
     bindModeSelect();
     bindPresetDialog();
@@ -9867,6 +10877,8 @@
       if (state.lastAppearanceLoaded) window.api.setAppearance(lastAppearancePayload()).catch(() => {});
       // вид карты — настройка программы, но закрыть окно могут в первые 250 мс
       if (state.viewLoaded) window.api.setMapView(mapViewPayload()).catch(() => {});
+      // инструменты: последний снимок мог ждать своей задержки
+      saveToolsNow();
     });
 
     window.api.onMenu((action) => {
@@ -9896,6 +10908,8 @@
       el.sizeVal.textContent = String(b.size);
     }
     drawScene();
+    // колесо и [ ] меняют размер без pointerup — сохраняем здесь
+    maybeSaveTools();
   }
 
   function adjustBrush(delta) {
@@ -10573,6 +11587,9 @@
     el.worldFields = $('world-fields');
     el.worldTypes = $('world-types');
     el.worldTypeNote = $('world-type-note');
+    el.startUserTypes = $('start-user-types');
+    el.worldTypeName = $('world-type-name');
+    el.worldTypeSave = $('world-type-save');
     el.startLayers = $('start-layers');
     el.seedInput = $('seed-input');
     el.seedRoll = $('seed-roll');
@@ -10594,6 +11611,12 @@
     el.settingsList = $('settings-list');
     el.settingsStatus = $('settings-status');
     el.settingsReset = $('settings-reset');
+    el.prefsList = $('prefs-list');
+    el.prefsExport = $('prefs-export');
+    el.prefsImport = $('prefs-import');
+    el.prefsResetAll = $('prefs-reset-all');
+    el.controlsSettings = $('controls-settings');
+    el.uiSettings = $('ui-settings');
     el.visibilityPanel = $('visibility-panel');
     el.visibilityList = $('visibility-list');
     el.visibilityToggle = $('visibility-toggle');
@@ -10624,6 +11647,14 @@
     // Вид карты — тоже до первой отрисовки: пустой лист и новая карта должны
     // получить последний выбранный пресет, а не «Физическую» на один кадр.
     await loadMapView();
+    // Мышь — до первого колеса: инверсия и скорость должны работать сразу.
+    await loadControls();
+    // Режим и масштаб — до первой отрисовки: простой режим не должен мигнуть
+    // полным набором кнопок.
+    await loadUi();
+    // Инструменты — до первого мазка: размеры кистей и пера должны быть те,
+    // с которыми человек работал в прошлый раз.
+    await loadTools();
 
     // шрифты надписей: сначала встроенные, затем пользовательские из
     // %APPDATA%\Stilus\fonts — они подгружаются асинхронно
@@ -10696,7 +11727,8 @@
     loadHotkeys();
     loadAssets();
     loadTextureLibrary();
-    loadNewMapOptions();
+    // свои типы читаем до настроек новой карты: иначе выбранный тип не узнается
+    loadWorldTypes().then(() => loadNewMapOptions());
     state.lastAppearancePromise = loadLastAppearance();
     loadTheme();
   }

@@ -82,13 +82,14 @@
    */
   const HEIGHT_TICK_M = [0, 400, 1400];
 
-  function heightRampColor(t) {
-    const last = HEIGHT_RAMP.length - 1;
+  function heightRampColor(t, ramp) {
+    const colors = ramp || HEIGHT_RAMP;
+    const last = colors.length - 1;
     const x = clamp(t, 0, 1) * last;
     const i = Math.min(last - 1, Math.floor(x));
     const f = x - i;
-    const a = HEIGHT_RAMP[i];
-    const b = HEIGHT_RAMP[i + 1];
+    const a = colors[i];
+    const b = colors[i + 1];
     return [
       a[0] + (b[0] - a[0]) * f,
       a[1] + (b[1] - a[1]) * f,
@@ -259,6 +260,16 @@
     }
   }
 
+  /** Прямоугольник клеток, расширенный на pad и прижатый к сетке. */
+  function expandGridRect(rect, pad, gw, gh) {
+    return {
+      x0: Math.max(0, rect.x0 - pad),
+      y0: Math.max(0, rect.y0 - pad),
+      x1: Math.min(gw - 1, rect.x1 + pad),
+      y1: Math.min(gh - 1, rect.y1 + pad)
+    };
+  }
+
   // ------------------------------------------------------------------ MapDoc
 
   class MapDoc {
@@ -336,6 +347,9 @@
 
     rebuildColors() {
       const p = this.palette;
+      // Цвета шкалы высот могли поменяться вместе с палитрой — сбрасываем
+      // кэш LUT, иначе карта останется в прежних оттенках до перезапуска.
+      this._heightRamp = null;
       const land = hexToRgb(p.land);
       const sea = hexToRgb(p.sea);
       const coast = hexToRgb(p.coast);
@@ -493,12 +507,60 @@
      * Быстрый пересчёт ТОЛЬКО высот из правленых байтов: кисть высоты должна
      * показывать результат сразу, а температура, осадки и биомы остаются
      * старыми до кнопки «Пересчитать климат».
+     *
+     * `rect` — мировой прямоугольник мазка. Если он задан, пересчитываются
+     * только задетые клетки с запасом на сглаживание и размытие; без него —
+     * весь массив (отпускание кисти, кнопка, проверки). Оба пути дают
+     * побитово одинаковый результат.
      */
-    refreshHeights() {
+    refreshHeights(rect) {
       const cl = this.climate;
       const ec = this.hydro && this.hydro.elevCoarse;
       const F = window.AF && window.AF.Climate;
       if (!cl || !ec || !ec.data || !F || !F.altitudesFrom) return false;
+
+      if (rect && F.altitudesFromRect && cl.alt && cl.land) {
+        const cell = ec.cell || 1;
+        const gw = cl.gw;
+        const gh = cl.gh;
+        // Высоты меняются в клетках мазка; сглаживание разносит правку на
+        // две клетки в каждую сторону.
+        const altRect = {
+          x0: clamp(Math.floor(rect.x0 / cell) - 2, 0, gw - 1),
+          y0: clamp(Math.floor(rect.y0 / cell) - 2, 0, gh - 1),
+          x1: clamp(Math.ceil(rect.x1 / cell) + 2, 0, gw - 1),
+          y1: clamp(Math.ceil(rect.y1 / cell) + 2, 0, gh - 1)
+        };
+        if (altRect.x1 >= altRect.x0 && altRect.y1 >= altRect.y0) {
+          F.altitudesFromRect({
+            land: cl.land,
+            elev: ec.data,
+            max: ec.max,
+            gw,
+            gh,
+            out: cl.alt,
+            rect: altRect
+          });
+          // Цвета: точка до размытия меняется в altRect, после четырёх
+          // проходов — в altRect + 4. Если массива ещё нет, соберём целиком.
+          if (!this.#buildClimateColorsRect(altRect)) this.buildClimateColors();
+          // Горизонтали и отмывка — тоже только задетой областью, если кэш
+          // уже посчитан. Иначе пусть считаются лениво при первом кадре.
+          let contourRect = null;
+          if (this._contourField && this._contourField.cl === cl) {
+            contourRect = this.#patchContourField(altRect);
+          } else {
+            this._contourField = null;
+          }
+          if (contourRect && this._reliefShade && this._reliefShade.cl === cl) {
+            this.#patchReliefShade(contourRect);
+          } else {
+            this._reliefShade = null;
+          }
+          return true;
+        }
+      }
+
       cl.alt = F.altitudesFrom({
         land: cl.land,
         elev: ec.data,
@@ -513,6 +575,118 @@
       this._reliefShade = null;
       this._heightRamp = null;
       this.buildClimateColors();
+      return true;
+    }
+
+    /**
+     * Обновить кэш горизонталей в области, задетой кистью. Три прохода 3×3:
+     * правка высот в `altRect` разносится на три клетки. Внутри области
+     * значения те же, что при полном пересчёте; запас в четыре клетки нужен,
+     * чтобы край патча не влиял на результат.
+     */
+    #patchContourField(altRect) {
+      const cl = this.climate;
+      const cache = this._contourField;
+      if (!cl || !cache || cache.cl !== cl || !cache.data || !cl.alt || !cl.land) return null;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const outR = expandGridRect(altRect, 3, gw, gh);
+      // Три прохода 3×3: лишняя клетка запаса гасит погрешность края патча.
+      const work = expandGridRect(outR, 4, gw, gh);
+      const ww = work.x1 - work.x0 + 1;
+      const wh = work.y1 - work.y0 + 1;
+      if (ww <= 0 || wh <= 0) return null;
+      const a = new Float32Array(ww * wh);
+      const b = new Float32Array(ww * wh);
+      const land = cl.land;
+      for (let gy = work.y0; gy <= work.y1; gy++) {
+        const grow = gy * gw;
+        const lrow = (gy - work.y0) * ww;
+        for (let gx = work.x0; gx <= work.x1; gx++) {
+          a[lrow + (gx - work.x0)] = cl.alt[grow + gx];
+        }
+      }
+      let src = a;
+      let dst = b;
+      for (let pass = 0; pass < 3; pass++) {
+        for (let ly = 0; ly < wh; ly++) {
+          const gy = work.y0 + ly;
+          const gy0 = gy > 0 ? gy - 1 : 0;
+          const gy1 = gy + 1 < gh ? gy + 1 : gh - 1;
+          for (let lx = 0; lx < ww; lx++) {
+            const gx = work.x0 + lx;
+            const gx0 = gx > 0 ? gx - 1 : 0;
+            const gx1 = gx + 1 < gw ? gx + 1 : gw - 1;
+            let sum = 0;
+            let n = 0;
+            for (let yy = gy0; yy <= gy1; yy++) {
+              const lly = yy - work.y0;
+              if (lly < 0 || lly >= wh) continue;
+              const row = yy * gw;
+              for (let xx = gx0; xx <= gx1; xx++) {
+                const llx = xx - work.x0;
+                if (llx < 0 || llx >= ww) continue;
+                const j = row + xx;
+                if (!land[j]) continue;
+                sum += src[lly * ww + llx];
+                n++;
+              }
+            }
+            const i = ly * ww + lx;
+            dst[i] = n ? sum / n : src[i];
+          }
+        }
+        const t = src;
+        src = dst;
+        dst = t;
+      }
+      for (let gy = outR.y0; gy <= outR.y1; gy++) {
+        const grow = gy * gw;
+        const lrow = (gy - work.y0) * ww;
+        for (let gx = outR.x0; gx <= outR.x1; gx++) {
+          cache.data[grow + gx] = src[lrow + (gx - work.x0)];
+        }
+      }
+      return outR;
+    }
+
+    /**
+     * Обновить отмывку рельефа в области, задетой кистью. Отмывка читает
+     * горизонтали по X с шагом ±2 клетки, по Y — ±1 (так в `reliefShade`),
+     * поэтому область берём с запасом 2 по обеим осям.
+     */
+    #patchReliefShade(contourRect) {
+      const cl = this.climate;
+      const cache = this._reliefShade;
+      const field = this._contourField && this._contourField.data;
+      if (!cl || !cache || cache.cl !== cl || !cache.data || !field || !cl.land) return false;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const outR = expandGridRect(contourRect, 2, gw, gh);
+      const land = cl.land;
+      const cell = cl.cell || 1;
+      const Lx = -0.55;
+      const Ly = -0.55;
+      const Lz = 0.63;
+      for (let y = outR.y0; y <= outR.y1; y++) {
+        const row = y * gw;
+        const y0 = y > 0 ? y - 1 : 0;
+        const y1 = y + 1 < gh ? y + 1 : gh - 1;
+        for (let x = outR.x0; x <= outR.x1; x++) {
+          const i = row + x;
+          if (!land[i]) {
+            cache.data[i] = 128;
+            continue;
+          }
+          const x0 = x > 2 ? x - 2 : 0;
+          const x1 = x + 2 < gw ? x + 2 : gw - 1;
+          const gx = ((field[row + x1] - field[row + x0]) / Math.max(1, x1 - x0)) / cell * 2.4;
+          const gy = ((field[y1 * gw + x] - field[y0 * gw + x]) / Math.max(1, y1 - y0)) / cell * 2.4;
+          const len = Math.sqrt(gx * gx + gy * gy + 1);
+          const dot = (-gx * Lx - gy * Ly + Lz) / len;
+          cache.data[i] = Math.round(clamp(dot, 0, 1) * 255);
+        }
+      }
       return true;
     }
 
@@ -602,6 +776,7 @@
       const F = window.AF && window.AF.Climate;
       const max = (F && F.MAX_ALT) || 3200;
       const BINS = 256;
+      const ramp = this.heightRampColors();
       const binOf = (a) => {
         const k = Math.round(((a > 0 ? a : 0) / max) * (BINS - 1));
         return k < 0 ? 0 : k > BINS - 1 ? BINS - 1 : k;
@@ -609,7 +784,7 @@
       // Цвет корзины: корень из высоты.
       const lut = new Uint8ClampedArray(BINS * 3);
       for (let k = 0; k < BINS; k++) {
-        const c = heightRampColor(Math.sqrt(k / (BINS - 1)));
+        const c = heightRampColor(Math.sqrt(k / (BINS - 1)), ramp);
         lut[k * 3] = c[0];
         lut[k * 3 + 1] = c[1];
         lut[k * 3 + 2] = c[2];
@@ -617,12 +792,39 @@
       // Подписи: круглые метры, цвет — тот же, что у корзины с этой высотой.
       const stops = HEIGHT_TICK_M.map((m) => {
         const f = Math.sqrt(clamp(m / max, 0, 1));
-        return { f, m, rgb: heightRampColor(f) };
+        return { f, m, rgb: heightRampColor(f, ramp) };
       });
-      stops.push({ f: 1, m: max, rgb: heightRampColor(1) });
+      stops.push({ f: 1, m: max, rgb: heightRampColor(1, ramp) });
       const data = { lut, binOf, stops, max };
       this._heightRamp = { cl, data };
       return data;
+    }
+
+    /**
+     * Шкала высот с учётом палитры карты: `palette.height0…height5` заменяют
+     * якоря по одному. Без ключей — прежние цвета, поэтому старые карты
+     * рисуются бит-в-бит как раньше.
+     */
+    heightRampColors() {
+      const pal = this.palette || {};
+      return HEIGHT_RAMP.map((def, i) => {
+        const hex = pal['height' + i];
+        if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) return hexToRgb(hex);
+        return def;
+      });
+    }
+
+    /**
+     * Оттенки биомов с учётом палитры: `palette.biome0…biome16` заменяют
+     * цвета `BIOME_TINTS` по одному.
+     */
+    biomeTints() {
+      const pal = this.palette || {};
+      return BIOME_TINTS.map((def, i) => {
+        const hex = pal['biome' + i];
+        if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) return hexToRgb(hex);
+        return def;
+      });
     }
 
     /**
@@ -689,25 +891,11 @@
      * полупустыня, лесостепь, умеренный дождевой лес, горный пояс,
      * тропический листопадный лес.
      */
-    buildClimateColors() {
-      const cl = this.climate;
-      if (!cl || !cl.biome || !cl.temp) {
-        this._climColors = null;
-        return;
-      }
+    /** Общие параметры цвета суши: стиль, режим высот, сила. */
+    #climateColorContext(cl) {
       const c = this.colors;
-      const land = c.landMid;
-      const n = cl.gw * cl.gh;
-      const out = new Uint8Array(n * 3);
-      const tints = BIOME_TINTS;
-      // Снег красится тем же белым, что ледник: отдельного цвета у него нет.
-      const snow = BIOME_TINTS[0];
-      // Режим «Высоты»: суша по высоте, а не по биому. Слой вида.
       const byHeight = !!(this.visibility && this.visibility.heights === true);
       const ramp = byHeight ? this.heightRamp() : null;
-
-      // Сила цвета: у пергамента и туши своя — иначе физическая карта
-      // перекрашивает стиль. Значение из параметров карты важнее.
       const byStyle = { parchment: 0.55, emerald: 0.68, ash: 0.42, ink: 0.24 };
       const pal = this.palette || {};
       let strength = cl.strength;
@@ -715,54 +903,101 @@
         strength = byStyle[pal.id] != null ? byStyle[pal.id] : 0.4;
       }
       strength = clamp(strength, 0, 1);
-      // Режим высот — физическая карта, а не стилизация: у палитры свой
-      // «мягкий» коэффициент, но с ним шкала высот читается как один цвет.
-      const heightStrength = Math.max(strength, 0.8);
+      const tints = this.biomeTints();
+      return {
+        land: c.landMid,
+        tints,
+        snow: tints[0],
+        ramp,
+        strength,
+        // Режим высот — физическая карта, а не стилизация: у палитры свой
+        // «мягкий» коэффициент, но с ним шкала высот читается как один цвет.
+        heightStrength: Math.max(strength, 0.8)
+      };
+    }
 
-      for (let i = 0; i < n; i++) {
-        let r = land[0];
-        let g = land[1];
-        let b = land[2];
-        // Вода биома не имеет: заливка нейтральная, иначе вдоль всего берега
-        // появилась бы белая кайма от «ледника» по умолчанию.
-        if (cl.land && cl.land[i]) {
-          if (ramp) {
-            const k = ramp.binOf(cl.alt[i]) * 3;
-            const tr = ramp.lut[k];
-            const tg = ramp.lut[k + 1];
-            const tb = ramp.lut[k + 2];
-            out[i * 3] = land[0] + (tr - land[0]) * heightStrength;
-            out[i * 3 + 1] = land[1] + (tg - land[1]) * heightStrength;
-            out[i * 3 + 2] = land[2] + (tb - land[2]) * heightStrength;
-            continue;
-          }
-          const t = tints[cl.biome[i]] || tints[0];
-          // Мягкая кромка: у самого порога цвет берётся как среднее между
-          // «этим» биомом и тем, что был бы при сдвиге температуры и осадков.
-          // Так граница пояса — градиент, а не ступенька; дальше от порога
-          // поправка нулевая, и цвет остаётся чистым.
-          const F = window.AF && window.AF.Climate;
-          let tr = t[0];
-          let tg = t[1];
-          let tb = t[2];
-          if (F && F.classify) {
-            const T = cl.temp[i];
-            const P = cl.precip[i];
-            const A = cl.alt ? cl.alt[i] : 0;
-            const nT = tints[F.classify(T + 3, P, A)] || t;
-            const nP = tints[F.classify(T, P * 1.3 + 25, A)] || t;
-            tr = (t[0] * 2 + nT[0] + nP[0]) * 0.25;
-            tg = (t[1] * 2 + nT[1] + nP[1]) * 0.25;
-            tb = (t[2] * 2 + nT[2] + nP[2]) * 0.25;
-          }
-          r = land[0] + (tr - land[0]) * strength;
-          g = land[1] + (tg - land[1]) * strength;
-          b = land[2] + (tb - land[2]) * strength;
+    /** Цвет одной клетки климата до размытия; `o` — смещение в приёмнике. */
+    #climateColorAt(out, o, i, cl, ctx) {
+      const land = ctx.land;
+      const tints = ctx.tints;
+      let r = land[0];
+      let g = land[1];
+      let b = land[2];
+      // Вода биома не имеет: заливка нейтральная, иначе вдоль всего берега
+      // появилась бы белая кайма от «ледника» по умолчанию.
+      if (cl.land && cl.land[i]) {
+        if (ctx.ramp) {
+          const k = ctx.ramp.binOf(cl.alt[i]) * 3;
+          const tr = ctx.ramp.lut[k];
+          const tg = ctx.ramp.lut[k + 1];
+          const tb = ctx.ramp.lut[k + 2];
+          out[o] = land[0] + (tr - land[0]) * ctx.heightStrength;
+          out[o + 1] = land[1] + (tg - land[1]) * ctx.heightStrength;
+          out[o + 2] = land[2] + (tb - land[2]) * ctx.heightStrength;
+          return;
         }
-        out[i * 3] = r;
-        out[i * 3 + 1] = g;
-        out[i * 3 + 2] = b;
+        const t = tints[cl.biome[i]] || tints[0];
+        // Мягкая кромка: у самого порога цвет берётся как среднее между
+        // «этим» биомом и тем, что был бы при сдвиге температуры и осадков.
+        // Так граница пояса — градиент, а не ступенька; дальше от порога
+        // поправка нулевая, и цвет остаётся чистым.
+        const F = window.AF && window.AF.Climate;
+        let tr = t[0];
+        let tg = t[1];
+        let tb = t[2];
+        if (F && F.classify) {
+          const T = cl.temp[i];
+          const P = cl.precip[i];
+          const A = cl.alt ? cl.alt[i] : 0;
+          const nT = tints[F.classify(T + 3, P, A)] || t;
+          const nP = tints[F.classify(T, P * 1.3 + 25, A)] || t;
+          tr = (t[0] * 2 + nT[0] + nP[0]) * 0.25;
+          tg = (t[1] * 2 + nT[1] + nP[1]) * 0.25;
+          tb = (t[2] * 2 + nT[2] + nP[2]) * 0.25;
+        }
+        r = land[0] + (tr - land[0]) * ctx.strength;
+        g = land[1] + (tg - land[1]) * ctx.strength;
+        b = land[2] + (tb - land[2]) * ctx.strength;
       }
+      out[o] = r;
+      out[o + 1] = g;
+      out[o + 2] = b;
+    }
+
+    /** Снег поверх уже размытого цвета; `o` — смещение в приёмнике. */
+    #climateSnowAt(out, o, i, cl, seed, snow) {
+      if (!(cl.land && cl.land[i])) return;
+      const gw = cl.gw;
+      const gx = i % gw;
+      const gy = (i / gw) | 0;
+      const wx = gx * cl.cell;
+      const wy = gy * cl.cell;
+      // одна октава шума: вторая (50 px) почти не меняла границу, но
+      // стоила ещё один вызов шума на клетку
+      const snowT = -6 + (noise2(wx * 0.004, wy * 0.004, seed + 211) - 0.5) * 6;
+      const icy = clamp((snowT - cl.temp[i]) / 0.35, 0, 1);
+      if (icy <= 0) return;
+      out[o] += (snow[0] - out[o]) * icy;
+      out[o + 1] += (snow[1] - out[o + 1]) * icy;
+      out[o + 2] += (snow[2] - out[o + 2]) * icy;
+      // снег не должен быть залитой белой плитой: тот же шум, что двигает
+      // границу, даёт неровность поверхности
+      const lift = (snowT + 6) * 2 * icy;
+      out[o] += lift;
+      out[o + 1] += lift;
+      out[o + 2] += lift;
+    }
+
+    buildClimateColors() {
+      const cl = this.climate;
+      if (!cl || !cl.biome || !cl.temp) {
+        this._climColors = null;
+        return;
+      }
+      const n = cl.gw * cl.gh;
+      const out = new Uint8Array(n * 3);
+      const ctx = this.#climateColorContext(cl);
+      for (let i = 0; i < n; i++) this.#climateColorAt(out, i * 3, i, cl, ctx);
       // Ступенчатая функция «биом → цвет» на мелкой сетке даёт камуфляж:
       // у порога осадков соседние клетки попадают в разные классы. Размываем
       // сетку ЦВЕТОВ (а не классов): кромки становятся мягкими, а где именно
@@ -775,38 +1010,63 @@
       // граница: порог −6 °C, переход 1.2 °C, а сама граница гуляет шумом
       // (±3 °C на 250 px и ±1 °C на 50 px) — иначе на равнине она шла бы
       // линейкой по широте, как когда-то кромка морского льда.
-      {
-        const gw = cl.gw;
-        const gh = cl.gh;
-        const cell = cl.cell;
-        const seed = this.seed | 0;
-        const n = gw * gh;
-        for (let i = 0; i < n; i++) {
-          if (!(cl.land && cl.land[i])) continue;
-          const gx = i % gw;
-          const gy = (i / gw) | 0;
-          const wx = gx * cell;
-          const wy = gy * cell;
-          // одна октава шума: вторая (50 px) почти не меняла границу, но
-          // стоила ещё один вызов шума на клетку
-          const snowT = -6 + (noise2(wx * 0.004, wy * 0.004, seed + 211) - 0.5) * 6;
-          const icy = clamp((snowT - cl.temp[i]) / 0.35, 0, 1);
-          if (icy <= 0) continue;
-          out[i * 3] += (snow[0] - out[i * 3]) * icy;
-          out[i * 3 + 1] += (snow[1] - out[i * 3 + 1]) * icy;
-          out[i * 3 + 2] += (snow[2] - out[i * 3 + 2]) * icy;
-          // снег не должен быть залитой белой плитой: тот же шум, что двигает
-          // границу, даёт неровность поверхности
-          const lift = (snowT + 6) * 2 * icy;
-          out[i * 3] += lift;
-          out[i * 3 + 1] += lift;
-          out[i * 3 + 2] += lift;
-        }
-      }
+      const seed = this.seed | 0;
+      for (let i = 0; i < n; i++) this.#climateSnowAt(out, i * 3, i, cl, seed, ctx.snow);
+
       this._climColors = out;
       this._climCell = cl.cell;
       this._climGw = cl.gw;
       this._climGh = cl.gh;
+    }
+
+    /**
+     * Цвета только для прямоугольника, задетого кистью высоты.
+     *
+     * Мазок меняет высоту в `altRect`; цвет до размытия меняется там же,
+     * после четырёх проходов размытия — в `altRect + 4`. Чтобы посчитать
+     * эти клетки честно, берём базу с запасом ещё 5 клеток: четыре на само
+     * размытие и одна на то, чтобы край патча не повлиял на результат.
+     * Снег зависит только от температуры и шума, поэтому его достаточно
+     * наложить на итоговый прямоугольник.
+     */
+    #buildClimateColorsRect(altRect) {
+      const cl = this.climate;
+      const dst = this._climColors;
+      if (!cl || !cl.biome || !cl.temp || !dst) return false;
+      if (this._climGw !== cl.gw || this._climGh !== cl.gh) return false;
+      const gw = cl.gw;
+      const gh = cl.gh;
+      const outR = expandGridRect(altRect, 4, gw, gh);
+      // Четыре прохода размытия: чтобы край патча не влиял на outR, нужен
+      // запас ещё на один проход (4 + 1).
+      const work = expandGridRect(outR, 5, gw, gh);
+      const ww = work.x1 - work.x0 + 1;
+      const wh = work.y1 - work.y0 + 1;
+      if (ww <= 0 || wh <= 0) return true;
+      const base = new Uint8Array(ww * wh * 3);
+      const ctx = this.#climateColorContext(cl);
+      for (let gy = work.y0; gy <= work.y1; gy++) {
+        const gi0 = gy * gw;
+        for (let gx = work.x0; gx <= work.x1; gx++) {
+          const li = ((gy - work.y0) * ww + (gx - work.x0)) * 3;
+          this.#climateColorAt(base, li, gi0 + gx, cl, ctx);
+        }
+      }
+      blurRgb(base, ww, wh, 4);
+      const seed = this.seed | 0;
+      for (let gy = outR.y0; gy <= outR.y1; gy++) {
+        const gi0 = gy * gw;
+        const lrow = (gy - work.y0) * ww;
+        for (let gx = outR.x0; gx <= outR.x1; gx++) {
+          const gi = gi0 + gx;
+          const li = (lrow + (gx - work.x0)) * 3;
+          this.#climateSnowAt(base, li, gi, cl, seed, ctx.snow);
+          dst[gi * 3] = base[li];
+          dst[gi * 3 + 1] = base[li + 1];
+          dst[gi * 3 + 2] = base[li + 2];
+        }
+      }
+      return true;
     }
 
     /** Атмосфера и параметры текстур. Не трогает SDF и мир. */
@@ -2506,6 +2766,7 @@
   // Оттенки биомов наружу — для проверки различимости (`scripts/tests/biomes.js`):
   // пара оттенков ближе ~18 по RGB на карте не читается как два биома.
   window.AF.MapDoc.BIOME_TINTS = BIOME_TINTS;
+  window.AF.MapDoc.HEIGHT_RAMP = HEIGHT_RAMP;
 
   window.AF.PRESETS = PRESETS;
   window.AF.colorUtils = { hexToRgb, shade, mixRgb };

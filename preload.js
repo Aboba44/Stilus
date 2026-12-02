@@ -47,8 +47,25 @@ contextBridge.exposeInMainWorld('api', {
   getNewMapOptions: () => ipcRenderer.invoke('settings:newmap'),
   setNewMapOptions: (options) => ipcRenderer.invoke('settings:newmap:set', options),
 
+  // Свои типы мира: именованные наборы ползунков формы.
+  getWorldTypes: () => ipcRenderer.invoke('settings:worldtypes'),
+  setWorldTypes: (list) => ipcRenderer.invoke('settings:worldtypes:set', list),
+
   getHotkeys: () => ipcRenderer.invoke('settings:hotkeys'),
   setHotkeys: (map) => ipcRenderer.invoke('settings:hotkeys:set', map),
+
+  // Мышь и жесты: колесо, скорость зума, кисть по Ctrl+колесу, панорама.
+  getControls: () => ipcRenderer.invoke('settings:controls'),
+  setControls: (controls) => ipcRenderer.invoke('settings:controls:set', controls),
+
+  // Режим интерфейса (простой/полный) и масштаб оболочки.
+  getUi: () => ipcRenderer.invoke('settings:ui'),
+  setUi: (ui) => ipcRenderer.invoke('settings:ui:set', ui),
+  setZoom: (factor) => ipcRenderer.invoke('window:zoom', factor),
+
+  // Инструменты: кисти, перо границы, вода, болото, штамп, умолчания подписей.
+  getTools: () => ipcRenderer.invoke('settings:tools'),
+  setTools: (tools) => ipcRenderer.invoke('settings:tools:set', tools),
 
   // Вид карты — пресет видимости слоёв, настройка программы, а не карты.
   getMapView: () => ipcRenderer.invoke('settings:mapview'),
@@ -57,6 +74,13 @@ contextBridge.exposeInMainWorld('api', {
   // Язык интерфейса — настройка программы, как и клавиши: 'auto' | 'ru' | 'en'.
   getLang: () => ipcRenderer.invoke('settings:lang'),
   setLang: (value) => ipcRenderer.invoke('settings:lang:set', value),
+
+  // Сброс к умолчаниям и перенос: реестр разделов — в renderer (`AF.Prefs`),
+  // здесь только каналы. Сброс удаляет ключ/файл, а не пишет значение.
+  prefsReset: (id) => ipcRenderer.invoke('prefs:reset', id),
+  prefsResetAll: () => ipcRenderer.invoke('prefs:reset-all'),
+  prefsExport: () => ipcRenderer.invoke('prefs:export'),
+  prefsImport: () => ipcRenderer.invoke('prefs:import'),
 
   onMenu: (cb) => {
     ipcRenderer.on('menu:action', (_event, action) => cb(action));

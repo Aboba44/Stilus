@@ -654,8 +654,22 @@
           </div>
         </div>
         <div class="settings-bar">
+          <span class="settings-note" data-i18n="Сброс и перенос настроек">Сброс и перенос настроек</span>
+          <span class="settings-prefs-actions">
+            <button class="btn btn-ghost" id="prefs-export" data-i18n="Экспорт…">Экспорт…</button>
+            <button class="btn btn-ghost" id="prefs-import" data-i18n="Импорт…">Импорт…</button>
+          </span>
+        </div>
+        <div class="controls-settings" id="controls-settings"></div>
+        <div class="ui-settings" id="ui-settings"></div>
+        <div class="prefs-list" id="prefs-list"></div>
+        <div class="settings-bar">
+          <span class="settings-note" data-i18n="Сброс возвращает умолчания программы. Карты, шрифты, текстуры и библиотека символов остаются на месте.">Сброс возвращает умолчания программы. Карты, шрифты, текстуры и библиотека символов остаются на месте.</span>
+          <button class="btn btn-ghost btn-danger" id="prefs-reset-all" data-i18n="Сбросить всё…">Сбросить всё…</button>
+        </div>
+        <div class="settings-bar">
           <span class="settings-note" data-i18n="Клавиши хранятся в настройках приложения, а не в файле карты.">Клавиши хранятся в настройках приложения, а не в файле карты.</span>
-          <button class="btn btn-ghost" id="settings-reset" data-i18n="Сбросить всё">Сбросить всё</button>
+          <button class="btn btn-ghost" id="settings-reset" data-i18n="Сбросить клавиши">Сбросить клавиши</button>
         </div>
         <div class="settings-list" id="settings-list"></div>
       </div>
@@ -784,6 +798,12 @@
                 <label class="field" data-gen-row="islands"><span data-i18n-label="Дробность островов">Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
                 <label class="field" data-gen-row="islands"><span data-i18n-label="Вытянутость островов">Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
                 <label class="field" data-gen-row="coast"><span data-i18n-label="Изрезанность">Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
+                <div class="start-caption" data-i18n="Форма мира">Форма мира</div>
+                <label class="field"><span data-i18n-label="Затухание материков">Затухание материков <b data-gen-val="massDecay">75%</b></span><input type="range" data-gen="massDecay" min="30" max="120" step="1" value="75" /></label>
+                <label class="field"><span data-i18n-label="Крупность главного материка">Крупность главного материка <b data-gen-val="mainSize">100%</b></span><input type="range" data-gen="mainSize" min="30" max="300" step="1" value="100" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Прирост островов">Прирост островов <b data-gen-val="islandGain">100%</b></span><input type="range" data-gen="islandGain" min="0" max="300" step="1" value="100" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Доля островов">Доля островов <b data-gen-val="islandShare">12%</b></span><input type="range" data-gen="islandShare" min="2" max="70" step="1" value="12" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Размер островов">Размер островов <b data-gen-val="islandSize">145%</b></span><input type="range" data-gen="islandSize" min="50" max="300" step="1" value="145" /></label>
                 <div class="start-caption" data-i18n="Вода">Вода</div>
                 <label class="field" data-gen-row="rivers"><span data-i18n-label="Реки">Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
                 <label class="field" data-gen-row="rivers"><span data-i18n-label="Озёрность">Озёрность <b data-gen-val="lakes">50%</b></span><input type="range" data-gen="lakes" min="0" max="100" step="1" value="50" /></label>
@@ -796,6 +816,13 @@
                 <p class="panel-note" data-i18n="Климат применяется при создании мира; потом его можно менять в панели «Климат». Озёрность — сколько мелких впадин считать озёрами; ширина отмели — полоса мелководья у берега.">Климат применяется при создании мира; потом его можно менять в панели «Климат». Озёрность — сколько мелких впадин считать озёрами; ширина отмели — полоса мелководья у берега.</p>
                 <p class="panel-note" data-i18n="Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.">Дробность — много мелких островов вместо нескольких крупных; вытянутость — округлые пятна или длинные дуги вдоль границ плит.</p>
                 <p class="panel-note" data-i18n="Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.">Материки вырастают на континентальных плитах: сближение даёт хребты и дуги островов, расхождение — рифты и проливы.</p>
+                <div class="start-caption" data-i18n="Свои типы мира">Свои типы мира</div>
+                <div class="user-types" id="start-user-types"></div>
+                <div class="user-type-form">
+                  <input class="text-input" id="world-type-name" type="text" maxlength="40" placeholder="Имя своего типа" data-i18n-ph="Имя своего типа" autocomplete="off" spellcheck="false" />
+                  <button class="btn btn-ghost" id="world-type-save" data-i18n="Сохранить тип">Сохранить тип</button>
+                </div>
+                <p class="panel-note" data-i18n="Свой тип — это имя и текущие ползунки формы. Он хранится в настройках программы, а в карте остаются сами числа: карту можно открыть и без своих типов.">Свой тип — это имя и текущие ползунки формы. Он хранится в настройках программы, а в карте остаются сами числа: карту можно открыть и без своих типов.</p>
               </div>
             </details>
           </div>
@@ -853,6 +880,11 @@
   <script src="js/fonts.js"></script>
   <script src="js/hotkeys.js"></script>
   <script src="js/viewmodes.js"></script>
+  <script src="js/controls.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/tools.js"></script>
+  <script src="js/worldtypes.js"></script>
+  <script src="js/prefs.js"></script>
   <script src="js/view.js"></script>
   <script src="js/app.js"></script>
 </body>

@@ -82,6 +82,7 @@ ships 4 demo symbols — connect your own asset folders for more.
 - [Полная документация (по-русски)](docs/MANUAL.ru.md) — every feature, panel and check
 - [AGENTS.md](AGENTS.md) — what the project is for and how it is built
 - [docs/DEV.md](docs/DEV.md) — headless checks, builds, CI
+- [docs/PREFS.md](docs/PREFS.md) — settings, reset and transfer, interface mode and scale
 - [docs/GENERATOR.md](docs/GENERATOR.md) — world generator internals
 - [docs/CLIMATE.md](docs/CLIMATE.md) — climate model
 - [docs/PERF.md](docs/PERF.md) — performance measurements

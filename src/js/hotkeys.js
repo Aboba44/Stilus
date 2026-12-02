@@ -56,7 +56,7 @@
     { id: 'tool-water', group: 'Инструменты', label: 'Кисть воды', keys: ['E'], selector: '[data-tool="water"]' },
     { id: 'tool-river', group: 'Инструменты', label: 'Река', keys: ['R'], selector: '[data-tool="river"]' },
     { id: 'tool-lake', group: 'Инструменты', label: 'Озеро', keys: ['L'], selector: '[data-tool="lake"]' },
-    { id: 'tool-height', group: 'Инструменты', label: 'Высота', keys: ['G'], selector: '[data-tool="height"]' },
+    { id: 'tool-height', group: 'Инструменты', label: 'Высота', keys: ['Shift+G'], selector: '[data-tool="height"]' },
     { id: 'tool-marsh', group: 'Инструменты', label: 'Болото', keys: ['M'], selector: '[data-tool="marsh"]' },
     { id: 'tool-country', group: 'Инструменты', label: 'Границы стран', keys: ['C'], selector: '[data-tool="country"]' },
     { id: 'tool-stamp', group: 'Инструменты', label: 'Символ', keys: ['S'], selector: '[data-tool="stamp"]' },
@@ -288,6 +288,38 @@
     return { ok: true, displaced };
   }
 
+  /**
+   * Добавить команде ещё одну комбинацию, не снимая прежние. Нужна для
+   * команд, которым удобно две клавиши (как у «Повторить» по умолчанию).
+   * Занятая комбинация отбирается у других команд, как и при `assign`.
+   */
+  function add(id, raw) {
+    if (!BY_ID.has(id)) return { ok: false, displaced: [] };
+    const combo = parseCombo(raw);
+    if (!combo) return { ok: false, displaced: [] };
+    if ((bindings[id] || []).includes(combo)) return { ok: true, duplicate: true, displaced: [] };
+    const displaced = [];
+    for (const action of ACTIONS) {
+      if (action.id === id) continue;
+      const before = bindings[action.id] || [];
+      const after = before.filter((c) => c !== combo);
+      if (after.length !== before.length) {
+        bindings[action.id] = after;
+        displaced.push(action.id);
+      }
+    }
+    bindings[id] = (bindings[id] || []).concat(combo);
+    rebuild();
+    return { ok: true, duplicate: false, displaced };
+  }
+
+  /** Команда сейчас ровно с клавишами по умолчанию? Для кнопки ↺. */
+  function isDefault(id) {
+    const action = BY_ID.get(id);
+    if (!action) return true;
+    return (bindings[id] || []).join('\u0000') === action.keys.join('\u0000');
+  }
+
   /** Снять все клавиши у команды. */
   function clear(id) {
     if (!BY_ID.has(id)) return;
@@ -343,6 +375,8 @@
     labelOf,
     display,
     assign,
+    add,
+    isDefault,
     clear,
     resetOne,
     resetAll

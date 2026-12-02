@@ -1,0 +1,26 @@
+{
+  "app": "stilus-settings",
+  "version": 1,
+  "exportedAt": "2026-12-02T00:00:00.000Z",
+  "settings": {
+    "hotkeys": {
+      "save": ["Ctrl+Alt+I"]
+    },
+    "mapView": {
+      "mode": "biomes",
+      "visibility": {},
+      "hiddenGroups": [],
+      "presets": []
+    },
+    "controls": {
+      "invertZoom": true,
+      "zoomSpeed": 2
+    },
+    "tools": {
+      "brush": { "size": 222 },
+      "water": { "width": 12 }
+    }
+  },
+  "theme": null,
+  "appearance": null
+}

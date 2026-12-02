@@ -988,10 +988,105 @@
     return alt;
   }
 
+  /**
+   * То же, что `altitudesFrom`, но только для прямоугольника клеток.
+   * Нужно кисти высоты: мазок меняет десятки клеток, а не полмиллиона.
+   *
+   * `opts.rect` — включительно, в координатах сетки. Сглаживание — два
+   * прохода по 3 клетки (2 клетки в каждую сторону), поэтому для честного
+   * результата внутри rect читаем высоты с запасом 2 клетки; ещё одна
+   * клетка запаса гасит погрешность края патча. Формулы и порядок
+   * слагаемых — те же, что в `smoothLand`, поэтому значения побитово
+   * совпадают с полным пересчётом.
+   */
+  function altitudesFromRect(opts) {
+    const gw = opts.gw | 0;
+    const gh = opts.gh | 0;
+    const n = gw * gh;
+    const land = opts.land;
+    const max = opts.max > 0 ? opts.max : 1;
+    const src = opts.elev;
+    const out = opts.out;
+    const r = opts.rect || {};
+    const x0 = clamp(r.x0 | 0, 0, gw - 1);
+    const y0 = clamp(r.y0 | 0, 0, gh - 1);
+    const x1 = clamp(r.x1 | 0, 0, gw - 1);
+    const y1 = clamp(r.y1 | 0, 0, gh - 1);
+    if (!n || !out || !src || x1 < x0 || y1 < y0) return 0;
+
+    // Два полных прохода сглаживания, поэтому результат в rect зависит от
+    // высот в rect ±2. Патч берём на клетку шире: на его краю сглаживание
+    // упирается в границу, и эта погрешность не должна дойти до rect.
+    const wx0 = Math.max(0, x0 - 3);
+    const wy0 = Math.max(0, y0 - 3);
+    const wx1 = Math.min(gw - 1, x1 + 3);
+    const wy1 = Math.min(gh - 1, y1 + 3);
+    const ww = wx1 - wx0 + 1;
+    const wh = wy1 - wy0 + 1;
+
+    let a = new Float32Array(ww * wh);
+    let b = new Float32Array(ww * wh);
+    const tmp = new Float32Array(ww * wh);
+    for (let gy = wy0; gy <= wy1; gy++) {
+      const grow = gy * gw;
+      const lrow = (gy - wy0) * ww;
+      for (let gx = wx0; gx <= wx1; gx++) {
+        const i = grow + gx;
+        a[lrow + (gx - wx0)] = land && land[i] ? Math.fround((src[i] / 255) * max) : 0;
+      }
+    }
+
+    // Каждый проход — как `smoothLand`: сначала по X, потом по Y.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let ly = 0; ly < wh; ly++) {
+        const lrow = ly * ww;
+        for (let lx = 0; lx < ww; lx++) {
+          const i = lrow + lx;
+          if (!land || !land[(wy0 + ly) * gw + (wx0 + lx)]) continue;
+          let sum = a[i] * 2;
+          let w = 2;
+          if (lx > 0 && land[(wy0 + ly) * gw + (wx0 + lx - 1)]) { sum += a[i - 1]; w++; }
+          if (lx + 1 < ww && land[(wy0 + ly) * gw + (wx0 + lx + 1)]) { sum += a[i + 1]; w++; }
+          tmp[i] = sum / w;
+        }
+      }
+      for (let ly = 0; ly < wh; ly++) {
+        const lrow = ly * ww;
+        for (let lx = 0; lx < ww; lx++) {
+          const i = lrow + lx;
+          if (!land || !land[(wy0 + ly) * gw + (wx0 + lx)]) continue;
+          let sum = tmp[i] * 2;
+          let w = 2;
+          if (ly > 0 && land[(wy0 + ly - 1) * gw + (wx0 + lx)]) { sum += tmp[i - ww]; w++; }
+          if (ly + 1 < wh && land[(wy0 + ly + 1) * gw + (wx0 + lx)]) { sum += tmp[i + ww]; w++; }
+          b[i] = sum / w;
+        }
+      }
+      const t = a;
+      a = b;
+      b = t;
+    }
+
+    for (let gy = y0; gy <= y1; gy++) {
+      const grow = gy * gw;
+      const lrow = (gy - wy0) * ww;
+      for (let gx = x0; gx <= x1; gx++) {
+        const i = grow + gx;
+        if (!land || !land[i]) {
+          out[i] = 0;
+          continue;
+        }
+        out[i] = altitudeOf(a[lrow + (gx - wx0)]);
+      }
+    }
+    return (x1 - x0 + 1) * (y1 - y0 + 1);
+  }
+
   AF.Climate = {
     build,
     estimate,
     altitudesFrom,
+    altitudesFromRect,
     classify,
     latitudeAt,
     latitudeAtY,
