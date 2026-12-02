@@ -209,12 +209,33 @@
       const h = Math.min(this.vh - sy, Math.ceil(p1.y) - sy + 2);
       if (w <= 0 || h <= 0) return;
 
-      const stride = 1 / this.zoom;
+      // Черновой слой обязан показывать ТО ЖЕ, что и тайлы, иначе при мазке
+      // внутри кисти всплывают реки другого LOD/ширины: тайл рисуется на
+      // целочисленном stride (mip), а экран — на 1/zoom. Раньше здесь был
+      // stride = 1/zoom, и на зуме 200 % в прямоугольнике кисти появлялись
+      // более подробные реки, которых на карте нет. Теперь рендерим на mip-
+      // stride и лишь растягиваем результат до экранного прямоугольника.
+      const mip = Math.max(0, Math.min(6, Math.floor(Math.log2(1 / this.zoom))));
+      const stride = 1 << mip;
       const origin = this.screenToWorld(sx, sy);
-      const img = this.ctx.createImageData(w, h);
-      doc.renderInto(img, w, h, origin.x, origin.y, stride);
+      const outW = Math.max(1, Math.ceil((w / this.zoom) / stride));
+      const outH = Math.max(1, Math.ceil((h / this.zoom) / stride));
+      const img = this.ctx.createImageData(outW, outH);
+      doc.renderInto(img, outW, outH, origin.x, origin.y, stride, 1 / this.zoom);
       const sctx = this.scratch.getContext('2d');
-      sctx.putImageData(img, sx, sy);
+      if (outW === w && outH === h) {
+        sctx.putImageData(img, sx, sy);
+      } else {
+        if (!this._scratchTile) this._scratchTile = document.createElement('canvas');
+        const tmp = this._scratchTile;
+        if (tmp.width !== outW || tmp.height !== outH) {
+          tmp.width = outW;
+          tmp.height = outH;
+        }
+        tmp.getContext('2d').putImageData(img, 0, 0);
+        sctx.imageSmoothingEnabled = true;
+        sctx.drawImage(tmp, 0, 0, outW, outH, sx, sy, w, h);
+      }
       this.scratchDirty = true;
     }
 
@@ -251,7 +272,7 @@
       canvas.height = size;
       const tctx = canvas.getContext('2d');
       const img = tctx.createImageData(size, size);
-      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride);
+      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride, 1 / this.zoom);
       tctx.putImageData(img, 0, 0);
       this.lastTileMs = performance.now() - t0;
       this.renderedTiles++;
@@ -355,7 +376,15 @@
             const sw = ww / fbStride;
             const sh = wh / fbStride;
             if (sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= TILE + 0.5 && sy + sh <= TILE + 0.5) {
+              // Запасной тайл растянут: билинейное сглаживание размазывало
+              // тёмную линию реки с суши на соседние пиксели моря — на зуме
+              // это читалось как река в океане, пока не догрузится чёткий
+              // тайл. Ближайший сосед даёт ступеньки, зато не переносит цвет
+              // через берег.
+              const smooth = ctx.imageSmoothingEnabled;
+              ctx.imageSmoothingEnabled = false;
               ctx.drawImage(fb.canvas, sx, sy, sw, sh, wx, wy, ww + bleed, wh + bleed);
+              ctx.imageSmoothingEnabled = smooth;
             }
           } else {
             // совсем нет данных — закрываем дырку цветом моря, чтобы не было чёрных квадратов
@@ -531,6 +560,15 @@
         }
       }
 
+      // Пропавшие символы: рамка с «?» поверх всего, что бы ни делал LOD.
+      if (showSymbols) {
+        const missing = visibleStamps.filter((s) => {
+          const layer = layers.find((l) => l.id === (s.layer || baseLayer));
+          return layer && layer.visible !== false && (layer.opacity == null ? 1 : layer.opacity) > 0.001;
+        });
+        this.#drawMissingStamps(ctx, missing, zoom);
+      }
+
       // рамки выбранных символов
       if (showSymbols && state.selected && state.selected.length) {
         const ids = new Set(state.selected);
@@ -559,6 +597,22 @@
         ctx.setLineDash([6 / zoom, 4 / zoom]);
         ctx.strokeStyle = 'rgba(217, 164, 65, 0.9)';
         ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
+      }
+
+      // выделение лассо: контур без заливки, чтобы под ним читалась карта
+      if (state.region && state.region.pts && state.region.pts.length > 1) {
+        const rp = state.region.pts;
+        ctx.beginPath();
+        ctx.moveTo(rp[0][0], rp[0][1]);
+        for (let i = 1; i < rp.length; i++) ctx.lineTo(rp[i][0], rp[i][1]);
+        if (!state.region.draw) ctx.closePath();
+        ctx.fillStyle = 'rgba(217, 164, 65, 0.07)';
+        ctx.fill();
+        ctx.lineWidth = 1.4 / zoom;
+        ctx.setLineDash([7 / zoom, 5 / zoom]);
+        ctx.strokeStyle = 'rgba(240, 200, 120, 0.95)';
+        ctx.stroke();
         ctx.setLineDash([]);
       }
 
@@ -758,6 +812,35 @@
       return canvas;
     }
 
+    /** Заглушка пропавшего ассета: пунктирная рамка и «?» в экранных px. */
+    #drawMissingStamps(ctx, stamps, zoom) {
+      if (!stamps || !stamps.length) return;
+      let any = false;
+      for (const s of stamps) {
+        if (s.img) continue;
+        if (!any) {
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(217, 164, 65, 0.95)';
+          ctx.fillStyle = 'rgba(217, 164, 65, 0.12)';
+          ctx.font = '600 14px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          any = true;
+        }
+        const p = this.worldToScreen(s.x, s.y);
+        const w = Math.max(18, (s.w || 120) * s.scale * zoom);
+        const h = Math.max(18, (s.h || 120) * s.scale * zoom);
+        ctx.fillRect(p.x - w / 2, p.y - h / 2, w, h);
+        ctx.strokeRect(p.x - w / 2, p.y - h / 2, w, h);
+        ctx.fillStyle = 'rgba(240, 200, 120, 1)';
+        ctx.fillText('?', p.x, p.y + 1);
+        ctx.fillStyle = 'rgba(217, 164, 65, 0.12)';
+      }
+      if (any) ctx.restore();
+    }
+
     /** Сбросить кэш спрайтовых тайлов: вызывается после любой правки символов. */
     invalidateSprites() {
       this.spriteTiles.clear();
@@ -765,10 +848,13 @@
 
     /** Рамка выделенного символа: повёрнутый прямоугольник с уголками. */
     #drawSelection(ctx, s, zoom) {
-      if (!s || !s.img) return;
+      if (!s) return;
+      const sw = s.img ? s.img.width : (s.w || 0);
+      const sh = s.img ? s.img.height : (s.h || 0);
+      if (!sw || !sh) return;
       const pad = 4 / zoom;
-      const w = s.img.width * s.scale + pad * 2;
-      const h = s.img.height * s.scale + pad * 2;
+      const w = sw * s.scale + pad * 2;
+      const h = sh * s.scale + pad * 2;
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.rot || 0);

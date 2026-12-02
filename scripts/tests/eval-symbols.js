@@ -60,6 +60,9 @@
 
   // 3. Размер символа задаётся отдельно от кисти
   const size = document.getElementById('stamp-size');
+  const jitterBox = document.getElementById('stamp-jitter');
+  jitterBox.checked = false;
+  jitterBox.dispatchEvent(new Event('change', { bubbles: true }));
   size.value = '300';
   size.dispatchEvent(new Event('input', { bubbles: true }));
   document.querySelector('.asset-tile').click();

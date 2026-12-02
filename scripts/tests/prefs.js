@@ -63,7 +63,7 @@ if (!P) {
 
 // --- реестр
 const sections = P.list();
-eq(sections.length, 10, 'число разделов');
+eq(sections.length, 11, 'число разделов');
 const ids = new Set();
 for (const s of sections) {
   ok(s.id && /^[a-z]+$/.test(s.id), `id раздела: ${s.id}`);
@@ -77,7 +77,7 @@ for (const s of sections) {
   } else {
     eq(s.key, null, `${s.id}: у файлового раздела не должно быть ключа`);
   }
-  ok(['hotkeys', 'mapview', 'newmap', 'worldtypes', 'lang', 'controls', 'ui', 'tools', 'theme', 'appearance'].includes(s.reload),
+  ok(['hotkeys', 'mapview', 'newmap', 'worldtypes', 'lang', 'controls', 'ui', 'tools', 'assets', 'theme', 'appearance'].includes(s.reload),
     `${s.id}: поверхность перечитывания`);
 }
 

@@ -7,8 +7,11 @@
   document.getElementById('start-create').click();
   await wait(6500);
 
-  for (let i = 0; i < 60 && !st.assets.some((a) => a.img); i++) await wait(100);
-  const sample = st.assets.find((a) => a.img);
+  // Библиотека ленивая: полноразмерная картинка появляется после выбора.
+  const tile = document.querySelector('.asset-tile');
+  if (tile) tile.click();
+  for (let i = 0; i < 80 && !(st.selectedAsset && st.selectedAsset.img); i++) await wait(100);
+  const sample = st.selectedAsset;
   out.imageReady = Boolean(sample && sample.img);
   out.imageSize = sample && sample.img ? `${sample.img.width}x${sample.img.height}` : null;
 

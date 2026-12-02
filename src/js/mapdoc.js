@@ -341,6 +341,11 @@
       this.originY = 0;
       this.mapW = width;
       this.mapH = height;
+      // Во сколько мировых пикселей один пиксель маски. У монолита и куска
+      // карты это 1; у мип-уровня чанка (1/2, 1/4…) — 2, 4… Нужен, чтобы
+      // шум, рваный край и текстуры считались от мировых координат, а поле
+      // расстояний оставалось в мировых пикселях.
+      this.maskScale = 1;
 
       this.rebuildColors();
     }
@@ -1112,7 +1117,8 @@
         return;
       }
       const half = this.SDF_STRIDE;
-      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 18) / half) + 2;
+      const msc = this.maskScale || 1;
+      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 18) / msc / half) + 2;
       const gx0 = clamp(Math.floor(x0 / half) - 1, 0, this.sdfW - 1);
       const gy0 = clamp(Math.floor(y0 / half) - 1, 0, this.sdfH - 1);
       const gx1 = clamp(Math.ceil(x1 / half) + 1, 0, this.sdfW - 1);
@@ -1125,7 +1131,8 @@
       this.sdfW = Math.ceil(this.w / half);
       this.sdfH = Math.ceil(this.h / half);
       this.sdfHalf = new Float32Array(this.sdfW * this.sdfH);
-      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 22) / half) + 2;
+      const msc = this.maskScale || 1;
+      const marginCells = Math.ceil((Math.max(6, this.palette.shore || 40) + 22) / msc / half) + 2;
       this.#buildSdfRegion(0, 0, this.sdfW - 1, this.sdfH - 1, marginCells);
       this.sdfKey = { shore: this.palette.shore };
     }
@@ -1202,9 +1209,11 @@
         for (let gy = 0; gy < gh; gy++) dist[gy * gw + gx] = tmpOut[gy];
       }
 
-      // 4. знак и перевод в мировые пиксели
+      // 4. знак и перевод в мировые пиксели. У мип-уровня клетка маски
+      // покрывает maskScale мировых пикселей, поэтому расстояние умножается.
+      const msc = this.maskScale || 1;
       for (let i = 0; i < n; i++) {
-        const d = (Math.sqrt(dist[i]) + 0.5) * half;
+        const d = (Math.sqrt(dist[i]) + 0.5) * half * msc;
         sd[i] = land[i] ? d : -d;
       }
 
@@ -1504,14 +1513,69 @@
         }
         return c.river;
       };
-      const lod = stride > 8 ? 5 : stride > 4 ? 3 : stride > 2 ? 1 : 0;
+      // Масштаб отрисовки: на общем виде река — картографический символ, при
+      // приближении (когда экранный пиксель мельче ~3 км) — истинная ширина из
+      // `wM`. Иначе на 48 Мп река в 5 км занимала бы 20 px и на 1:1, и при
+      // зуме в страну.
+      const kmPerPx = Number(hydro.kmPerPx) || 0;
+      const screenKm = kmPerPx > 0 ? kmPerPx * stride : Infinity;
+      const physT = kmPerPx > 0 ? clamp((3 - screenKm) / 2, 0, 1) : 0;
+      // Порядок теперь не зависит от порога генерации (см. hydro.js:orderRef),
+      // а LOD — от масштаба карты, а не только от зума: на 1:1 маленького мира
+      // экранный пиксель — это десятки километров, и все ручьи показывать нельзя.
+      // 20 км/px — только очень крупные (order > 3), 8 — средние, 3 — мелкие,
+      // ближе 3 км/px — всё.
+      let lod;
+      if (kmPerPx > 0) {
+        lod = screenKm >= 20 ? 3 : screenKm >= 8 ? 2 : screenKm >= 3 ? 1 : 0;
+      } else {
+        lod = stride > 8 ? 3 : stride > 4 ? 2 : stride > 2 ? 1 : 0;
+      }
       for (const river of hydro.rivers) {
         if (!river.pts || river.pts.length < 2) continue;
         if ((river.order || 1) <= lod) continue;
+        // Совсем короткий обрывок на экране — не река, а точка. Порог в
+        // экранных пикселях, а не в мировых: при приближении тот же ручей
+        // становится длинным и появляется.
+        let worldLen = 0;
+        for (let i = 1; i < river.pts.length; i++) {
+          worldLen += Math.hypot(river.pts[i][0] - river.pts[i - 1][0], river.pts[i][1] - river.pts[i - 1][1]);
+        }
+        if (worldLen / stride < 8) continue;
         // Пересыхающее русло (кончается в степи, не дойдя до воды) рисуется
         // выцветшим: это по-прежнему вода, но её почти нет.
         const col = river.mouth && river.mouth.type === 'basin' ? c.riverDry : isFrozen(river) ? iceRiverCol : riverTint(river);
-        bb = hydroUnion2(bb, hydroStroke(river.pts, river.w, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true));
+        let widths = river.w;
+        if (
+          physT > 0 &&
+          Array.isArray(river.wM) &&
+          Array.isArray(river.w) &&
+          river.wM.length === river.pts.length &&
+          river.w.length === river.pts.length
+        ) {
+          widths = new Array(river.pts.length);
+          const k = 1 / (1000 * kmPerPx);
+          for (let i = 0; i < widths.length; i++) {
+            widths[i] = river.w[i] * (1 - physT) + river.wM[i] * k * physT;
+          }
+        }
+        // Один проход Chaikin на общем плане, два — при глубоком зуме: чем
+        // ближе камера, тем заметнее прямые отрезки D8.
+        const route = smoothRoute(river.pts, widths, stride < 0.5 ? 2 : 1);
+        const routePts = route.pts;
+        widths = route.widths;
+        // Долинная тень: широкий мягкий след под руслом. Он привязывает реку
+        // к рельефу — без него линия лежит на плоском цвете биома. Рисуется
+        // первым, река перекрывает его сверху.
+        if ((river.order || 1) >= 2 && routePts.length >= 3) {
+          const vw = Array.isArray(widths)
+            ? widths.map((w) => Math.max(2.5, w * 3.2))
+            : [Math.max(2.5, (widths || 1) * 3.2)];
+          const base = c.landLo || c.land || c.river;
+          const vc = [Math.round(base[0] * 0.72), Math.round(base[1] * 0.68), Math.round(base[2] * 0.6)];
+          hydroStroke(routePts, vw, layer, outW, outH, wx0, wy0, stride, 1.0, false, vc, true, 0.14);
+        }
+        bb = hydroUnion2(bb, hydroStroke(routePts, widths, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true));
       }
       return { layer, bb: bb || HYDRO_EMPTY };
     }
@@ -1804,7 +1868,7 @@
       return { layer, bb: bb || HYDRO_EMPTY };
     }
 
-    renderInto(img, outW, outH, wx0, wy0, stride) {
+    renderInto(img, outW, outH, wx0, wy0, stride, screenPx) {
       if (outW <= 0 || outH <= 0) return;
       if (!this.sdfHalf) this.rebuildSdfAll();
       const shoreW = Math.max(6, this.palette.shore || 40);
@@ -1812,16 +1876,20 @@
       // Кусок карты (см. WorldDoc) держит только свой прямоугольник, поэтому
       // ему задают смещение — иначе шум, рваный край и текстуры поедут
       // относительно мира и на стыке появится шов.
-      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW);
+      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW, screenPx);
     }
 
     /** Цвет по знаковому расстоянию (берётся из кэша поля). */
-    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW) {
+    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW, screenPx) {
       const W = this.w;
       const H = this.h;
       const mask = this.mask;
       const data = img.data;
       const c = this.colors;
+      // Мировых пикселей на экранный: отступ русла от воды должен быть
+      // ~1.5 экранных пикселя при любом зуме, иначе на 600 % река кончается
+      // заметно раньше берега. Для экспорта и тестов — 1.
+      const edgePad = Math.max(1 / 32, screenPx > 0 ? screenPx * 1.5 : 1.5);
       const seed = this.seed;
       const world = this.world;
       const sdf = this.sdfHalf;
@@ -1837,6 +1905,10 @@
       const mapH = this.mapH || H;
       const ox0 = this.originX || 0;
       const oy0 = this.originY || 0;
+      // Мировые координаты в пиксели маски: у мип-уровня один пиксель маски
+      // покрывает несколько мировых, поэтому индекс делится на масштаб.
+      const msc = this.maskScale || 1;
+      const minv = 1 / msc;
       const tearAmp = A ? A.tearAmount(style.ragged, mapW, mapH) : 0;
       const grainAmt = clamp((style.grain || 0) / 100, 0, 1);
       const vignette = clamp((style.vignette || 0) / 100, 0, 1);
@@ -1992,12 +2064,12 @@
 
       for (let oy = 0; oy < outH; oy++) {
         const y = wy0 + oy * stride;
-        const my = clamp(Math.round(y - oy0), 0, H - 1);
+        const my = clamp(Math.round((y - oy0) * minv), 0, H - 1);
         const rowM = my * W;
 
         for (let ox = 0; ox < outW; ox++) {
           const x = wx0 + ox * stride;
-          const mx = clamp(Math.round(x - ox0), 0, W - 1);
+          const mx = clamp(Math.round((x - ox0) * minv), 0, W - 1);
           const i = rowM + mx;
           const p = (oy * outW + ox) << 2;
 
@@ -2008,8 +2080,8 @@
           }
 
           // билинейная выборка поля расстояний (поле своё, у куска — своё начало)
-          let hx = (x - ox0) / half;
-          let hy = (y - oy0) / half;
+          let hx = (x - ox0) * minv / half;
+          let hy = (y - oy0) * minv / half;
           if (hx < 0) hx = 0;
           else if (hx > maxHx) hx = maxHx;
           if (hy < 0) hy = 0;
@@ -2443,7 +2515,18 @@
           }
 
           // --- вода: реки и озёра поверх суши, под линией берега
-          if (hydroData) {
+          // Реки режутся по маске и по видимой суше: русло не может лежать
+          // в море или в озере. Озеро и море — это вода в маске, их рисует
+          // сама вода, а не слой гидросети. Проверка `d > 0` нужна ещё и
+          // потому, что берег рисуется по полю расстояний: на пикселе, где
+          // mask уже суша, а SDF ещё вода (или наоборот после правки берега),
+          // река иначе легла бы поверх видимой воды.
+          // Отступ от воды ~1.5 экранных пикселя (`edgePad`): тайлы при зуме
+          // растягиваются и сжимаются с билинейным сглаживанием, и тёмная
+          // линия русла у самого берега размазывалась на соседние пиксели
+          // моря. Отступ в мировых пикселях, а не экранных, на 600 % давал бы
+          // дыру в несколько десятков пикселей — река обрывалась до берега.
+          if (hydroData && d > edgePad && mask[i] > 127) {
             const hb = hydroData.bb;
             if (ox >= hb.x0 && ox < hb.x1 && oy >= hb.y0 && oy < hb.y1) {
               const ha = hydroData.layer[p + 3];
@@ -2683,7 +2766,38 @@
   }
 
   /** Толстая линия с мягким краем: покрытие = близость к осевой, не больше 1. */
-  function hydroStroke(pts, widths, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth) {
+  /**
+   * Сглаживание русла для показа: Chaikin срезает углы D8, из-за которых на
+   * 1:1 река выглядит лестницей из прямых отрезков. Точки и ширины идут
+   * вместе, иначе ширина «съезжает» относительно новой геометрии.
+   */
+  function smoothRoute(pts, widths, iterations) {
+    let p = pts;
+    let w = Array.isArray(widths) && widths.length === pts.length ? widths.slice() : null;
+    for (let it = 0; it < iterations; it++) {
+      if (p.length < 2) break;
+      const np = [p[0]];
+      const nw = w ? [w[0]] : null;
+      for (let i = 0; i < p.length - 1; i++) {
+        const a = p[i];
+        const b = p[i + 1];
+        np.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        np.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+        if (w) {
+          const wa = w[i];
+          const wb = w[i + 1];
+          nw.push(wa * 0.75 + wb * 0.25, wa * 0.25 + wb * 0.75);
+        }
+      }
+      np.push(p[p.length - 1]);
+      if (w) nw.push(w[w.length - 1]);
+      p = np;
+      if (w) w = nw;
+    }
+    return { pts: p, widths: w || widths };
+  }
+
+  function hydroStroke(pts, widths, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth, alpha) {
     const n = pts.length;
     if (n < 2) return null;
     // Ширина может быть числом, парой [исток, устье] (старые карты и ручные
@@ -2747,7 +2861,9 @@
           const dist = Math.sqrt(qx * qx + qy * qy);
           const c = half + 0.5 - dist;
           if (c <= 0) continue;
-          const v = c > 1 ? 255 : (c * 255) | 0;
+          let v = c > 1 ? 255 : (c * 255) | 0;
+          if (alpha != null && alpha < 1) v = (v * alpha) | 0;
+          if (v <= 0) continue;
           const idx = (row + px) << 2;
           if (v > layer[idx + 3]) {
             layer[idx] = cr;

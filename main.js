@@ -7,6 +7,9 @@ const fsp = fs.promises;
 const zlib = require('zlib');
 const crypto = require('crypto');
 const LOCALE_EN = require('./src/locales/en.js');
+const chunkFiles = require('./src/lib/chunk-files.js');
+const AssetFiles = require('./src/lib/asset-files.js');
+const AssetMeta = require('./src/lib/asset-meta.js');
 
 const APP_NAME = 'Stilus';
 const MAP_EXT = 'wmap';
@@ -28,6 +31,10 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 /** @type {BrowserWindow | null} */
 let win = null;
 let currentMapPath = null;
+// Открытый проект-чанки (папка). Пока он открыт, `.wmap` не сохраняется:
+// бета — только просмотр.
+let currentProjectPath = null;
+let currentProjectChunk = 1024;
 let hasUnsavedChanges = false;
 let allowClose = false;
 
@@ -94,6 +101,18 @@ if (!isPrimaryInstance) {
 function assetsDir() {
   const settings = readSettings();
   return settings.assetsDir || path.join(app.getPath('userData'), 'assets');
+}
+
+function assetMetaPath() {
+  return path.join(app.getPath('userData'), 'assets.json');
+}
+
+function readAssetMeta() {
+  return AssetMeta.load(assetMetaPath(), readSettings().favorites || []);
+}
+
+function writeAssetMeta(changes) {
+  return AssetMeta.patch(assetMetaPath(), changes, readSettings().favorites || []);
 }
 
 function settingsPath() {
@@ -292,12 +311,13 @@ const PREF_SECTIONS = {
   controls: { storage: 'settings', key: 'controls' },
   ui: { storage: 'settings', key: 'ui' },
   tools: { storage: 'settings', key: 'tools' },
+  assets: { storage: 'settings', key: 'assets' },
   theme: { storage: 'theme' },
   appearance: { storage: 'appearance' }
 };
 
 /** Что сбрасывает «Сбросить всё». Избранное и папка ассетов — данные, не настройки. */
-const PREF_RESET_KEYS = ['hotkeys', 'mapView', 'newMap', 'worldTypes', 'lang', 'controls', 'ui', 'tools'];
+const PREF_RESET_KEYS = ['hotkeys', 'mapView', 'newMap', 'worldTypes', 'lang', 'controls', 'ui', 'tools', 'assets'];
 
 /** Пределы переноса: файл настроек не должен превращаться в свалку. */
 const PREF_EXPORT_LIMIT = 16 * 1024 * 1024;
@@ -482,7 +502,8 @@ function importPrefs(data) {
       ['newmap', 'newMap', 4000],
       ['controls', 'controls', 4000],
       ['ui', 'ui', 2000],
-      ['tools', 'tools', 8000]
+      ['tools', 'tools', 8000],
+      ['assets', 'assets', 4000]
     ]) {
       if (!hasOwn(settings, key)) continue;
       const value = settings[key];
@@ -673,6 +694,9 @@ function buildMenu() {
         { label: t('Новая карта…'), accelerator: 'CmdOrCtrl+N', click: () => send('menu:action', 'new') },
         { label: t('Открыть…'), accelerator: 'CmdOrCtrl+O', click: () => send('menu:action', 'open') },
         { type: 'separator' },
+        { label: t('Открыть проект-чанки (бета)…'), click: () => send('menu:action', 'project-open') },
+        { label: t('Сохранить как проект-чанки (бета)…'), click: () => send('menu:action', 'project-save') },
+        { type: 'separator' },
         { label: t('Сохранить'), accelerator: 'CmdOrCtrl+S', click: () => send('menu:action', 'save') },
         { label: t('Сохранить как…'), accelerator: 'CmdOrCtrl+Shift+S', click: () => send('menu:action', 'save-as') },
         { type: 'separator' },
@@ -727,6 +751,7 @@ function fixedPath(name) {
 
 ipcMain.handle('map:save', async (_e, payload) => {
   // payload: { json: string, saveAs: boolean }
+  if (currentProjectPath) return { ok: false, error: 'project' };
   let target = currentMapPath;
   if (!target || payload.saveAs) {
     const fixed = fixedPath(`map.${MAP_EXT}`);
@@ -764,6 +789,7 @@ ipcMain.handle('map:open', async () => {
   }
   const raw = await fsp.readFile(file, 'utf8');
   currentMapPath = file;
+  currentProjectPath = null;
   hasUnsavedChanges = false;
   return { ok: true, path: file, name: path.basename(file), json: raw };
 });
@@ -787,12 +813,185 @@ ipcMain.handle('map:open-path', async (_e, file) => {
 ipcMain.handle('map:adopt', (_e, file) => {
   if (typeof file === 'string' && file) {
     currentMapPath = file;
+    currentProjectPath = null;
     hasUnsavedChanges = false;
   }
   return true;
 });
 
 ipcMain.handle('map:current-path', () => currentMapPath);
+
+// --------------------------------------------------------- IPC: проект-чанки
+// Синхронное чтение чанка: его просит ChunkDoc прямо во время отрисовки.
+// Это единственный sync-канал; файл уровня — 4 КБ…1 МБ, а кэш масок живёт
+// в renderer, поэтому main читает диск один раз на чанк.
+ipcMain.handle('project:close', () => {
+  currentProjectPath = null;
+  return true;
+});
+
+ipcMain.handle('project:save-chunks', async (_e, chunks) => {
+  if (!currentProjectPath) return { ok: false, error: 'проект не открыт' };
+  if (!Array.isArray(chunks) || !chunks.length) return { ok: true, chunks: 0 };
+  let bytes = 0;
+  let count = 0;
+  try {
+    for (const c of chunks) {
+      if (!c || !c.data) continue;
+      const data = c.data instanceof Uint8Array ? c.data : Uint8Array.from(c.data);
+      bytes += chunkFiles.writeChunkData(
+        currentProjectPath,
+        currentProjectChunk,
+        Number(c.cx) | 0,
+        Number(c.cy) | 0,
+        data
+      );
+      count++;
+    }
+    hasUnsavedChanges = false;
+    return { ok: true, chunks: count, bytes };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.on('project:read-chunk', (e, cx, cy, level) => {
+  if (!currentProjectPath) {
+    e.returnValue = null;
+    return;
+  }
+  const data = chunkFiles.readChunk(
+    currentProjectPath,
+    Number(cx) | 0,
+    Number(cy) | 0,
+    Number(level) | 0,
+    currentProjectChunk
+  );
+  e.returnValue = data ? new Uint8Array(data) : null;
+});
+// Проект — папка с index.json и chunks/l0…l6. Пока это бета только для
+// просмотра: создание из открытой `.wmap` и открытие папки.
+
+/** Похоже ли это на проект-чанки: папка с index.json нашего формата. */
+function isChunkProjectDir(dir) {
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+    const data = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+    return !!data && data.format === 'chunk-project';
+  } catch (_) {
+    return false;
+  }
+}
+
+ipcMain.handle('project:open', async () => {
+  let dir;
+  const fixed = fixedPath('project.stilus');
+  if (fixed && fs.existsSync(path.join(fixed, 'index.json'))) {
+    dir = fixed;
+  } else {
+    const res = await dialog.showOpenDialog(win, {
+      title: t('Открыть проект-чанки'),
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+    dir = res.filePaths[0];
+  }
+  try {
+    const raw = await fsp.readFile(path.join(dir, 'index.json'), 'utf8');
+    const data = JSON.parse(raw);
+    if (!data || data.format !== 'chunk-project' || !fs.existsSync(path.join(dir, 'chunks'))) {
+      return { ok: false, error: 'Это не проект-чанки: нужен index.json с format="chunk-project" и папка chunks.' };
+    }
+    currentProjectPath = dir;
+    currentProjectChunk = Number(data.chunk) || chunkFiles.CHUNK;
+    currentMapPath = null;
+    hasUnsavedChanges = false;
+    return { ok: true, path: dir, name: path.basename(dir), json: raw };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('project:create', async (_e, payload) => {
+  if (!payload || typeof payload.json !== 'string') return { ok: false, error: 'нет данных карты' };
+  let data;
+  try {
+    data = JSON.parse(payload.json);
+  } catch (err) {
+    return { ok: false, error: 'битый JSON карты' };
+  }
+  const w = Math.round(Number(data.w) || 0);
+  const h = Math.round(Number(data.h) || 0);
+  if (!w || !h || typeof data.mask !== 'string') return { ok: false, error: 'в данных нет маски' };
+  let mask;
+  try {
+    mask = zlib.inflateRawSync(Buffer.from(data.mask, 'base64'));
+  } catch (err) {
+    return { ok: false, error: 'маска не распаковалась' };
+  }
+  if (mask.length !== w * h) return { ok: false, error: `маска ${mask.length} байт, а лист ${w} × ${h}` };
+
+  let target = fixedPath('project.stilus');
+  if (!target) {
+    const res = await dialog.showSaveDialog(win, {
+      title: t('Сохранить как проект-чанки'),
+      defaultPath: path.join(app.getPath('documents'), 'Map.stilus'),
+      buttonLabel: t('Сохранить')
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    target = res.filePath.replace(/[\\/]+$/, '');
+  }
+  const exists = fs.existsSync(target);
+  if (exists) {
+    const st = fs.statSync(target);
+    if (!st.isDirectory()) {
+      return { ok: false, error: 'Это файл, а не папка проекта. Выберите другое имя.' };
+    }
+    if (fs.readdirSync(target).length && !isChunkProjectDir(target)) {
+      return { ok: false, error: 'Папка уже существует и не пуста. Выберите другое имя.' };
+    }
+  }
+  const index = Object.assign({}, data);
+  delete index.mask;
+  index.format = 'chunk-project';
+  index.chunk = chunkFiles.CHUNK;
+  index.levels = chunkFiles.LEVELS;
+
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+  const backup = exists ? `${target}.old-${process.pid}-${Date.now()}` : null;
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const stats = chunkFiles.writeProject(tmp, mask, w, h, index, {
+      chunk: chunkFiles.CHUNK,
+      levels: chunkFiles.LEVELS
+    });
+    // Перезапись проекта: сначала отводим старую папку в сторону, чтобы
+    // неудачное переименование не оставило человека без обоих проектов.
+    if (backup) fs.renameSync(target, backup);
+    fs.renameSync(tmp, target);
+    if (backup) fs.rmSync(backup, { recursive: true, force: true });
+    currentProjectPath = target;
+    currentProjectChunk = chunkFiles.CHUNK;
+    currentMapPath = null;
+    hasUnsavedChanges = false;
+    return {
+      ok: true,
+      path: target,
+      name: path.basename(target),
+      json: JSON.stringify(index),
+      bytes: stats.bytes,
+      ms: stats.ms
+    };
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } catch (_) { /* временная папка могла не создаться */ }
+    if (backup && fs.existsSync(backup) && !fs.existsSync(target)) {
+      try { fs.renameSync(backup, target); } catch (_) { /* вернуть не вышло */ }
+    }
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
 
 ipcMain.handle('app:memory', () => {
   const metrics = app.getAppMetrics();
@@ -917,12 +1116,6 @@ ipcMain.handle('assets:list', async () => {
   return { dir, items };
 });
 
-ipcMain.handle('assets:reveal', async () => {
-  const dir = ensureDir(assetsDir());
-  await shell.openPath(dir);
-  return dir;
-});
-
 ipcMain.handle('assets:choose', async () => {
   const res = await dialog.showOpenDialog(win, {
     title: t('Папка с символами карты'),
@@ -930,6 +1123,7 @@ ipcMain.handle('assets:choose', async () => {
   });
   if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
   writeSettings({ assetsDir: res.filePaths[0] });
+  startAssetWatcher();
   return { ok: true, dir: res.filePaths[0] };
 });
 
@@ -946,6 +1140,403 @@ ipcMain.handle('assets:read', async (_e, file) => {
   const ext = path.extname(full).slice(1).toLowerCase();
   const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
   return { ok: true, dataUrl: `data:${mime};base64,${data.toString('base64')}` };
+});
+
+// ---------------------------------------------------- IPC: библиотека ассетов
+// Новые каналы: скан без пикселей, миниатюры, байты. Старые `assets:list` и
+// `assets:read` остаются для совместимости: на них ещё завязаны тесты и
+// отладочные сценарии.
+//
+// Миниатюры генерирует renderer (createImageBitmap не блокирует main и умеет
+// все растровые форматы), main только читает и пишет кэш на диске.
+
+const THUMB_DEFAULT_MB = 256;
+const THUMB_MAX_BYTES = 2 * 1024 * 1024;
+
+function assetCacheLimitMB() {
+  const settings = readSettings();
+  const value = settings.assets && Number(settings.assets.cacheMB);
+  return Math.max(64, Math.min(2048, Number.isFinite(value) ? Math.round(value) : THUMB_DEFAULT_MB));
+}
+
+function thumbsRoot() {
+  return ensureDir(path.join(app.getPath('userData'), 'thumbs'));
+}
+
+/** Папка кэша текущей библиотеки; путь входит в id, поэтому наборы не смешиваются. */
+function thumbsDir() {
+  return ensureDir(path.join(thumbsRoot(), AssetFiles.libraryId(assetsDir())));
+}
+
+function assetFull(rel) {
+  return AssetFiles.resolveRel(assetsDir(), rel);
+}
+
+function thumbFile(rel, info) {
+  return path.join(thumbsDir(), `${AssetFiles.thumbKey(rel, info.mtime, info.size)}.webp`);
+}
+
+async function mapLimit(list, limit, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= list.length) return;
+      out[i] = await fn(list[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  return out;
+}
+
+async function dirFiles(dir, acc = []) {
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) await dirFiles(full, acc);
+    else if (entry.isFile()) acc.push(full);
+  }
+  return acc;
+}
+
+let lastThumbTrim = 0;
+
+/** Держит кэш в пределе: старые файлы по mtime удаляются первыми. */
+async function trimThumbs(force = false) {
+  const limitMb = assetCacheLimitMB();
+  const now = Date.now();
+  if (!force && now - lastThumbTrim < 30000) return;
+  lastThumbTrim = now;
+  try {
+    const dir = thumbsDir();
+    const files = await dirFiles(dir);
+    const stats = [];
+    let total = 0;
+    for (const file of files) {
+      try {
+        const st = await fsp.stat(file);
+        stats.push({ file, size: st.size, mtime: st.mtimeMs });
+        total += st.size;
+      } catch { /* файл уже удалён */ }
+    }
+    if (total <= limitMb * 1024 * 1024) return;
+    stats.sort((a, b) => a.mtime - b.mtime);
+    const target = limitMb * 0.8 * 1024 * 1024;
+    for (const item of stats) {
+      if (total <= target) break;
+      try {
+        await fsp.unlink(item.file);
+        total -= item.size;
+      } catch { /* занят — попробуем в следующий раз */ }
+    }
+  } catch {
+    /* кэш — производное, ошибки не должны ломать библиотеку */
+  }
+}
+
+ipcMain.handle('assets:scan', async () => {
+  const dir = ensureDir(assetsDir());
+  const lib = await AssetFiles.scanLibrary(dir);
+  return {
+    dir,
+    items: lib.items.map(({ rel, name, group, ext }) => ({ rel, name, group, ext })),
+    packs: lib.packs
+  };
+});
+
+ipcMain.handle('assets:meta-get', () => readAssetMeta());
+
+ipcMain.handle('assets:meta-set', async (_e, changes) => {
+  try {
+    return { ok: true, meta: await writeAssetMeta(changes) };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+function uniquePath(dir, name) {
+  const ext = path.extname(name);
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  let candidate = name;
+  let i = 2;
+  while (fs.existsSync(path.join(dir, candidate))) {
+    candidate = `${stem} (${i++})${ext}`;
+    if (i > 999) break;
+  }
+  return path.join(dir, candidate);
+}
+
+/** Копирует файл или папку в библиотеку; конфликт — суффикс « (2)». */
+async function copyIntoLibrary(source, targetDir) {
+  const dir = ensureDir(targetDir);
+  let stat;
+  try { stat = await fsp.stat(source); } catch { return { skipped: true, error: 'missing' }; }
+  if (stat.isFile()) {
+    if (!AssetFiles.isImageName(source)) return { skipped: true };
+    if (stat.size > 32 * 1024 * 1024) return { skipped: true, error: 'too-big' };
+    const dst = uniquePath(dir, path.basename(source));
+    await fsp.copyFile(source, dst);
+    return { added: true, path: dst };
+  }
+  if (stat.isDirectory()) {
+    const dst = uniquePath(dir, path.basename(source));
+    await fsp.cp(source, dst, { recursive: true, force: false, errorOnExist: false });
+    return { added: true, path: dst, dir: true };
+  }
+  return { skipped: true };
+}
+
+ipcMain.handle('assets:import', async (_e, payload) => {
+  const paths = Array.isArray(payload && payload.paths) ? payload.paths.slice(0, 500) : [];
+  const group = AssetFiles.cleanRel(payload && payload.group) || '';
+  const base = ensureDir(assetsDir());
+  const target = group ? path.join(base, ...group.split('/')) : base;
+  const out = { ok: true, added: 0, skipped: 0, errors: [] };
+  for (const source of paths) {
+    if (typeof source !== 'string' || !source) continue;
+    const full = path.resolve(source);
+    const relFromBase = path.relative(path.resolve(base), full);
+    if (relFromBase && !relFromBase.startsWith('..') && !path.isAbsolute(relFromBase)) {
+      out.skipped++;
+      continue;
+    }
+    try {
+      const res = await copyIntoLibrary(full, target);
+      if (res.added) out.added++;
+      else {
+        out.skipped++;
+        if (res.error) out.errors.push({ path: full, error: res.error });
+      }
+    } catch (err) {
+      out.errors.push({ path: full, error: String((err && err.message) || err) });
+    }
+  }
+  return out;
+});
+
+ipcMain.handle('assets:import-dialog', async () => {
+  const fixed = fixedPath('import.png');
+  let files = [];
+  if (fixed && fs.existsSync(fixed)) {
+    files = [fixed];
+  } else {
+    const res = await dialog.showOpenDialog(win, {
+      title: t('Добавить символы в библиотеку'),
+      filters: [{ name: t('Изображения'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'svg'] }],
+      properties: ['openFile', 'multiSelections']
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+    files = res.filePaths;
+  }
+  const base = ensureDir(assetsDir());
+  let added = 0;
+  const errors = [];
+  for (const file of files) {
+    try {
+      const res = await copyIntoLibrary(file, base);
+      if (res.added) added++;
+      else if (res.error) errors.push({ path: file, error: res.error });
+    } catch (err) {
+      errors.push({ path: file, error: String((err && err.message) || err) });
+    }
+  }
+  return { ok: true, added, errors };
+});
+
+ipcMain.handle('assets:rename', async (_e, rel, newName) => {
+  const clean = AssetFiles.cleanRel(rel);
+  const full = clean ? assetFull(clean) : null;
+  if (!full) return { ok: false, error: t('Файл вне папки ассетов') };
+  const name = String(newName == null ? '' : newName).trim();
+  if (!name || name.length > 120 || /[\\/:*?"<>|]/.test(name)) {
+    return { ok: false, error: t('Недопустимое имя') };
+  }
+  const ext = path.extname(full);
+  const nextFull = path.join(path.dirname(full), name.endsWith(ext) ? name : name + ext);
+  if (path.resolve(nextFull) === path.resolve(full)) return { ok: true, rel: clean };
+  if (fs.existsSync(nextFull)) return { ok: false, error: t('Файл с таким именем уже есть') };
+  try {
+    await fsp.rename(full, nextFull);
+    const nextRel = AssetFiles.toRel(assetsDir(), nextFull);
+    const meta = await readAssetMeta();
+    const swap = (value) => (value === clean ? nextRel : value);
+    meta.favorites = meta.favorites.map(swap);
+    meta.hidden = meta.hidden.map(swap);
+    meta.recent = meta.recent.map(swap);
+    if (meta.sizeMul[clean] != null) {
+      meta.sizeMul[nextRel] = meta.sizeMul[clean];
+      delete meta.sizeMul[clean];
+    }
+    if (meta.tags[clean]) {
+      meta.tags[nextRel] = meta.tags[clean];
+      delete meta.tags[clean];
+    }
+    await AssetMeta.save(assetMetaPath(), meta);
+    return { ok: true, rel: nextRel };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('assets:delete', async (_e, rel) => {
+  const clean = AssetFiles.cleanRel(rel);
+  const full = clean ? assetFull(clean) : null;
+  if (!full) return { ok: false, error: t('Файл вне папки ассетов') };
+  try {
+    const meta = await readAssetMeta();
+    meta.favorites = meta.favorites.filter((x) => x !== clean);
+    meta.hidden = meta.hidden.filter((x) => x !== clean);
+    meta.recent = meta.recent.filter((x) => x !== clean);
+    delete meta.sizeMul[clean];
+    delete meta.tags[clean];
+    await AssetMeta.save(assetMetaPath(), meta);
+    await shell.trashItem(full);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+// Слежение за папкой: добавленные/удалённые файлы подхватываются без «↻».
+// На Linux recursive watch может быть недоступен — тогда остаётся ручное
+// обновление и проверка при возврате в окно (renderer).
+let assetWatcher = null;
+let assetWatchTimer = null;
+
+function stopAssetWatcher() {
+  if (assetWatcher) {
+    try { assetWatcher.close(); } catch { /* уже закрыт */ }
+    assetWatcher = null;
+  }
+  if (assetWatchTimer) {
+    clearTimeout(assetWatchTimer);
+    assetWatchTimer = null;
+  }
+}
+
+function startAssetWatcher() {
+  stopAssetWatcher();
+  const dir = ensureDir(assetsDir());
+  try {
+    assetWatcher = fs.watch(dir, { recursive: true }, (_event, name) => {
+      if (name && String(name).startsWith('.samples-installed')) return;
+      if (assetWatchTimer) clearTimeout(assetWatchTimer);
+      assetWatchTimer = setTimeout(() => {
+        assetWatchTimer = null;
+        if (win && !win.isDestroyed()) win.webContents.send('assets:changed', { dir });
+      }, 400);
+    });
+    assetWatcher.on('error', () => stopAssetWatcher());
+  } catch {
+    assetWatcher = null;
+  }
+}
+
+ipcMain.handle('assets:info', async (_e, rels) => {
+  const list = Array.isArray(rels) ? rels.slice(0, 20000) : [];
+  const dir = assetsDir();
+  return mapLimit(list, 16, async (rel) => {
+    const full = AssetFiles.resolveRel(dir, rel);
+    if (!full) return { rel, ok: false };
+    const info = await AssetFiles.fileInfo(full);
+    return { rel, ...info };
+  });
+});
+
+ipcMain.handle('assets:bytes', async (_e, rel) => {
+  const full = assetFull(rel);
+  if (!full) return { ok: false, error: t('Файл вне папки ассетов') };
+  try {
+    const data = await fsp.readFile(full);
+    return { ok: true, bytes: data };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('assets:thumb-get', async (_e, rel) => {
+  const clean = AssetFiles.cleanRel(rel);
+  const full = clean ? assetFull(clean) : null;
+  if (!full) return { ok: false, error: t('Файл вне папки ассетов') };
+  try {
+    const stat = await fsp.stat(full);
+    const info = { mtime: Math.round(stat.mtimeMs), size: stat.size };
+    const file = thumbFile(clean, info);
+    const data = await fsp.readFile(file);
+    return { ok: true, bytes: data, cached: true };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { ok: false, miss: true };
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('assets:thumb-put', async (_e, rel, bytes) => {
+  const clean = AssetFiles.cleanRel(rel);
+  const full = clean ? assetFull(clean) : null;
+  if (!full) return { ok: false, error: t('Файл вне папки ассетов') };
+  const data = Buffer.from(bytes || []);
+  if (!data.length || data.length > THUMB_MAX_BYTES) return { ok: false, error: 'thumb-size' };
+  try {
+    const stat = await fsp.stat(full);
+    const file = thumbFile(clean, { mtime: Math.round(stat.mtimeMs), size: stat.size });
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fsp.writeFile(tmp, data);
+    await fsp.rename(tmp, file);
+    await trimThumbs();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('assets:thumb-clear', async () => {
+  const dir = thumbsDir();
+  let removed = 0;
+  let bytes = 0;
+  try {
+    const files = await dirFiles(dir);
+    for (const file of files) {
+      try {
+        bytes += (await fsp.stat(file)).size;
+        await fsp.unlink(file);
+        removed++;
+      } catch { /* пусто */ }
+    }
+  } catch { /* пусто */ }
+  return { ok: true, removed, freedMB: Math.round(bytes / 1048576 * 10) / 10 };
+});
+
+ipcMain.handle('assets:cache-stats', async () => {
+  const files = await dirFiles(thumbsDir()).catch(() => []);
+  let bytes = 0;
+  for (const file of files) {
+    try { bytes += (await fsp.stat(file)).size; } catch { /* пусто */ }
+  }
+  return {
+    files: files.length,
+    mb: Math.round(bytes / 1048576 * 10) / 10,
+    limitMb: assetCacheLimitMB()
+  };
+});
+
+ipcMain.handle('assets:reveal', async (_e, rel) => {
+  if (rel) {
+    const full = assetFull(rel);
+    if (full) {
+      shell.showItemInFolder(full);
+      return { ok: true };
+    }
+  }
+  const dir = ensureDir(assetsDir());
+  await shell.openPath(dir);
+  return { ok: true, dir };
 });
 
 // ---------------------------------------------------- IPC: текстура оформления
@@ -1219,16 +1810,36 @@ ipcMain.handle('appearance:set', (_e, appearance) => {
 
 // -------------------------------------------------------------- настройки
 
-ipcMain.handle('settings:favorites', () => {
-  const favorites = readSettings().favorites;
-  return Array.isArray(favorites) ? favorites : [];
+ipcMain.handle('settings:assets', () => {
+  const raw = readSettings().assets;
+  return raw && typeof raw === 'object' ? raw : {};
 });
 
-ipcMain.handle('settings:favorites:set', (_e, list) => {
+ipcMain.handle('settings:assets:set', (_e, value) => {
+  const src = value && typeof value === 'object' ? value : {};
+  const clean = {};
+  if (['s', 'm', 'l'].includes(src.tile)) clean.tile = src.tile;
+  if (['name', 'date', 'size'].includes(src.sort)) clean.sort = src.sort;
+  if (src.autoRefresh != null) clean.autoRefresh = Boolean(src.autoRefresh);
+  if (src.showHidden != null) clean.showHidden = Boolean(src.showHidden);
+  if (src.cacheMB != null) {
+    const n = Number(src.cacheMB);
+    if (Number.isFinite(n)) clean.cacheMB = Math.max(64, Math.min(2048, Math.round(n)));
+  }
+  writeSettings({ assets: clean });
+  return clean;
+});
+
+ipcMain.handle('settings:favorites', async () => {
+  const meta = await readAssetMeta();
+  return Array.isArray(meta.favorites) ? meta.favorites : [];
+});
+
+ipcMain.handle('settings:favorites:set', async (_e, list) => {
   const clean = Array.isArray(list)
     ? Array.from(new Set(list.filter((x) => typeof x === 'string' && x.length < 400))).slice(0, 2000)
     : [];
-  writeSettings({ favorites: clean });
+  await writeAssetMeta({ favorites: clean });
   return clean;
 });
 
@@ -1467,6 +2078,7 @@ app.whenReady().then(() => {
   installSamples();
   createWindow();
   ensureDir(assetsDir());
+  startAssetWatcher();
 
   // карту запустили двойным кликом — открываем после того, как окно отрисовалось
   const initial = mapArgFrom(process.argv) || pendingMapPath;

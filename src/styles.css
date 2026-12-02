@@ -620,6 +620,13 @@ kbd {
 .browser-group:hover { background: var(--panel-2); color: var(--text); }
 .browser-group.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
 .browser-group.active b { color: var(--accent-dim); }
+.browser-sub { margin: 1px 0 5px 8px; }
+.browser-sub > summary {
+  cursor: pointer; padding: 3px 6px; font-size: 10px; color: var(--text-faint);
+  user-select: none;
+}
+.browser-sub > summary:hover { color: var(--text-dim); }
+.browser-sub .browser-group { margin-left: 6px; font-size: 10.5px; padding: 5px 8px; }
 .browser-nav-caption {
   margin: 10px 9px 3px; font-size: 9.5px; letter-spacing: .12em;
   text-transform: uppercase; color: var(--text-faint);
@@ -783,6 +790,69 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
   max-height: 200px; overflow-y: auto; margin-bottom: 10px;
 }
+.asset-spacer {
+  grid-column: 1 / -1; width: 100%; pointer-events: none;
+}
+.asset-tile img.broken, .sprite-thumb img.broken { opacity: .28; }
+
+.asset-sort {
+  flex: none; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--input); color: var(--text); font-family: inherit; font-size: 11.5px;
+  outline: none; cursor: pointer;
+}
+.asset-sort:focus { border-color: var(--line-strong); }
+
+.asset-menu {
+  position: fixed; z-index: 80; min-width: 190px; padding: 5px;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--panel); box-shadow: 0 12px 32px #0009;
+  display: grid; gap: 2px;
+}
+.asset-menu button {
+  appearance: none; border: 0; background: transparent; color: var(--text);
+  font-family: inherit; font-size: 12px; text-align: left; padding: 6px 9px;
+  border-radius: 5px; cursor: pointer;
+}
+.asset-menu button:hover { background: var(--hover); }
+.asset-menu button.danger { color: #e07a6a; }
+.asset-menu .asset-menu-sep { height: 1px; background: var(--line-soft); margin: 3px 2px; }
+.asset-grid.drop, .browser-grid.drop {
+  outline: 2px dashed var(--accent); outline-offset: -4px; background: var(--accent-soft);
+}
+.asset-settings { margin-top: 4px; }
+.asset-settings > summary {
+  cursor: pointer; font-size: 11px; color: var(--text-faint); padding: 4px 2px;
+  user-select: none;
+}
+.asset-settings > summary:hover { color: var(--text-dim); }
+.asset-settings .field { margin: 8px 0 6px; }
+.asset-notice {
+  position: fixed; left: 16px; bottom: 54px; z-index: 90;
+  display: flex; align-items: center; gap: 10px; max-width: min(520px, 70vw);
+  padding: 9px 11px; border: 1px solid var(--accent-line); border-radius: 9px;
+  background: var(--panel); color: var(--text); font-size: 12px;
+  box-shadow: 0 12px 30px #0008;
+}
+.asset-notice[hidden] { display: none !important; }
+.asset-notice-text { flex: 1; line-height: 1.35; }
+.asset-notice .btn { flex: none; padding: 4px 8px; font-size: 11px; }
+.asset-notice .icon-btn { flex: none; }
+.ask-overlay {
+  position: fixed; inset: 0; z-index: 120; display: grid; place-items: center;
+  background: #0008;
+}
+.ask-card {
+  width: min(420px, 84vw); padding: 14px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--panel);
+  box-shadow: 0 18px 50px #000a; display: grid; gap: 10px;
+}
+.ask-title { font-size: 12px; line-height: 1.4; color: var(--text); }
+.ask-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.asset-cache-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 6px 0; font-size: 10.5px;
+}
+.asset-cache-row .btn { flex: none; padding: 3px 7px; font-size: 10.5px; }
 .asset-grid::-webkit-scrollbar { width: 8px; }
 .asset-grid::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 6px; }
 .asset-tile {
@@ -1748,3 +1818,13 @@ body.simple-mode #land-tool .tool-caret {
 .country-issue:hover { border-color: var(--line-strong); color: var(--text); }
 .country-issue-ok { border-style: dashed; cursor: default; color: var(--text-faint); }
 .country-issue-head { font-size: 10.5px; color: var(--text-faint); padding: 1px 1px 0; }
+
+/* Проект-чанки (бета): только просмотр, инструменты правки выключены. */
+body.chunk-view [data-tool]:not([data-tool="pan"]):not([data-tool="land"]):not([data-tool="water"]):not([data-tool="lake"]) { opacity: .4; pointer-events: none; }
+body.chunk-view .stage.pan-tool canvas { cursor: grab; }
+
+/* Бета чанков: вход в проект из блока «Карта» и со стартового экрана. */
+.panel-project { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 6px; }
+.panel-project .btn { font-size: 11.5px; }
+.panel-project .panel-note { margin: 0; }
+body.chunk-view .panel-project [data-action="project-save"] { display: none; }

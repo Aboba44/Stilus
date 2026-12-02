@@ -209,6 +209,39 @@
     const dist = distanceToSea(land, gw, gh);
     const margin = triW * 0.5;
 
+    // Русла: горный знак не ставим на реку. Там долина или перевал, а не
+    // хребет; иначе треугольники ложатся прямо на воду. Индекс по клеткам
+    // triW: запрос — 3×3 соседних, поэтому это O(точек рек), не O(гор×рек).
+    const riverHash = new Map();
+    const riverGap = triW * 0.55;
+    const rkey = (gx, gy) => gx + ',' + gy;
+    for (const r of opts.rivers || []) {
+      for (const p of r.pts || []) {
+        if (!p) continue;
+        const gx = Math.floor(p[0] / triW);
+        const gy = Math.floor(p[1] / triW);
+        const key = rkey(gx, gy);
+        let list = riverHash.get(key);
+        if (!list) riverHash.set(key, (list = []));
+        list.push(p);
+      }
+    }
+    const nearRiver = (x, y) => {
+      if (!riverHash.size) return false;
+      const gx = Math.floor(x / triW);
+      const gy = Math.floor(y / triW);
+      for (let yy = gy - 1; yy <= gy + 1; yy++) {
+        for (let xx = gx - 1; xx <= gx + 1; xx++) {
+          const list = riverHash.get(rkey(xx, yy));
+          if (!list) continue;
+          for (const p of list) {
+            if (Math.hypot(p[0] - x, p[1] - y) <= riverGap) return true;
+          }
+        }
+      }
+      return false;
+    };
+
     let maxAmp = 1e-6;
     for (const b of belts) if (b.amp > maxAmp) maxAmp = b.amp;
     const maxUplift = Math.max(1e-6, (tectonic.stats && tectonic.stats.upliftMax) || maxAmp);
@@ -247,7 +280,8 @@
           const gi = gy * gw + gx;
           const ok = land[gi] && dist[gi] >= seaGap &&
             x > margin && y > margin && x < w - margin && y < h - margin &&
-            gx >= edgeGap && gy >= edgeGap && gx < gw - edgeGap && gy < gh - edgeGap;
+            gx >= edgeGap && gy >= edgeGap && gx < gw - edgeGap && gy < gh - edgeGap &&
+            !nearRiver(x, y);
           if (!ok) {
             if (chain) {
               chains.push(chain);
@@ -328,6 +362,7 @@
           const x = gx * cell + cell * 0.5 + jx;
           const y = gy * cell + cell * 0.5 + jy;
           if (x < margin || y < margin || x > w - margin || y > h - margin) continue;
+          if (nearRiver(x, y)) continue;
           let clash = false;
           for (let k = 0; k < takenX.length; k++) {
             if (Math.abs(takenX[k] - x) < minGap && Math.abs(takenY[k] - y) < minGap) {
@@ -363,6 +398,7 @@
             const sx = x + side * triW * grow * (0.7 + 0.22 * r1);
             const sy = y + (hash2(gx + p * 3, gy + p * 5, seed + 1447) - 0.5) * triH * grow * 0.16;
             if (sx < margin || sy < margin || sx > w - margin || sy > h - margin) continue;
+            if (nearRiver(sx, sy)) continue;
             const sgx = clamp(Math.floor(sx / cell), 0, gw - 1);
             const sgy = clamp(Math.floor(sy / cell), 0, gh - 1);
             const si = sgy * gw + sgx;

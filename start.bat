@@ -7,7 +7,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node scripts\launch.js
+node scripts\launch.js %*
 if errorlevel 1 (
   echo.
   echo Launch failed. See the error above.

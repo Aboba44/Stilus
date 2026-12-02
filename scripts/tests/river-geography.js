@@ -231,7 +231,11 @@ function waterNear(hydro, p, rad) {
     }
   }
   let crossings = 0;
-  const near = (q, p) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 1.5;
+  // Допуск касания привязан к клетке: на плотной сетке (cell 5–7) узел
+  // слияния после сглаживания может отстоять на полклетки — это касание, а не
+  // пересечение. На 1600 допуск прежний, 1.5 px.
+  const nearTol = Math.max(1.5, hydro.cell * 0.4);
+  const near = (q, p) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= nearTol;
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
     for (let j = i + 1; j < segs.length; j++) {

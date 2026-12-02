@@ -4,7 +4,7 @@
  * Stilus — связка интерфейса, инструментов, истории и файлов.
  */
 (() => {
-  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys, Tools } = window.AF;
+  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys, Tools, Region } = window.AF;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   /**
@@ -87,7 +87,12 @@
   ];
 
   /** Сила слоя по умолчанию: подставляется, если карту открыли с выключенным слоем. */
-  const LAYER_INTENSITY = { rivers: 40, islands: 55, coast: 65 };
+  const GEN_DEFAULTS_SRC = window.AF.WorldTypePresets.GEN_DEFAULTS;
+  const LAYER_INTENSITY = {
+    rivers: GEN_DEFAULTS_SRC.rivers,
+    islands: GEN_DEFAULTS_SRC.islands,
+    coast: GEN_DEFAULTS_SRC.coast
+  };
 
   const DEFAULT_SHEET = { w: 3000, h: 2000 };
 
@@ -177,6 +182,9 @@
 
   const state = {
     doc: null,
+    // Открытый проект-чанки: { path, name } или null. Пока он открыт, бета
+    // работает только на просмотр — инструменты правки выключены.
+    chunkProject: null,
     view: null,
     tool: 'land',
     brush: Object.assign({}, Tools.DEFAULTS.brush),
@@ -257,8 +265,22 @@
     layerEditBefore: null,
     assets: [],
     assetsDir: '',
+    assetPacks: {},
+    assetPackOverrides: {},
+    assetIndex: new Map(),
+    assetIndexLower: new Map(),
+    assetHidden: [],
+    assetRecent: [],
+    assetSizeMul: {},
+    assetShowHidden: false,
+    assetAutoRefresh: true,
+    assetCache: null,
+    assetCacheMB: 256,
     assetGroup: 'all',
     assetQuery: '',
+    assetSort: 'name',
+    assetTile: 'm',
+    assetsLoaded: false,
     selectedAsset: null,
     stampSize: Tools.DEFAULTS.stamp.size,
     stampJitter: Tools.DEFAULTS.stamp.jitter,
@@ -269,21 +291,21 @@
     sel: [],
     nextStampId: 1,
     dragStamp: null,
+    pendingStamp: null,
     marquee: null,
+    // лассо: обведённый контур, линия в процессе обводки и перетаскивание
+    region: null,
+    regionDraw: null,
+    regionSel: null,
+    regionDrag: null,
     stampDrag: null,
     favorites: [],
     browserOpen: false,
-    gen: {
-      type: 'clusters', land: 22, clusters: 3, continents: 5, plates: 12,
-      islands: 55, islandFragment: 60, islandElongation: 55,
-      coast: 65, rivers: 40,
-      // Скрытая форма мира (профиль типа): в процентах, как ползунки.
-      massDecay: 75, mainSize: 100, islandGain: 100, islandShare: 12, islandSize: 145,
-      // Новые параметры старта: климат сразу при создании, озёрность и отмель.
-      lakes: 50,
-      shore: PRESETS[0].shore == null ? 40 : PRESETS[0].shore,
-      climateEq: 50, climateHeat: 0, climateWet: 100, climateBand: 100
-    },
+    // Все умолчания генерации — из одного места (`WorldTypePresets`), а не
+    // копией чисел здесь: иначе стартовый экран, сброс и HTML расходятся.
+    gen: Object.assign({}, window.AF.WorldTypePresets.GEN_DEFAULTS, {
+      shore: PRESETS[0].shore == null ? 40 : PRESETS[0].shore
+    }),
     // Свои типы мира: { id, name, values } — настройка программы.
     worldTypes: [],
     worldTypesReady: false,
@@ -410,7 +432,8 @@
     if (el.metaHydro) {
       const h = doc.hydro;
       const stale = h && doc.hydroStale ? ' · ' + T('устарело') : '';
-      doc.lakeCount = countLakes(doc);
+      // У проекта маски в памяти нет: число озёр пришло из index.json.
+      if (doc.mask) doc.lakeCount = countLakes(doc);
       const marshes = h ? (h.marshes || []).length : 0;
       const rivers = h ? (h.stats && h.stats.rivers ? h.stats.rivers : h.rivers.length) : 0;
       el.metaHydro.textContent = h
@@ -454,9 +477,10 @@
       x1: rect.x1 + pad,
       y1: rect.y1 + pad
     };
-    state.doc.updateSdf(dirty.x0, dirty.y0, dirty.x1, dirty.y1);
-    if (state.drawing) {
-      // во время мазка рисуем только задетый прямоугольник — дёшево и ровно
+    if (state.doc.updateSdf) state.doc.updateSdf(dirty.x0, dirty.y0, dirty.x1, dirty.y1);
+    if (state.drawing || state.regionDrag) {
+      // во время мазка и переноса лассо рисуем только задетый прямоугольник —
+      // дешёво и ровно; полное качество вернётся после отпускания
       state.view.paintScratch(state.doc, dirty);
     } else {
       state.view.invalidateRect(dirty);
@@ -469,7 +493,7 @@
     if (!state.doc || !state.view) return;
     // живой черновой слой есть у кисти, у перетаскивания воды и у ползунка ширины
     const liveScratch = state.drawing || !!state.waterDrag || !!state.waterWidthEdit || !!state.marshEdit ||
-      !!state.countryDrag || !!state.countryStyleEdit;
+      !!state.countryDrag || !!state.countryStyleEdit || !!state.regionDrag;
     if (!liveScratch) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     // кисть видна только у инструментов, которые действительно рисуют маску
@@ -477,11 +501,14 @@
       (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' || state.tool === 'height');
     let ghost = null;
     if (state.tool === 'stamp' && state.selectedAsset && state.selectedAsset.img && state.pointer.inside) {
+      const mult = assetSizeMulOf(state.selectedAsset);
+      const scale = (state.stampSize / 220) * mult;
+      const pack = packMetaOf(state.selectedAsset);
       ghost = {
         img: state.selectedAsset.img,
-        x: world.x,
-        y: world.y,
-        scale: state.stampSize / 220
+        x: world.x + pack.offsetX * scale,
+        y: world.y + pack.offsetY * scale,
+        scale
       };
     }
     state.view.draw(state.doc, {
@@ -495,6 +522,9 @@
       ghost,
       selected: state.tool === 'select' ? state.sel : [],
       marquee: state.marquee,
+      region: state.region || state.regionDraw
+        ? { pts: state.region ? state.region.pts : state.regionDraw, draw: !!state.regionDraw }
+        : null,
       water: waterEditState(),
       countries: countryEditState(),
       brush: showBrush ? {
@@ -547,7 +577,25 @@
     }
   }
 
+  /**
+   * Выйти из проекта-чанков: вернуть обычный режим правки. Сам проект только
+   * читался, поэтому закрываем его без вопросов о сохранении.
+   */
+  function leaveChunkProject() {
+    if (!state.chunkProject) return;
+    state.chunkProject = null;
+    document.body.classList.remove('chunk-view');
+    // main закрывает проект отдельно: при переходе «проект → другой проект»
+    // нельзя гасить уже новый путь (см. openChunkProject).
+    if (state.tool === 'pan') setTool('land');
+  }
+
   async function newMap(w, h, palette, opts = {}) {
+    leaveChunkProject();
+    state.missingAssets = [];
+    state.pendingStamp = null;
+    if (assetImages) assetImages.unpinAll();
+    if (window.api.closeProject) window.api.closeProject();
     const skipWorld = !!opts.skipWorld;
     busy(skipWorld ? T('Готовим чистый лист…') : T('Создаём карту…'));
     el.docName.textContent = T('Новая карта');
@@ -566,6 +614,11 @@
     state.stamps = [];
     state.sel = [];
     state.marquee = null;
+    // выделение лассо живёт в координатах старой карты — на новой оно мусор
+    state.region = null;
+    state.regionSel = null;
+    state.regionDraw = null;
+    state.regionDrag = null;
     state.waterSel = null;
     state.waterDraw = null;
     state.waterDrag = null;
@@ -618,10 +671,33 @@
       state.strokeRect = null;
       return;
     }
-    const rect = state.strokeRect;
-    const before = extractRect(state.strokeBefore, rect, state.doc.w);
-    const after = extractRect(state.doc.mask, rect, state.doc.w);
-    state.undo.push({ type: 'mask', rect, before, after });
+    const doc = state.doc;
+    let rect = state.strokeRect;
+    let before;
+    let after;
+    let hydro = null;
+    if (doc.strokeEntry) {
+      // Проект-чанки: снимок прямоугольника уже лежит в куске, маски
+      // целиком в памяти нет.
+      const done = doc.strokeEntry();
+      if (!done) {
+        state.strokeBefore = null;
+        state.strokeRect = null;
+        return;
+      }
+      rect = done.rect;
+      before = done.before;
+      after = done.after;
+    } else {
+      before = extractRect(state.strokeBefore, rect, doc.w);
+      after = extractRect(doc.mask, rect, doc.w);
+      // Правка берега могла затопить сгенерированные реки — убираем их из
+      // данных, иначе они проявятся, когда поверх воды снова нарисуют сушу.
+      hydro = pruneHydroToLand(state.strokeBefore);
+    }
+    const entry = { type: 'mask', rect, before, after };
+    if (hydro) entry.hydro = hydro;
+    state.undo.push(entry);
     if (state.undo.length > 40) state.undo.shift();
     state.redo.length = 0;
     state.strokeBefore = null;
@@ -659,9 +735,58 @@
 
     if (entry.type === 'mask') {
       const data = reverse ? entry.before : entry.after;
-      restoreRect(doc.mask, entry.rect, data, doc.w);
-      doc.updateSdf(entry.rect.x0, entry.rect.y0, entry.rect.x1, entry.rect.y1);
+      if (doc.restoreRect) {
+        doc.restoreRect(entry.rect, data);
+      } else {
+        restoreRect(doc.mask, entry.rect, data, doc.w);
+        doc.updateSdf(entry.rect.x0, entry.rect.y0, entry.rect.x1, entry.rect.y1);
+      }
+      // Вместе с берегом возвращаем и затопленные реки, которые правка убрала.
+      if (entry.hydro) {
+        doc.hydro.rivers = JSON.parse(JSON.stringify(reverse ? entry.hydro.before : entry.hydro.after));
+        updateHydroStats(doc.hydro);
+        if (state.waterSel && !hydroFeature(state.waterSel.kind, state.waterSel.id)) {
+          state.waterSel = null;
+          state.waterNodeSel = null;
+          state.waterIssues = null;
+        }
+        if (state.view) state.view.resetTiles();
+      }
       requestFlush(entry.rect);
+      markHydroStale();
+      return;
+    }
+
+    if (entry.type === 'mask2') {
+      // Перенос лассо — две области (дырка на старом месте и материк на новом).
+      // При отмене идём от последней к первой: если области пересекаются,
+      // восстановление источника должно лечь поверх восстановления цели.
+      const parts = (entry.parts || []).slice();
+      if (reverse) parts.reverse();
+      for (const part of parts) {
+        restoreRect(doc.mask, part.rect, reverse ? part.before : part.after, doc.w);
+        doc.updateSdf(part.rect.x0, part.rect.y0, part.rect.x1, part.rect.y1);
+        requestFlush(part.rect);
+      }
+      // рельеф возвращается вместе с берегом, иначе климат остался бы от нового
+      if (entry.height) {
+        const ec = doc.hydro && doc.hydro.elevCoarse;
+        const data = reverse ? entry.height.before : entry.height.after;
+        if (ec && ec.data && data && ec.data.length === data.length) {
+          ec.data.set(data);
+          recalcClimateFromHeights();
+        }
+      }
+      if (entry.hydro) {
+        doc.hydro.rivers = JSON.parse(JSON.stringify(reverse ? entry.hydro.before : entry.hydro.after));
+        updateHydroStats(doc.hydro);
+        if (state.waterSel && !hydroFeature(state.waterSel.kind, state.waterSel.id)) {
+          state.waterSel = null;
+          state.waterNodeSel = null;
+          state.waterIssues = null;
+        }
+        if (state.view) state.view.resetTiles();
+      }
       markHydroStale();
       return;
     }
@@ -843,6 +968,7 @@
       }
       // Озёрность — параметр гидросети, а не климата: порог впадины.
       world.params.lakes = clamp(Math.round(state.gen.lakes), 0, 100);
+      world.params.widthKm = clamp(Math.round(state.gen.widthKm), 1000, 200000);
       doc.applyWorld(world);
       if (world.params) world.params.rivers = params.rivers;
       buildWorldHydro(doc, world.mask, seed, params.rivers);
@@ -897,6 +1023,16 @@
   }
 
   /**
+   * Ширина мира в километрах. Новые карты хранят её в `world.params.widthKm`;
+   * старые без поля считаются Землёй (40 000 км), чтобы не менять их вид.
+   */
+  function worldWidthKm(doc) {
+    const params = doc && doc.world && doc.world.params;
+    const v = Number(params && params.widthKm);
+    return Number.isFinite(v) && v > 0 ? clamp(v, 1000, 200000) : 40000;
+  }
+
+  /**
    * Считает гидросеть мира и кладёт её в документ. Ошибка не должна валить
    * карту: без воды карта остаётся рабочей.
    */
@@ -924,6 +1060,7 @@
           h: doc.h,
           seed,
           rivers: 0.05,
+          widthKm: worldWidthKm(doc),
           carveLakes: false,
           tectonics: worldTectonics(doc),
           plates: doc.world && doc.world.plates,
@@ -952,6 +1089,7 @@
         h: doc.h,
         seed,
         rivers: density,
+        widthKm: worldWidthKm(doc),
         carveLakes: true,
         tectonics: worldTectonics(doc),
         plates: doc.world && doc.world.plates,
@@ -1002,7 +1140,8 @@
         terrain,
         tectonics: 1,
         plates: doc.world && doc.world.plates,
-        hotspots: doc.world && doc.world.hotspots
+        hotspots: doc.world && doc.world.hotspots,
+        rivers: doc.hydro && doc.hydro.rivers
       });
       doc.setMountains(built);
       return built;
@@ -1127,6 +1266,10 @@
   }
 
   function openClimatePanel() {
+    if (state.chunkProject) {
+      alert(T('В проекте-чанках климат пока не правится: бета — только просмотр.'));
+      return;
+    }
     const cp = worldClimate(state.doc);
     if (!cp) {
       alert(T('У этой карты климата нет: он появляется у новых миров (галочка «Климат» на стартовом экране).'));
@@ -1203,6 +1346,10 @@
   }
 
   async function rebuildHydro() {
+    if (state.chunkProject) {
+      alert(T('В проекте-чанках реки пока не пересчитываются: бета — только просмотр.'));
+      return;
+    }
     const doc = state.doc;
     if (!doc || state.generating || !Hydro) return;
     const params = (doc.world && doc.world.params) || genParams();
@@ -1221,6 +1368,7 @@
         h: doc.h,
         seed: doc.seed,
         rivers: density,
+        widthKm: worldWidthKm(doc),
         tectonics: worldTectonics(doc),
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
@@ -1368,6 +1516,45 @@
     doc.hydroStale = true;
     syncWaterPanel();
     updateMeta();
+  }
+
+  /** Вода по маске: предикат для `Hydro.pruneSubmerged`. */
+  function maskWaterFn(mask, w, h) {
+    if (!mask || mask.length < w * h) return null;
+    return (x, y) => {
+      const px = clamp(Math.round(x), 0, w - 1);
+      const py = clamp(Math.round(y), 0, h - 1);
+      return mask[py * w + px] < 128;
+    };
+  }
+
+  /**
+   * После правки берега убрать из данных сгенерированные реки, попавшие в
+   * воду. Одного рендера мало: скрытая река снова проявится, когда поверх неё
+   * нарисуют сушу. Ручные реки не трогаем — рендер их и так режет по берегу.
+   *
+   * Возвращает снимок гидросети для истории (before/after) или null, если
+   * ничего не изменилось: тогда лишний снимок в undo не нужен.
+   */
+  function pruneHydroToLand(beforeMask) {
+    const doc = state.doc;
+    if (!doc || !doc.hydro || !Hydro || !Hydro.hasSubmerged) return null;
+    const before = maskWaterFn(beforeMask, doc.w, doc.h);
+    const after = maskWaterFn(doc.mask, doc.w, doc.h);
+    if (!Hydro.hasSubmerged(doc.hydro, before, after)) return null;
+    // Снимок только рек: остальное в гидросети (высоты, соль, болота) правка
+    // берега не меняет, и терять это при отмене нельзя.
+    const snapshot = JSON.parse(JSON.stringify(doc.hydro.rivers));
+    Hydro.pruneSubmerged(doc.hydro, before, after);
+    const sel = state.waterSel;
+    if (sel && !hydroFeature(sel.kind, sel.id)) {
+      state.waterSel = null;
+      state.waterNodeSel = null;
+      state.waterIssues = null;
+    }
+    updateHydroStats(doc.hydro);
+    if (state.view) state.view.resetTiles();
+    return { before: snapshot, after: JSON.parse(JSON.stringify(doc.hydro.rivers)) };
   }
 
   function hydroFeature(kind, id) {
@@ -3274,6 +3461,7 @@
   }
 
   function deleteWater() {
+    if (state.chunkProject) return;
     const doc = state.doc;
     const feature = selectedWater();
     if (!doc || !doc.hydro || !feature) return;
@@ -3498,6 +3686,7 @@
       coast: state.layers.coast ? state.gen.coast / 100 : 0,
       rivers: state.layers.rivers ? state.gen.rivers / 100 : 0,
       lakes: state.gen.lakes,
+      widthKm: state.gen.widthKm,
       // Скрытая форма мира: едет в параметрах карты, поэтому «Пересобрать мир»
       // и открытие старой карты дают тот же силуэт без своих типов в настройках.
       profile: {
@@ -3700,7 +3889,7 @@
   function startPaint(world, mode, pressure) {
     state.drawing = true;
     state.drawingMode = mode;
-    state.strokeBefore = state.doc.mask.slice();
+    state.strokeBefore = state.doc.beginStroke ? state.doc.beginStroke() : state.doc.mask.slice();
     state.strokeRect = null;
     state.lastWorld = world;
     paintTo(world, pressure);
@@ -3718,10 +3907,284 @@
     }
   }
 
+  // ------------------------------------------------------------------ лассо
+
+  /**
+   * Доля листа под выделением, в процентах.
+   *
+   * Считается по готовому покрытию (`state.regionSel`), а не по маске на каждом
+   * кадре: подсказка обновляется часто, а покрытие — сотни тысяч байт.
+   */
+  function regionPercent() {
+    const doc = state.doc;
+    const sel = state.regionSel;
+    if (!doc || !sel) return 0;
+    return (Region.area(sel) / (doc.w * doc.h)) * 100;
+  }
+
+  function syncRegionPanel() {
+    if (!el.regionInfo) return;
+    const has = !!state.region;
+    el.regionInfo.textContent = has
+      ? T('Выделено {p}% листа', { p: regionPercent().toFixed(1) })
+      : T('Обведите материк по кромке — суша внутри выделится');
+    if (el.regionWater) el.regionWater.disabled = !has;
+    if (el.regionClear) el.regionClear.disabled = !has;
+  }
+
+  function bindRegionPanel() {
+    if (el.regionWater) el.regionWater.addEventListener('click', () => fillRegionWithWater());
+    if (el.regionClear) el.regionClear.addEventListener('click', () => cancelRegion());
+  }
+
+  function startRegionDraw(world) {
+    state.region = null;
+    state.regionSel = null;
+    state.regionDrag = null;
+    state.regionDraw = [[world.x, world.y]];
+    syncRegionPanel();
+  }
+
+  function appendRegionPoint(world) {
+    const pts = state.regionDraw;
+    if (!pts || !pts.length) return;
+    const last = pts[pts.length - 1];
+    // шаг в экранных пикселях: на большом зуме контур не должен ловить каждый пиксель
+    const minStep = 2 / Math.max(0.05, state.view.zoom);
+    if (Math.hypot(world.x - last[0], world.y - last[1]) < minStep) return;
+    pts.push([world.x, world.y]);
+  }
+
+  /** Замкнуть контур: без трёх точек выделения нет. */
+  function finishRegionDraw() {
+    const pts = state.regionDraw || [];
+    state.regionDraw = null;
+    const doc = state.doc;
+    if (!doc || pts.length < 3 || !Region) {
+      state.region = null;
+      state.regionSel = null;
+    } else {
+      state.region = { pts };
+      state.regionSel = Region.pieceOf(doc.mask, doc.w, doc.h, pts);
+      if (!state.regionSel) {
+        state.region = null;
+        state.regionSel = null;
+      }
+    }
+    syncRegionPanel();
+    updateHint();
+    drawScene();
+  }
+
+  function cancelRegion() {
+    state.region = null;
+    state.regionSel = null;
+    state.regionDraw = null;
+    state.regionDrag = null;
+    syncRegionPanel();
+    updateHint();
+    drawScene();
+  }
+
+  /**
+   * Начать перенос. Копия маски (`base`) нужна, чтобы каждый кадр драга
+   * пересобирать картинку с нуля: источник вырезается из base, а не вычитается
+   * из уже вырезанного, иначе повторный проход съедал бы сушу по краю.
+   */
+  function beginRegionDrag(world) {
+    const doc = state.doc;
+    if (!doc || !state.region || !Region) return false;
+    const sel = Region.pieceOf(doc.mask, doc.w, doc.h, state.region.pts);
+    if (!sel) return false;
+    state.regionDrag = {
+      x0: world.x,
+      y0: world.y,
+      dx: 0,
+      dy: 0,
+      sel,
+      srcBefore: null,
+      destRect: null,
+      destBefore: null,
+      moved: false,
+      base: doc.mask.slice()
+    };
+    return true;
+  }
+
+  function applyRegionDrag(world) {
+    const drag = state.regionDrag;
+    const doc = state.doc;
+    if (!drag || !doc || !Region) return;
+    const rawX = Math.round(world.x - drag.x0);
+    const rawY = Math.round(world.y - drag.y0);
+    if (!drag.moved && Math.abs(rawX) < 2 && Math.abs(rawY) < 2) return;
+    const src = drag.sel.rect;
+    // не даём утащить материк за лист: за краем он просто исчез бы
+    const dx = clamp(rawX, -src.x0, doc.w - src.x1);
+    const dy = clamp(rawY, -src.y0, doc.h - src.y1);
+    if (drag.moved && dx === drag.dx && dy === drag.dy) return;
+    if (!drag.srcBefore) drag.srcBefore = extractRect(drag.base, src, doc.w);
+    let dirty = null;
+    if (drag.destRect && drag.destBefore) {
+      restoreRect(doc.mask, drag.destRect, drag.destBefore, doc.w);
+      dirty = unionRect(dirty, drag.destRect);
+    }
+    Region.clearSource(doc.mask, drag.base, doc.w, drag.sel);
+    const dest = Region.shiftRect(src, dx, dy, doc.w, doc.h);
+    drag.destRect = dest;
+    drag.destBefore = dest ? extractRect(doc.mask, dest, doc.w) : null;
+    if (dest) {
+      Region.paste(doc.mask, doc.w, doc.h, drag.sel, dx, dy);
+      dirty = unionRect(dirty, dest);
+    }
+    drag.dx = dx;
+    drag.dy = dy;
+    drag.moved = true;
+    // одна перерисовка на кадр: requestFlush сам объединяет области
+    requestFlush(unionRect(dirty, src));
+  }
+
+  function endRegionDrag() {
+    const drag = state.regionDrag;
+    state.regionDrag = null;
+    const doc = state.doc;
+    if (!drag || !doc || !Region) {
+      updateHint();
+      drawScene();
+      return;
+    }
+    if (!drag.moved) {
+      updateHint();
+      drawScene();
+      return;
+    }
+
+    const src = drag.sel.rect;
+    const parts = [{
+      rect: src,
+      before: drag.srcBefore || extractRect(drag.base, src, doc.w),
+      after: extractRect(doc.mask, src, doc.w)
+    }];
+    if (drag.destRect && drag.destBefore) {
+      parts.push({
+        rect: drag.destRect,
+        before: drag.destBefore,
+        after: extractRect(doc.mask, drag.destRect, doc.w)
+      });
+    }
+    // Высота едет вместе с сушей: иначе климат считался бы по прежнему рельефу.
+    // Снимок высот кладём в ту же запись истории — отмена обязана вернуть не
+    // только берег, но и рельеф. Сетка грубая: 1 байт на клетку, около мегабайта.
+    const ecBefore = doc.hydro && doc.hydro.elevCoarse;
+    const heightsBefore = ecBefore && ecBefore.data ? ecBefore.data.slice() : null;
+    const heightsMoved = moveRegionHeights(drag.dx, drag.dy, src);
+    if (heightsMoved) {
+      state.heightStale = true;
+      if (recalcClimateFromHeights()) state.heightStale = false;
+    }
+    const ecAfter = doc.hydro && doc.hydro.elevCoarse;
+    const heightsAfter = heightsMoved && ecAfter && ecAfter.data ? ecAfter.data.slice() : null;
+
+    const entry = { type: 'mask2', parts };
+    if (heightsBefore && heightsAfter && heightsBefore.length === heightsAfter.length) {
+      entry.height = { before: heightsBefore, after: heightsAfter };
+    }
+    // Старое место материка стало водой: его сгенерированные реки больше не
+    // существуют. Новые появятся после «Пересчитать реки».
+    const hydro = pruneHydroToLand(drag.base);
+    if (hydro) entry.hydro = hydro;
+    state.undo.push(entry);
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+
+    // выделение едет вместе с материком, иначе рамка остаётся на старом месте
+    if (state.region) {
+      state.region.pts = state.region.pts.map((p) => [p[0] + drag.dx, p[1] + drag.dy]);
+      state.regionSel = Region.pieceOf(doc.mask, doc.w, doc.h, state.region.pts);
+    }
+
+    markHydroStale();
+    if (state.view) state.view.clearScratch();
+    requestFlush(unionRect(src, drag.destRect));
+    setDirty(true);
+    syncRegionPanel();
+    updateMeta();
+    updateHint();
+    drawScene();
+  }
+
+  /**
+   * Сдвинуть грубую высоту вместе с материком. Сетка высот не совпадает с
+   * пикселями, поэтому сдвиг считается в её клетках: это ошибка до половины
+   * клетки (на 24 Мп — единицы пикселей), зато климат не остаётся на воде.
+   */
+  function moveRegionHeights(dx, dy, rect) {
+    const doc = state.doc;
+    const ec = doc && doc.hydro && doc.hydro.elevCoarse;
+    if (!ec || !ec.data || !ec.cell || !ec.gw || !ec.gh || !rect) return false;
+    const ox = Math.round(dx / ec.cell);
+    const oy = Math.round(dy / ec.cell);
+    if (!ox && !oy) return false;
+    const cx0 = Math.max(0, Math.floor(rect.x0 / ec.cell));
+    const cy0 = Math.max(0, Math.floor(rect.y0 / ec.cell));
+    const cx1 = Math.min(ec.gw, Math.ceil(rect.x1 / ec.cell));
+    const cy1 = Math.min(ec.gh, Math.ceil(rect.y1 / ec.cell));
+    const cw = cx1 - cx0;
+    const ch = cy1 - cy0;
+    if (cw <= 0 || ch <= 0) return false;
+    const block = new Uint8Array(cw * ch);
+    for (let y = 0; y < ch; y++) {
+      const src = (cy0 + y) * ec.gw + cx0;
+      block.set(ec.data.subarray(src, src + cw), y * cw);
+      ec.data.fill(0, src, src + cw);
+    }
+    for (let y = 0; y < ch; y++) {
+      const ty = cy0 + y + oy;
+      if (ty < 0 || ty >= ec.gh) continue;
+      for (let x = 0; x < cw; x++) {
+        const tx = cx0 + x + ox;
+        if (tx < 0 || tx >= ec.gw) continue;
+        ec.data[ty * ec.gw + tx] = block[y * cw + x];
+      }
+    }
+    return true;
+  }
+
+  /** Залить выделение водой: единственное разрушающее действие лассо. */
+  function fillRegionWithWater() {
+    const doc = state.doc;
+    const region = state.region;
+    if (!doc || !region || !Region) return;
+    const sel = Region.pieceOf(doc.mask, doc.w, doc.h, region.pts);
+    if (!sel) return;
+    const rect = sel.rect;
+    const before = extractRect(doc.mask, rect, doc.w);
+    Region.eraseBySel(doc.mask, doc.w, sel);
+    const after = extractRect(doc.mask, rect, doc.w);
+    const hydro = pruneHydroToLand(null);
+    const entry = { type: 'mask', rect, before, after };
+    if (hydro) entry.hydro = hydro;
+    state.undo.push(entry);
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+    state.regionSel = Region.pieceOf(doc.mask, doc.w, doc.h, region.pts);
+    markHydroStale();
+    if (state.view) state.view.clearScratch();
+    requestFlush(rect);
+    setDirty(true);
+    syncRegionPanel();
+    updateMeta();
+    updateHint();
+    drawScene();
+  }
+
   // --------------------------------------------------------------- события
 
   function onPointerDown(e) {
     trackPointer(e);
+    // В проекте-чанках доступны только кисти суши/воды и перемещение.
+    const canPaint = state.tool === 'land' || state.tool === 'water' || state.tool === 'lake';
+    if (state.chunkProject && e.button === 0 && !canPaint && state.tool !== 'pan' && !state.spaceDown) return;
     if (e.button === 1 || (e.button === 2 && state.controls && state.controls.rightPan) ||
       state.tool === 'pan' || state.spaceDown) {
       state.panning = true;
@@ -3777,6 +4240,25 @@
           return;
         }
       }
+    }
+
+    if (state.tool === 'lasso') {
+      // клик внутри готового выделения тянет материк, клик снаружи начинает
+      // новое лассо: иначе готовое выделение нечем ни сдвинуть, ни перерисовать
+      if (state.region && Region && Region.pointInPoly(state.region.pts, world.x, world.y) &&
+        beginRegionDrag(world)) {
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        updateHint();
+        drawScene();
+        e.preventDefault();
+        return;
+      }
+      startRegionDraw(world);
+      try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+      updateHint();
+      drawScene();
+      e.preventDefault();
+      return;
     }
 
     if (state.tool === 'country') {
@@ -3842,7 +4324,35 @@
     }
 
     if (state.tool === 'stamp') {
-      if (!state.selectedAsset || !state.selectedAsset.img) return;
+      const asset = state.selectedAsset;
+      if (!asset) return;
+      // Картинка могла ещё не догрузиться: не теряем клик, а ставим символ,
+      // когда она придёт. Если человек успел выбрать другой — отменяем.
+      if (!asset.img) {
+        const target = { x: world.x, y: world.y };
+        const pending = state.pendingStamp;
+        if (pending && pending.asset === asset) {
+          pending.targets.push(target);
+        } else {
+          state.pendingStamp = { asset, before: snapshotStamps(), targets: [target] };
+        }
+        updateHint();
+        ensureAssetImage(asset).then((img) => {
+          const job = state.pendingStamp;
+          if (!job || job.asset !== asset || state.tool !== 'stamp') return;
+          state.pendingStamp = null;
+          if (!img) {
+            updateHint();
+            return;
+          }
+          for (const point of job.targets) addStamp(point);
+          commitStamps(job.before);
+          updateHint();
+          drawScene();
+        });
+        e.preventDefault();
+        return;
+      }
       // клик ставит один символ, протяжка — рассыпает группу (одна запись в истории)
       state.stampDrag = { before: snapshotStamps(), lastX: world.x, lastY: world.y };
       addStamp(world);
@@ -4005,6 +4515,17 @@
       return;
     }
 
+    // лассо: тянем выделение или дорисовываем контур
+    if (state.regionDrag) {
+      applyRegionDrag(worldFromEvent(e));
+      return;
+    }
+    if (state.regionDraw) {
+      appendRegionPoint(worldFromEvent(e));
+      drawScene();
+      return;
+    }
+
     if (state.equatorDrag) {
       const world = worldFromEvent(e);
       const cp = worldClimate(state.doc);
@@ -4148,6 +4669,14 @@
       drawScene();
       return;
     }
+    if (state.regionDrag) {
+      endRegionDrag();
+      return;
+    }
+    if (state.regionDraw) {
+      finishRegionDraw();
+      return;
+    }
     if (state.countryDrag) {
       endCountryDrag();
       return;
@@ -4285,14 +4814,22 @@
     updateMeta();
   }
 
+  /** Натуральные размеры символа: у пропавшего файла — сохранённые в карте. */
+  function stampDims(s) {
+    return {
+      w: (s.img && s.img.width) || s.w || 120,
+      h: (s.img && s.img.height) || s.h || 120
+    };
+  }
+
   /** Верхний символ под точкой: проверка в локальных координатах с учётом поворота. */
   function stampIndexAt(world) {
     for (let i = state.stamps.length - 1; i >= 0; i--) {
       const s = state.stamps[i];
-      if (!s.img) continue;
       if (!layerEditable(layerOf(s))) continue;
-      const w = s.img.width * s.scale;
-      const h = s.img.height * s.scale;
+      const dims = stampDims(s);
+      const w = dims.w * s.scale;
+      const h = dims.h * s.scale;
       let dx = world.x - s.x;
       let dy = world.y - s.y;
       if (s.rot) {
@@ -4332,8 +4869,9 @@
 
   /** Ограничивающий прямоугольник спрайта с учётом поворота. */
   function stampBounds(s) {
-    const hw = (s.img.width * s.scale) / 2;
-    const hh = (s.img.height * s.scale) / 2;
+    const dims = stampDims(s);
+    const hw = (dims.w * s.scale) / 2;
+    const hh = (dims.h * s.scale) / 2;
     const c = Math.cos(s.rot || 0);
     const sn = Math.sin(s.rot || 0);
     let x0 = Infinity;
@@ -4355,7 +4893,6 @@
 
   function stampsInRect(rect) {
     return state.stamps.filter((s) => {
-      if (!s.img) return false;
       if (!layerEditable(layerOf(s))) return false;
       const b = stampBounds(s);
       return b.x1 >= rect.x0 && b.x0 <= rect.x1 && b.y1 >= rect.y0 && b.y0 <= rect.y1;
@@ -4372,15 +4909,19 @@
       return false;
     }
     const jitter = state.stampJitter;
-    const scale = jitter ? stampScale() * (0.86 + Math.random() * 0.28) : stampScale();
+    const mult = assetSizeMulOf(asset);
+    const scale = jitter ? stampScale() * mult * (0.86 + Math.random() * 0.28) : stampScale() * mult;
     const rot = jitter ? (Math.random() * 2 - 1) * 0.26 : 0;
+    const pack = packMetaOf(asset);
     state.stamps.push({
       id: state.nextStampId++,
       name: asset.name,
       rel: asset.rel,
       img: asset.img,
-      x: world.x,
-      y: world.y,
+      w: asset.w || (asset.img && asset.img.width) || 0,
+      h: asset.h || (asset.img && asset.img.height) || 0,
+      x: world.x + pack.offsetX * scale,
+      y: world.y + pack.offsetY * scale,
       scale,
       rot,
       layer: layer.id
@@ -4443,6 +4984,7 @@
   }
 
   function deleteSelection() {
+    if (state.chunkProject) return;
     const ids = new Set(state.sel);
     if (!ids.size) return;
     const before = snapshotStamps();
@@ -4454,6 +4996,7 @@
   }
 
   function duplicateSelection() {
+    if (state.chunkProject) return;
     const items = selectedStamps();
     if (!items.length) return;
     const before = snapshotStamps();
@@ -4935,9 +5478,120 @@
     syncLabelPanel();
   }
 
+  // ------------------------------------------------------------- символы
+  //
+  // Библиотека не грузит пиксели на старте: только имена (`assets:scan`).
+  // Миниатюры — 160 px из кэша на диске; полная картинка — по требованию.
+  // Панель и большое окно создают DOM только для видимых строк.
+
+  let assetThumbs = null;
+  let assetImages = null;
+  let assetsReady = Promise.resolve();
+  let browserLayout = { cols: 0, h: 0 };
+  let assetHoverTimer = 0;
+  let assetHoverRel = '';
+  let assetScrollRaf = 0;
+  let assetReloadTimer = 0;
+
+  function scheduleAssetReload() {
+    if (state.assetAutoRefresh === false) return;
+    if (assetReloadTimer) clearTimeout(assetReloadTimer);
+    assetReloadTimer = setTimeout(() => {
+      assetReloadTimer = 0;
+      assetsReady = loadAssets();
+    }, 300);
+  }
+
+  function ensureAssetCaches() {
+    if (assetThumbs) return;
+    assetThumbs = new AF.Assets.ThumbCache({
+      api: window.api,
+      onReady: onThumbReady,
+      concurrency: 4,
+      max: 240
+    });
+    assetImages = new AF.Assets.ImageCache({
+      api: window.api,
+      maxBytes: 256 * 1024 * 1024
+    });
+    // Для отладки и тестов: кэши видны рядом с состоянием.
+    state.assetThumbs = assetThumbs;
+    state.assetImages = assetImages;
+  }
+
+  function assetByRel(rel) {
+    if (!rel) return null;
+    const key = String(rel).replace(/\\/g, '/').normalize('NFC');
+    return state.assetIndex.get(key) || state.assetIndexLower.get(key.toLowerCase()) || null;
+  }
+
   function topGroup(item) {
     const g = String(item.group || '').split('/')[0];
     return g || T('Без группы');
+  }
+
+  function packNameOf(group) {
+    const key = group && group !== T('Без группы') ? group : '.';
+    const override = state.assetPackOverrides && state.assetPackOverrides[key];
+    if (override && override.name) return override.name;
+    const pack = state.assetPacks && state.assetPacks[key];
+    return pack && pack.name ? pack.name : '';
+  }
+
+  function isHiddenAsset(item) {
+    return (state.assetHidden || []).includes(item.rel);
+  }
+
+  /** Смещение и размер набора: `.wonderdraft_symbols` + ручные правки. */
+  function packMetaOf(asset) {
+    if (!asset) return { offsetX: 0, offsetY: 0, sizeMul: 0 };
+    const keys = [asset.group, topGroup(asset), '.'].filter((key, i, all) => key && all.indexOf(key) === i);
+    let scan = {};
+    let over = {};
+    for (const key of keys) {
+      if (!over || !Object.keys(over).length) over = (state.assetPackOverrides && state.assetPackOverrides[key]) || {};
+      if (!scan || !Object.keys(scan).length) scan = (state.assetPacks && state.assetPacks[key]) || {};
+    }
+    return {
+      offsetX: Number(over.offsetX != null ? over.offsetX : scan.offsetX) || 0,
+      offsetY: Number(over.offsetY != null ? over.offsetY : scan.offsetY) || 0,
+      sizeMul: Number(over.sizeMul) || 0
+    };
+  }
+  function assetColumns() {
+    return state.assetTile === 's' ? 6 : state.assetTile === 'l' ? 2 : 4;
+  }
+
+  /** Множитель размера: свой у символа, поверх него — у набора. */
+  function assetSizeMulOf(asset) {
+    if (!asset) return 1;
+    const own = Number(state.assetSizeMul && state.assetSizeMul[asset.rel]) || 1;
+    const packMul = Number(packMetaOf(asset).sizeMul) || 1;
+    return Math.max(0.05, Math.min(8, own * packMul));
+  }
+
+  let assetMetaTimer = 0;
+  function saveAssetMetaSoon(changes) {
+    state.pendingAssetMeta = Object.assign({}, state.pendingAssetMeta || {}, changes);
+    if (assetMetaTimer) clearTimeout(assetMetaTimer);
+    assetMetaTimer = setTimeout(() => {
+      assetMetaTimer = 0;
+      const patch = state.pendingAssetMeta || {};
+      state.pendingAssetMeta = null;
+      window.api.setAssetMeta(patch).catch(() => {});
+    }, 400);
+  }
+
+  function touchRecent(rel) {
+    if (!rel) return;
+    const list = [rel, ...(state.assetRecent || []).filter((x) => x !== rel)].slice(0, 12);
+    state.assetRecent = list;
+    saveAssetMetaSoon({ recent: list });
+  }
+
+  function groupLabel(group) {
+    if (!group || group === T('Без группы')) return group || T('Без группы');
+    return packNameOf(group) || group.split('/').pop() || group;
   }
 
   function groupCounts() {
@@ -4959,71 +5613,150 @@
 
   function filteredAssets() {
     const q = state.assetQuery.trim().toLowerCase();
-    return state.assets.filter((item) => {
-      if (state.assetGroup === 'fav') {
-        if (!isFavorite(item)) return false;
-      } else if (state.assetGroup !== 'all' && topGroup(item) !== state.assetGroup) {
-        return false;
+    const group = state.assetGroup;
+    const usedRels = new Set(state.stamps.map((s) => s.rel));
+    const missingRels = new Set(state.stamps.filter((s) => s.missing || !s.img).map((s) => s.rel));
+    const list = state.assets.filter((item) => {
+      if (group === 'recent') {
+        if (!(state.assetRecent || []).includes(item.rel)) return false;
+      } else if (group === 'map') {
+        if (!usedRels.has(item.rel)) return false;
+      } else if (group === 'missing') {
+        if (!missingRels.has(item.rel)) return false;
+      } else if (group === 'hidden') {
+        if (!isHiddenAsset(item)) return false;
+      } else {
+        if (!state.assetShowHidden && isHiddenAsset(item)) return false;
+        if (group === 'fav') {
+          if (!isFavorite(item)) return false;
+        } else if (group !== 'all') {
+          if (group.includes('/')) {
+            if (String(item.group || '') !== group) return false;
+          } else if (topGroup(item) !== group) {
+            return false;
+          }
+        }
       }
       if (!q) return true;
-      return (item.name + ' ' + (item.group || '')).toLowerCase().includes(q);
+      const hay = `${item.name} ${item.group || ''} ${packNameOf(topGroup(item))}`.toLowerCase();
+      return hay.includes(q);
+    });
+    const by = state.assetSort || 'name';
+    if (by === 'date') {
+      list.sort((a, b) => (b.mtime || 0) - (a.mtime || 0) || a.name.localeCompare(b.name, 'ru'));
+    } else if (by === 'size') {
+      list.sort((a, b) => (b.size || 0) - (a.size || 0) || a.name.localeCompare(b.name, 'ru'));
+    } else {
+      list.sort((a, b) => a.name.localeCompare(b.name, 'ru') || a.rel.localeCompare(b.rel, 'ru'));
+    }
+    return list;
+  }
+
+  /** Какие символы сейчас на экране: их миниатюры не вытесняются. */
+  function retainVisibleThumbs() {
+    if (!assetThumbs) return;
+    const rels = [];
+    document.querySelectorAll('#asset-grid [data-rel], #browser-grid [data-rel]').forEach((node) => {
+      if (node.dataset && node.dataset.rel) rels.push(node.dataset.rel);
+    });
+    assetThumbs.retain(rels);
+  }
+
+  function onThumbReady(rel, url) {
+    const item = assetByRel(rel);
+    if (item) item.thumb = url || null;
+    document.querySelectorAll(`img[data-asset-thumb="${CSS.escape(rel)}"]`).forEach((img) => {
+      if (url) {
+        img.src = url;
+        img.classList.remove('broken');
+      } else {
+        img.classList.add('broken');
+      }
     });
   }
 
-  /** Группы = верхний уровень папок набора (mountains, trees, towns…). */
-  function renderAssetGroups() {
-    const box = el.assetGroups;
-    box.innerHTML = '';
-
-    const make = (key, label, count) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'asset-group' + (state.assetGroup === key ? ' active' : '');
-      b.title = key === 'fav' ? T('Избранные символы') : label;
-      b.textContent = `${label} ${count}`;
-      b.addEventListener('click', () => {
-        state.assetGroup = key;
-        refreshAssetUI();
-      });
-      return b;
-    };
-
-    box.appendChild(make('all', T('Все'), state.assets.length));
-    const favs = favoriteCount();
-    if (favs) box.appendChild(make('fav', '★', favs));
-    Array.from(groupCounts().keys())
-      .sort((a, b) => a.localeCompare(b, 'ru'))
-      .forEach((g) => box.appendChild(make(g, g, groupCounts().get(g))));
+  function requestThumb(item) {
+    if (!item) return;
+    if (item.thumb && !assetThumbs.has(item.rel)) item.thumb = null;
+    if (item.thumb) return;
+    const url = assetThumbs.get(item.rel);
+    if (url) item.thumb = url;
   }
 
-  async function loadAssets() {
-    const res = await window.api.listAssets();
-    state.assetsDir = res.dir;
-    const prevRel = state.selectedAsset ? state.selectedAsset.rel : null;
-    state.assets = res.items.map((it) => ({ ...it, img: null }));
-    // после перечитывания папки объекты новые — выбранный символ ищем по пути
-    state.selectedAsset = prevRel ? state.assets.find((a) => a.rel === prevRel) || null : null;
-    const dirName = String(res.dir).split(/[\\/]/).filter(Boolean).pop() || res.dir;
-    el.assetsDir.textContent = dirName;
-    el.assetsDir.title = res.dir;
-    refreshAssetUI();
+  function scheduleHover(item) {
+    if (!item || assetHoverRel === item.rel) return;
+    cancelHover();
+    assetHoverRel = item.rel;
+    assetHoverTimer = setTimeout(() => {
+      assetHoverTimer = 0;
+      ensureAssetImage(item);
+    }, 120);
+  }
 
-    for (const item of state.assets) {
-      const data = await window.api.readAsset(item.file);
-      if (!data.ok) continue;
-      const img = new Image();
-      img.onload = () => {
-        item.img = img;
-        const tile = el.assetGrid.querySelector(`[data-rel="${CSS.escape(item.rel)}"] img`);
-        if (tile) tile.src = data.dataUrl;
-        if (state.browserOpen) {
-          const big = el.browserGrid.querySelector(`[data-rel="${CSS.escape(item.rel)}"] img`);
-          if (big) big.src = data.dataUrl;
-        }
-        if (state.selectedAsset === item) drawScene();
-      };
-      img.src = data.dataUrl;
-    }
+  function cancelHover() {
+    if (assetHoverTimer) clearTimeout(assetHoverTimer);
+    assetHoverTimer = 0;
+    assetHoverRel = '';
+  }
+
+  /** Полная картинка для выбранного символа: грузится один раз, живёт в кэше. */
+  function ensureAssetImage(item) {
+    if (!item) return Promise.resolve(null);
+    if (item.img) return Promise.resolve(item.img);
+    ensureAssetCaches();
+    // Плитки подождут: выбранный символ важнее.
+    assetThumbs.pause();
+    return assetImages.get(item.rel)
+      .then((entry) => {
+        if (!entry) return null;
+        item.img = entry.img;
+        item.w = entry.w;
+        item.h = entry.h;
+        if (state.selectedAsset === item) updateHint();
+        if (state.selectedAsset === item || state.stamps.some((s) => s.rel === item.rel)) drawScene();
+        return entry.img;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (assetThumbs) assetThumbs.resume();
+      });
+  }
+
+  /** Загрузка набора картинок с ограничением параллельности: карта и экспорт. */
+  async function ensureAssetImages(rels) {
+    ensureAssetCaches();
+    const unique = Array.from(new Set((rels || []).filter(Boolean)));
+    const out = new Map();
+    let next = 0;
+    const worker = async () => {
+      while (next < unique.length) {
+        const rel = unique[next++];
+        const entry = await assetImages.get(rel).catch(() => null);
+        if (entry) out.set(rel, entry);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, unique.length) }, worker));
+    return out;
+  }
+
+  function selectAsset(item, closeBrowserAfter) {
+    if (!item) return;
+    state.pendingStamp = null;
+    state.selectedAsset = item;
+    setTool('stamp');
+    touchRecent(item.rel);
+    ensureAssetImage(item);
+    if (closeBrowserAfter) closeBrowser();
+    refreshAssetUI();
+    drawScene();
+    updateHint();
+  }
+
+  function selectAssetGroup(key) {
+    state.assetGroup = key;
+    el.assetGrid.scrollTop = 0;
+    el.browserGrid.scrollTop = 0;
+    refreshAssetUI();
   }
 
   function assetEmpty(text) {
@@ -5033,9 +5766,149 @@
     return empty;
   }
 
+  function gridSpacer(height) {
+    const spacer = document.createElement('div');
+    spacer.className = 'asset-spacer';
+    spacer.style.height = `${Math.max(0, Math.round(height))}px`;
+    return spacer;
+  }
+
+  /** Окно видимых строк для обеих сеток: только оно попадает в DOM. */
+  function gridWindow(container, count, columns, rowHeight) {
+    const rows = Math.max(1, Math.ceil(count / Math.max(1, columns)));
+    const viewport = container.clientHeight || 220;
+    // Высота строки могла измениться после измерения: старый scrollTop
+    // больше нового предела, и окно посчиталось бы пустым.
+    const maxScroll = Math.max(0, rows * rowHeight - viewport);
+    const scroll = Math.min(maxScroll, Math.max(0, container.scrollTop || 0));
+    const firstRow = Math.max(0, Math.floor(scroll / Math.max(1, rowHeight)) - 1);
+    const lastRow = Math.min(rows, firstRow + Math.ceil(viewport / Math.max(1, rowHeight)) + 2);
+    return {
+      first: firstRow * columns,
+      last: Math.min(count, lastRow * columns),
+      top: firstRow * rowHeight,
+      bottom: (rows - lastRow) * rowHeight
+    };
+  }
+
+  function bindAssetVirtualScroll() {
+    const onScroll = () => {
+      if (assetScrollRaf) return;
+      assetScrollRaf = requestAnimationFrame(() => {
+        assetScrollRaf = 0;
+        if (state.browserOpen) renderBrowserWindow();
+        renderAssetGrid();
+      });
+    };
+    el.assetGrid.addEventListener('scroll', onScroll, { passive: true });
+    el.browserGrid.addEventListener('scroll', onScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => {
+        browserLayout = { cols: 0, h: 0 };
+        renderAssetGrid();
+        if (state.browserOpen) renderBrowserWindow();
+      });
+      ro.observe(el.assetGrid);
+      ro.observe(el.browserGrid);
+    }
+  }
+
+
+  /** Группы = верхний уровень папок набора; имя набора — из `.wonderdraft_symbols`. */
+  function renderAssetGroups() {
+    const box = el.assetGroups;
+    box.innerHTML = '';
+
+    const make = (key, label, count) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'asset-group' + (state.assetGroup === key ? ' active' : '');
+      b.title = key === 'fav' ? T('Избранные символы') : (key === 'all' ? T('Все символы') : label);
+      b.textContent = `${label} ${count}`;
+      b.addEventListener('click', () => selectAssetGroup(key));
+      return b;
+    };
+
+    const allCount = state.assets.reduce((n, item) => n + (state.assetShowHidden || !isHiddenAsset(item) ? 1 : 0), 0);
+    box.appendChild(make('all', T('Все'), allCount));
+    const favs = favoriteCount();
+    if (favs) box.appendChild(make('fav', '★', favs));
+    const recent = (state.assetRecent || []).filter((rel) => assetByRel(rel)).length;
+    if (recent) box.appendChild(make('recent', T('Недавние'), recent));
+    const used = new Set(state.stamps.map((s) => s.rel));
+    if (used.size) box.appendChild(make('map', T('В карте'), used.size));
+    const hidden = state.assets.reduce((n, item) => n + (isHiddenAsset(item) ? 1 : 0), 0);
+    if (hidden) box.appendChild(make('hidden', T('Скрытые'), hidden));
+    const missing = new Set(state.stamps.filter((s) => s.missing).map((s) => s.rel)).size;
+    if (missing) box.appendChild(make('missing', T('Не найдены'), missing));
+    const counts = groupCounts();
+    Array.from(counts.keys())
+      .sort((a, b) => groupLabel(a).localeCompare(groupLabel(b), 'ru'))
+      .forEach((g) => box.appendChild(make(g, groupLabel(g), counts.get(g))));
+  }
+
+  async function loadAssets() {
+    ensureAssetCaches();
+    state.assetsLoaded = false;
+    let res;
+    try {
+      res = await window.api.scanAssets();
+    } catch {
+      return;
+    }
+    if (!res || !Array.isArray(res.items)) return;
+    state.assetsDir = res.dir;
+    state.assetPacks = res.packs && typeof res.packs === 'object' ? res.packs : {};
+    const prevRel = state.selectedAsset ? state.selectedAsset.rel : null;
+    state.assets = res.items.map((it) => ({ ...it, img: null, thumb: null }));
+    state.assetIndex = new Map(state.assets.map((it) => [it.rel, it]));
+    state.assetIndexLower = new Map(state.assets.map((it) => [it.rel.toLowerCase(), it]));
+    // после перечитывания папки объекты новые — выбранный символ ищем по пути
+    state.selectedAsset = prevRel ? assetByRel(prevRel) : null;
+    const dirName = String(res.dir).split(/[\\/]/).filter(Boolean).pop() || res.dir;
+    el.assetsDir.textContent = dirName;
+    el.assetsDir.title = res.dir;
+    // старые object URL миниатюр больше не нужны; полные картинки на карте
+    // не трогаем — ими владеют поставленные символы.
+    assetThumbs.clear();
+    refreshAssetUI();
+    state.assetsLoaded = true;
+    if (state.assetSort !== 'name') {
+      loadAssetInfo().then(() => refreshAssetUI()).catch(() => {});
+    }
+    if (state.selectedAsset) ensureAssetImage(state.selectedAsset);
+  }
+
+  function assetTile(item) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'asset-tile' + (state.selectedAsset === item ? ' active' : '');
+    tile.dataset.rel = item.rel;
+    tile.title = item.group ? `${groupLabel(topGroup(item))} / ${item.name}` : item.name;
+    const img = document.createElement('img');
+    img.alt = item.name;
+    img.dataset.assetThumb = item.rel;
+    if (item.thumb) img.src = item.thumb;
+    img.addEventListener('error', () => img.classList.add('broken'));
+    tile.appendChild(img);
+    if (isFavorite(item)) {
+      const star = document.createElement('span');
+      star.className = 'tile-fav';
+      star.textContent = '★';
+      tile.appendChild(star);
+    }
+    tile.addEventListener('click', () => selectAsset(item, false));
+    tile.addEventListener('pointerenter', () => scheduleHover(item));
+    tile.addEventListener('pointerleave', cancelHover);
+    tile.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      openAssetMenu(item, ev.clientX, ev.clientY);
+    });
+    return tile;
+  }
+
   function renderAssetGrid() {
     const grid = el.assetGrid;
-    grid.innerHTML = '';
     const list = filteredAssets();
     const filtering = state.assetGroup !== 'all' || state.assetQuery.trim() !== '';
     el.assetsCount.textContent = state.assets.length
@@ -5043,40 +5916,34 @@
       : T('пусто');
 
     if (!state.assets.length) {
-      grid.appendChild(assetEmpty(T('Положите PNG в папку символов (ссылка выше) или укажите свою кнопкой «Сменить папку» — горы, деревья, города.')));
+      grid.replaceChildren(assetEmpty(T('Положите PNG в папку символов (ссылка выше) или укажите свою кнопкой «Сменить папку» — горы, деревья, города.')));
+      if (assetThumbs) assetThumbs.retain([]);
       return;
     }
     if (!list.length) {
-      grid.appendChild(assetEmpty(state.assetGroup === 'fav'
+      grid.replaceChildren(assetEmpty(state.assetGroup === 'fav'
         ? T('В избранном пусто — отметьте звёздочкой символы в окне «Все символы».')
         : T('Ничего не найдено — измените запрос или группу.')));
+      if (assetThumbs) assetThumbs.retain([]);
       return;
     }
 
-    for (const item of list) {
-      const tile = document.createElement('button');
-      tile.type = 'button';
-      tile.className = 'asset-tile' + (state.selectedAsset === item ? ' active' : '');
-      tile.dataset.rel = item.rel;
-      tile.title = item.group ? `${item.group} / ${item.name}` : item.name;
-      const img = document.createElement('img');
-      img.alt = item.name;
-      if (item.img) img.src = item.img.src;
-      tile.appendChild(img);
-      if (isFavorite(item)) {
-        const star = document.createElement('span');
-        star.className = 'tile-fav';
-        star.textContent = '★';
-        tile.appendChild(star);
-      }
-      tile.addEventListener('click', () => {
-        state.selectedAsset = item;
-        setTool('stamp');
-        renderAssetGrid();
-        drawScene();
-      });
-      grid.appendChild(tile);
-    }
+    const gap = 6;
+    const cols = assetColumns();
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    const width = Math.max(120, grid.clientWidth || 220);
+    const cell = (width - gap * (cols - 1)) / cols;
+    const rowHeight = Math.max(20, cell + gap);
+    const win = gridWindow(grid, list.length, cols, rowHeight);
+    const frag = document.createDocumentFragment();
+    if (win.top > 0) frag.appendChild(gridSpacer(win.top));
+    for (let i = win.first; i < win.last; i++) frag.appendChild(assetTile(list[i]));
+    if (win.bottom > 0) frag.appendChild(gridSpacer(win.bottom));
+    grid.replaceChildren(frag);
+
+    const visible = list.slice(win.first, win.last);
+    visible.forEach(requestThumb);
+    retainVisibleThumbs();
   }
 
   /** Большое окно со всеми символами: крупные плитки, группы, избранное. */
@@ -5103,7 +5970,7 @@
     }
 
     el.browserGroups.innerHTML = '';
-    const nav = (key, label, count) => {
+    const nav = (key, label, count, parent) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.group = key;
@@ -5113,91 +5980,172 @@
       const num = document.createElement('b');
       num.textContent = String(count);
       b.append(name, num);
-      b.addEventListener('click', () => {
-        state.assetGroup = key;
-        refreshAssetUI();
-      });
-      el.browserGroups.appendChild(b);
+      b.addEventListener('click', () => selectAssetGroup(key));
+      (parent || el.browserGroups).appendChild(b);
+      return b;
     };
-    nav('all', T('Все символы'), state.assets.length);
+    nav('all', T('Все символы'), state.assets.reduce((n, item) => n + (state.assetShowHidden || !isHiddenAsset(item) ? 1 : 0), 0));
     nav('fav', T('★ Избранное'), favoriteCount());
+    const recent = (state.assetRecent || []).filter((rel) => assetByRel(rel)).length;
+    if (recent) nav('recent', T('Недавние'), recent);
+    const used = new Set(state.stamps.map((s) => s.rel));
+    if (used.size) nav('map', T('В карте'), used.size);
+    const hidden = state.assets.reduce((n, item) => n + (isHiddenAsset(item) ? 1 : 0), 0);
+    if (hidden) nav('hidden', T('Скрытые'), hidden);
+    const missing = new Set(state.stamps.filter((s) => s.missing).map((s) => s.rel)).size;
+    if (missing) nav('missing', T('Не найдены'), missing);
 
     const caption = document.createElement('div');
     caption.className = 'browser-nav-caption';
     caption.textContent = T('Папки набора');
     el.browserGroups.appendChild(caption);
 
-    Array.from(groupCounts().keys())
-      .sort((a, b) => a.localeCompare(b, 'ru'))
-      .forEach((g) => nav(g, g, groupCounts().get(g)));
+    const counts = groupCounts();
+    const subs = new Map();
+    for (const item of state.assets) {
+      const top = topGroup(item);
+      if (!subs.has(top)) subs.set(top, new Map());
+      const m = subs.get(top);
+      const full = String(item.group || '');
+      m.set(full, (m.get(full) || 0) + 1);
+    }
+    Array.from(counts.keys())
+      .sort((a, b) => groupLabel(a).localeCompare(groupLabel(b), 'ru'))
+      .forEach((g) => {
+        nav(g, groupLabel(g), counts.get(g));
+        const inner = Array.from((subs.get(g) || new Map()).keys()).filter((full) => full && full !== g);
+        if (inner.length > 1) {
+          const details = document.createElement('details');
+          details.className = 'browser-sub';
+          const summary = document.createElement('summary');
+          summary.textContent = T('Подпапки');
+          details.appendChild(summary);
+          inner
+            .sort((a, b) => groupLabel(a).localeCompare(groupLabel(b), 'ru'))
+            .forEach((full) => nav(full, groupLabel(full), subs.get(g).get(full), details));
+          details.open = inner.includes(state.assetGroup);
+          el.browserGroups.appendChild(details);
+        }
+      });
 
+    renderBrowserWindow();
+  }
+
+  function spriteCell(item) {
+    const cell = document.createElement('div');
+    cell.className = 'sprite-cell';
+
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.dataset.rel = item.rel;
+    tile.className = 'sprite-tile' + (state.selectedAsset === item ? ' active' : '');
+    tile.title = `${item.group ? `${groupLabel(topGroup(item))} / ` : ''}${item.name} — клик, чтобы выбрать`;
+
+    const thumb = document.createElement('span');
+    thumb.className = 'sprite-thumb';
+    const img = document.createElement('img');
+    img.alt = item.name;
+    img.loading = 'lazy';
+    img.dataset.assetThumb = item.rel;
+    if (item.thumb) img.src = item.thumb;
+    img.addEventListener('error', () => img.classList.add('broken'));
+    thumb.appendChild(img);
+
+    const caption = document.createElement('span');
+    caption.className = 'sprite-name';
+    // подчёркивания в именах файлов мешают переносу — показываем их пробелами
+    caption.textContent = item.name.replace(/_/g, ' ');
+
+    tile.append(thumb, caption);
+    tile.addEventListener('click', () => selectAsset(item, true));
+    tile.addEventListener('pointerenter', () => scheduleHover(item));
+    tile.addEventListener('pointerleave', cancelHover);
+    tile.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      openAssetMenu(item, ev.clientX, ev.clientY);
+    });
+
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'sprite-star';
+    star.dataset.rel = item.rel;
+    star.textContent = '★';
+    star.title = isFavorite(item) ? T('Убрать из избранного') : T('В избранное');
+    star.setAttribute('aria-pressed', String(isFavorite(item)));
+    star.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleFavorite(item);
+    });
+
+    cell.append(tile, star);
+    if (state.selectedAsset === item) {
+      const mark = document.createElement('span');
+      mark.className = 'sprite-check';
+      mark.textContent = '✓';
+      mark.title = T('Сейчас выбран');
+      cell.appendChild(mark);
+    }
+    return cell;
+  }
+
+  /** Видимая часть большого окна: высота строки измеряется один раз на ширину. */
+  function renderBrowserWindow() {
+    if (!state.browserOpen) return;
     const grid = el.browserGrid;
-    grid.innerHTML = '';
+    const list = filteredAssets();
     if (!state.assets.length) {
-      grid.appendChild(assetEmpty(T('Папка символов пуста — добавьте PNG и обновите папку.')));
+      grid.replaceChildren(assetEmpty(T('Папка символов пуста — добавьте PNG и обновите папку.')));
       return;
     }
     if (!list.length) {
-      grid.appendChild(assetEmpty(state.assetGroup === 'fav'
+      grid.replaceChildren(assetEmpty(state.assetGroup === 'fav'
         ? T('В избранном пока пусто: наведите на символ и нажмите ★.')
         : T('Ничего не найдено — измените запрос или группу.')));
       return;
     }
 
-    for (const item of list) {
-      const cell = document.createElement('div');
-      cell.className = 'sprite-cell';
+    const gap = 10;
+    const minCell = 92;
+    const width = Math.max(200, (grid.clientWidth || 900) - 28);
+    const cols = Math.max(1, Math.floor((width + gap) / (minCell + gap)));
+    const cell = (width - gap * (cols - 1)) / cols;
+    const estimate = Math.max(70, Math.round(cell + 52));
+    const rowHeight = browserLayout.cols === cols && browserLayout.h ? browserLayout.h : estimate;
+    const win = gridWindow(grid, list.length, cols, rowHeight);
+    const frag = document.createDocumentFragment();
+    if (win.top > 0) frag.appendChild(gridSpacer(win.top));
+    for (let i = win.first; i < win.last; i++) frag.appendChild(spriteCell(list[i]));
+    if (win.bottom > 0) frag.appendChild(gridSpacer(win.bottom));
+    grid.replaceChildren(frag);
 
-      const tile = document.createElement('button');
-      tile.type = 'button';
-      tile.dataset.rel = item.rel;
-      const active = state.selectedAsset === item;
-      tile.className = 'sprite-tile' + (active ? ' active' : '');
-      tile.title = `${item.group ? `${item.group} / ` : ''}${item.name} — клик, чтобы выбрать`;
+    const visible = list.slice(win.first, win.last);
+    visible.forEach(requestThumb);
+    retainVisibleThumbs();
 
-      const thumb = document.createElement('span');
-      thumb.className = 'sprite-thumb';
-      const img = document.createElement('img');
-      img.alt = item.name;
-      img.loading = 'lazy';
-      if (item.img) img.src = item.img.src;
-      thumb.appendChild(img);
-
-      const caption = document.createElement('span');
-      caption.className = 'sprite-name';
-      // подчёркивания в именах файлов мешают переносу — показываем их пробелами
-      caption.textContent = item.name.replace(/_/g, ' ');
-
-      tile.append(thumb, caption);
-      tile.addEventListener('click', () => {
-        state.selectedAsset = item;
-        setTool('stamp');
-        renderAssetGrid();
-        closeBrowser();
-      });
-
-      const star = document.createElement('button');
-      star.type = 'button';
-      star.className = 'sprite-star';
-      star.dataset.rel = item.rel;
-      star.textContent = '★';
-      star.title = isFavorite(item) ? T('Убрать из избранного') : T('В избранное');
-      star.setAttribute('aria-pressed', String(isFavorite(item)));
-      star.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        toggleFavorite(item);
-      });
-
-      cell.append(tile, star);
-      if (active) {
-        const mark = document.createElement('span');
-        mark.className = 'sprite-check';
-        mark.textContent = '✓';
-        mark.title = T('Сейчас выбран');
-        cell.appendChild(mark);
+    // Первая отрисовка идёт с оценкой высоты; после измерения повторяем окно,
+    // иначе прокрутка «прыгает» на несколько строк.
+    const first = grid.querySelector('.sprite-cell');
+    if (first) {
+      const measured = Math.round(first.getBoundingClientRect().height);
+      if (measured > 20 && (browserLayout.cols !== cols || Math.abs((browserLayout.h || 0) - measured) > 2)) {
+        browserLayout = { cols, h: measured };
+        requestAnimationFrame(() => {
+          if (state.browserOpen) renderBrowserWindow();
+        });
       }
-      grid.appendChild(cell);
     }
+  }
+
+  function scrollBrowserToSelected() {
+    const selected = state.selectedAsset;
+    if (!selected) return;
+    const list = filteredAssets();
+    const index = list.indexOf(selected);
+    if (index < 0) return;
+    const cols = browserLayout.cols || 4;
+    const rowHeight = browserLayout.h || 130;
+    el.browserGrid.scrollTop = Math.max(0, Math.floor(index / cols) * rowHeight - el.browserGrid.clientHeight / 2 + rowHeight / 2);
+    renderBrowserWindow();
   }
 
   function refreshAssetUI() {
@@ -5220,8 +6168,11 @@
     el.symbolsBrowser.hidden = false;
     el.browserSearch.value = state.assetQuery;
     refreshAssetUI();
-    const active = el.browserGrid.querySelector('.sprite-tile.active');
-    if (active) active.scrollIntoView({ block: 'center' });
+    // Окно виртуализировано: узла выбранного символа может ещё не быть,
+    // поэтому прыгаем по номеру строки, а не через scrollIntoView.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (state.browserOpen) scrollBrowserToSelected();
+    }));
     el.browserSearch.focus();
     el.browserSearch.select();
   }
@@ -5253,18 +6204,16 @@
       }
     }
 
-    if (state.browserOpen) {
-      if (state.assetGroup === 'fav') {
-        renderBrowser();
-      } else {
-        const star = el.browserGrid.querySelector(`.sprite-star[data-rel="${CSS.escape(item.rel)}"]`);
-        if (star) {
-          star.setAttribute('aria-pressed', String(added));
-          star.title = added ? T('Убрать из избранного') : T('В избранное');
-        }
-        const navCount = el.browserGroups.querySelector('.browser-group[data-group="fav"] b');
-        if (navCount) navCount.textContent = String(favoriteCount());
+    if (['fav', 'recent', 'map', 'missing', 'hidden'].includes(state.assetGroup)) {
+      refreshAssetUI();
+    } else if (state.browserOpen) {
+      const star = el.browserGrid.querySelector(`.sprite-star[data-rel="${CSS.escape(item.rel)}"]`);
+      if (star) {
+        star.setAttribute('aria-pressed', String(added));
+        star.title = added ? T('Убрать из избранного') : T('В избранное');
       }
+      const navCount = el.browserGroups.querySelector('.browser-group[data-group="fav"] b');
+      if (navCount) navCount.textContent = String(favoriteCount());
     }
 
     try {
@@ -5276,13 +6225,512 @@
 
   async function loadFavorites() {
     try {
-      const list = await window.api.getFavorites();
-      state.favorites = Array.isArray(list) ? list : [];
+      const meta = await window.api.getAssetMeta();
+      state.favorites = Array.isArray(meta.favorites) ? meta.favorites : [];
+      state.assetHidden = Array.isArray(meta.hidden) ? meta.hidden : [];
+      state.assetRecent = Array.isArray(meta.recent) ? meta.recent : [];
+      state.assetSizeMul = meta.sizeMul && typeof meta.sizeMul === 'object' ? meta.sizeMul : {};
+      state.assetPackOverrides = meta.packs && typeof meta.packs === 'object' ? meta.packs : {};
     } catch {
-      state.favorites = [];
+      try {
+        const list = await window.api.getFavorites();
+        state.favorites = Array.isArray(list) ? list : [];
+      } catch {
+        state.favorites = [];
+      }
     }
     refreshAssetUI();
   }
+
+  let assetSettingsTimer = 0;
+
+  function assetSettingsSnapshot() {
+    return {
+      tile: state.assetTile,
+      sort: state.assetSort,
+      autoRefresh: !!state.assetAutoRefresh,
+      showHidden: !!state.assetShowHidden,
+      cacheMB: Number(state.assetCacheMB) || 256
+    };
+  }
+
+  function syncAssetSettingsUI() {
+    if (el.assetTileSize) el.assetTileSize.value = state.assetTile || 'm';
+    if (el.assetShowHidden) el.assetShowHidden.checked = !!state.assetShowHidden;
+    if (el.assetAutoRefresh) el.assetAutoRefresh.checked = state.assetAutoRefresh !== false;
+    if (el.assetCacheMB) el.assetCacheMB.value = String(state.assetCacheMB || 256);
+    if (el.browserSort) el.browserSort.value = state.assetSort || 'name';
+  }
+
+  function saveAssetSettingsSoon() {
+    if (assetSettingsTimer) clearTimeout(assetSettingsTimer);
+    assetSettingsTimer = setTimeout(() => {
+      assetSettingsTimer = 0;
+      window.api.setAssetSettings(assetSettingsSnapshot()).catch(() => {});
+    }, 300);
+  }
+
+  async function loadAssetSettings() {
+    let src = {};
+    try { src = await window.api.getAssetSettings(); } catch { src = {}; }
+    state.assetTile = ['s', 'm', 'l'].includes(src.tile) ? src.tile : 'm';
+    state.assetSort = ['name', 'date', 'size'].includes(src.sort) ? src.sort : 'name';
+    state.assetAutoRefresh = src.autoRefresh !== false;
+    state.assetShowHidden = Boolean(src.showHidden);
+    state.assetCacheMB = Number(src.cacheMB) || 256;
+    syncAssetSettingsUI();
+    refreshAssetUI();
+    refreshAssetCacheInfo();
+  }
+
+  async function refreshAssetCacheInfo() {
+    if (!el.assetCacheInfo) return;
+    try {
+      const stats = await window.api.assetCacheStats();
+      el.assetCacheInfo.textContent = T('Кэш миниатюр: {mb} МБ из {limit}', {
+        mb: stats.mb, limit: stats.limitMb
+      });
+    } catch {
+      el.assetCacheInfo.textContent = T('Кэш миниатюр: —');
+    }
+  }
+
+  async function clearAssetCache() {
+    try {
+      const res = await window.api.assetThumbClear();
+      if (assetThumbs) assetThumbs.clear();
+      await refreshAssetCacheInfo();
+      refreshAssetUI();
+      el.statusHint.textContent = T('Кэш миниатюр очищен: {mb} МБ', { mb: res.freedMB || 0 });
+      setTimeout(() => updateHint(), 3000);
+    } catch { /* кэш — производное */ }
+  }
+
+  async function checkAssetLibrary() {
+    try {
+      const info = await window.api.assetInfo(state.assets.map((item) => item.rel));
+      const broken = [];
+      const empty = [];
+      const byName = new Map();
+      for (const row of info || []) {
+        if (!row.ok) broken.push(row.rel);
+        else if (!row.size) empty.push(row.rel);
+      }
+      for (const item of state.assets) {
+        byName.set(item.name, (byName.get(item.name) || 0) + 1);
+      }
+      const duplicates = Array.from(byName.values()).filter((n) => n > 1).length;
+      const parts = [
+        T('проверено: {n}', { n: state.assets.length }),
+        T('битых: {n}', { n: broken.length }),
+        T('пустых: {n}', { n: empty.length }),
+        T('имён-дублей: {n}', { n: duplicates })
+      ];
+      el.statusHint.textContent = T('Библиотека: {text}', { text: parts.join(' · ') });
+      if (broken.length) console.warn('[assets] битые файлы:', broken.slice(0, 50));
+      setTimeout(() => updateHint(), 8000);
+    } catch (err) {
+      el.statusHint.textContent = T('Не удалось проверить библиотеку');
+      setTimeout(() => updateHint(), 4000);
+    }
+  }
+
+
+
+  let assetNoticeEl = null;
+  let assetNoticeTimer = 0;
+
+  function hideAssetNotice() {
+    if (assetNoticeTimer) clearTimeout(assetNoticeTimer);
+    assetNoticeTimer = 0;
+    if (assetNoticeEl) assetNoticeEl.hidden = true;
+  }
+
+  /** Немодальное уведомление о пропавших символах: видно, пока не закроют. */
+  function showAssetNotice(text, detail) {
+    if (!assetNoticeEl) {
+      const box = document.createElement('div');
+      box.id = 'asset-notice';
+      box.className = 'asset-notice';
+      const label = document.createElement('span');
+      label.className = 'asset-notice-text';
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'btn btn-ghost';
+      pick.textContent = T('Указать папку');
+      pick.addEventListener('click', async () => {
+        hideAssetNotice();
+        try {
+          const res = await window.api.chooseAssets();
+          if (res && res.ok) {
+            assetsReady = loadFavorites().then(() => loadAssets());
+          }
+        } catch { /* папка не выбрана */ }
+      });
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'icon-btn';
+      close.textContent = '✕';
+      close.title = T('Закрыть');
+      close.addEventListener('click', hideAssetNotice);
+      box.append(label, pick, close);
+      document.body.appendChild(box);
+      assetNoticeEl = box;
+    }
+    assetNoticeEl.querySelector('.asset-notice-text').textContent = text;
+    assetNoticeEl.title = detail || '';
+    assetNoticeEl.hidden = false;
+    if (assetNoticeTimer) clearTimeout(assetNoticeTimer);
+    assetNoticeTimer = setTimeout(hideAssetNotice, 30000);
+  }
+
+
+  // --------------------------------------------------------- метаданные и меню
+  let assetInfoPromise = null;
+  let assetMenuEl = null;
+
+  async function loadAssetInfo() {
+    if (assetInfoPromise) return assetInfoPromise;
+    assetInfoPromise = (async () => {
+      const rels = state.assets.map((item) => item.rel);
+      if (!rels.length) return;
+      const info = await window.api.assetInfo(rels);
+      const by = new Map((info || []).map((it) => [it.rel, it]));
+      for (const item of state.assets) {
+        const row = by.get(item.rel);
+        if (!row || !row.ok) continue;
+        item.size = row.size;
+        item.mtime = row.mtime;
+        if (row.w) item.w = row.w;
+        if (row.h) item.h = row.h;
+      }
+    })().finally(() => { assetInfoPromise = null; });
+    return assetInfoPromise;
+  }
+
+  async function setAssetSort(value) {
+    state.assetSort = ['name', 'date', 'size'].includes(value) ? value : 'name';
+    saveAssetSettingsSoon();
+    if (state.assetSort !== 'name') await loadAssetInfo();
+    el.browserGrid.scrollTop = 0;
+    refreshAssetUI();
+  }
+
+  function currentGroupPath() {
+    const g = state.assetGroup;
+    if (!g || ['all', 'fav', 'recent', 'map', 'hidden', 'missing'].includes(g)) return '';
+    return g === T('Без группы') ? '' : g;
+  }
+
+  async function afterImport(res) {
+    await loadAssets();
+    if (res && res.added) {
+      el.statusHint.textContent = T('Добавлено символов: {n}', { n: res.added });
+      setTimeout(() => updateHint(), 4000);
+    }
+    if (res && res.errors && res.errors.length) {
+      alert(T('Не удалось добавить {n} файл(ов): {error}', {
+        n: res.errors.length,
+        error: res.errors[0].error || ''
+      }));
+    }
+  }
+
+  async function importAssetsDialog() {
+    try {
+      const res = await window.api.importAssetsDialog();
+      if (res && res.ok) await afterImport(res);
+    } catch (err) {
+      alert(T('Не удалось добавить символы:') + ' ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  async function importAssetPaths(paths) {
+    if (!paths || !paths.length) return;
+    const res = await window.api.importAssets({ paths, group: currentGroupPath() });
+    await afterImport(res);
+  }
+
+  function bindAssetExtras() {
+    if (el.assetTileSize) {
+      el.assetTileSize.addEventListener('change', () => {
+        state.assetTile = ['s', 'm', 'l'].includes(el.assetTileSize.value) ? el.assetTileSize.value : 'm';
+        saveAssetSettingsSoon();
+        refreshAssetUI();
+      });
+    }
+    if (el.assetShowHidden) {
+      el.assetShowHidden.addEventListener('change', () => {
+        state.assetShowHidden = el.assetShowHidden.checked;
+        saveAssetSettingsSoon();
+        refreshAssetUI();
+      });
+    }
+    if (el.assetAutoRefresh) {
+      el.assetAutoRefresh.addEventListener('change', () => {
+        state.assetAutoRefresh = el.assetAutoRefresh.checked;
+        saveAssetSettingsSoon();
+      });
+    }
+    if (el.assetCacheMB) {
+      el.assetCacheMB.addEventListener('change', () => {
+        const n = Number(el.assetCacheMB.value);
+        state.assetCacheMB = Number.isFinite(n) ? Math.max(64, Math.min(2048, Math.round(n))) : 256;
+        el.assetCacheMB.value = String(state.assetCacheMB);
+        saveAssetSettingsSoon();
+        refreshAssetCacheInfo();
+      });
+    }
+    if (el.assetCacheClear) el.assetCacheClear.addEventListener('click', clearAssetCache);
+    if (el.assetCheck) el.assetCheck.addEventListener('click', checkAssetLibrary);
+    if (el.assetSettings) {
+      el.assetSettings.addEventListener('toggle', () => {
+        if (el.assetSettings.open) refreshAssetCacheInfo();
+      });
+    }
+    if (el.browserSort) {
+      el.browserSort.value = state.assetSort || 'name';
+      el.browserSort.addEventListener('change', () => setAssetSort(el.browserSort.value));
+    }
+    for (const target of [el.assetGrid, el.browserGrid]) {
+      target.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        target.classList.add('drop');
+      });
+      target.addEventListener('dragleave', () => target.classList.remove('drop'));
+      target.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        target.classList.remove('drop');
+        const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
+        const paths = [];
+        for (const file of files) {
+          try {
+            const path = window.api.filePath(file);
+            if (path) paths.push(path);
+          } catch { /* не файл с диска */ }
+        }
+        if (paths.length) await importAssetPaths(paths);
+      });
+      target.addEventListener('scroll', closeAssetMenu, { passive: true });
+    }
+    document.addEventListener('pointerdown', (ev) => {
+      if (assetMenuEl && !assetMenuEl.contains(ev.target)) closeAssetMenu();
+    }, true);
+    window.addEventListener('blur', closeAssetMenu);
+    // На Linux recursive watch может быть недоступен — подстраховываемся
+    // перечитыванием при возврате в окно (не чаще раза в 5 секунд).
+    if (/Linux/i.test(String(navigator.platform || ''))) {
+      let lastFocusReload = 0;
+      window.addEventListener('focus', () => {
+        if (state.assetAutoRefresh === false) return;
+        const now = Date.now();
+        if (now - lastFocusReload < 5000) return;
+        lastFocusReload = now;
+        scheduleAssetReload();
+      });
+    }
+  }
+
+  function closeAssetMenu() {
+    if (!assetMenuEl) return;
+    assetMenuEl.remove();
+    assetMenuEl = null;
+  }
+
+  function menuButton(label, action, danger) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (danger) b.className = 'danger';
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      closeAssetMenu();
+      action();
+    });
+    return b;
+  }
+
+  function openAssetMenu(item, x, y) {
+    closeAssetMenu();
+    const menu = document.createElement('div');
+    menu.className = 'asset-menu';
+    const fav = isFavorite(item);
+    menu.append(
+      menuButton(fav ? T('Убрать из избранного') : T('В избранное'), () => toggleFavorite(item)),
+      menuButton(isHiddenAsset(item) ? T('Показать в библиотеке') : T('Скрыть из библиотеки'), () => toggleHiddenAsset(item)),
+      menuButton(T('Нормализовать размер'), () => normalizeAssetSize(item)),
+      menuButton(T('Свой размер…'), () => promptAssetSize(item)),
+      menuButton(T('Смещение набора по Y…'), () => promptPackOffset(item)),
+      menuButton(T('Размер набора…'), () => promptPackSize(item))
+    );
+    const sep = document.createElement('div');
+    sep.className = 'asset-menu-sep';
+    menu.append(sep,
+      menuButton(T('Переименовать…'), () => renameAssetUI(item)),
+      menuButton(T('Удалить в корзину…'), () => deleteAssetUI(item), true),
+      menuButton(T('Открыть в проводнике'), () => window.api.revealAsset(item.rel))
+    );
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - rect.height - 8))}px`;
+    assetMenuEl = menu;
+  }
+
+  function toggleHiddenAsset(item) {
+    const list = (state.assetHidden || []).slice();
+    const i = list.indexOf(item.rel);
+    if (i < 0) list.push(item.rel);
+    else list.splice(i, 1);
+    state.assetHidden = list;
+    saveAssetMetaSoon({ hidden: list });
+    refreshAssetUI();
+  }
+
+  async function normalizeAssetSize(item) {
+    await ensureAssetImage(item);
+    const w = Number(item.w) || 0;
+    if (!w) return;
+    const mul = Math.round((220 / w) * 1000) / 1000;
+    state.assetSizeMul = Object.assign({}, state.assetSizeMul, { [item.rel]: Math.max(0.05, Math.min(8, mul)) });
+    saveAssetMetaSoon({ sizeMul: state.assetSizeMul });
+    refreshAssetUI();
+  }
+
+  /** Ввод строки: window.prompt в Electron выбрасывает исключение. */
+  function askText(title, value) {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'ask-overlay';
+      const card = document.createElement('div');
+      card.className = 'ask-card';
+      const label = document.createElement('div');
+      label.className = 'ask-title';
+      label.textContent = title;
+      const input = document.createElement('input');
+      input.className = 'text-input';
+      input.type = 'text';
+      input.value = value == null ? '' : String(value);
+      const row = document.createElement('div');
+      row.className = 'ask-actions';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn btn-ghost';
+      cancel.textContent = T('Отмена');
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'btn';
+      ok.textContent = T('OK');
+      row.append(cancel, ok);
+      card.append(label, input, row);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+      const finish = (result) => {
+        overlay.remove();
+        document.removeEventListener('keydown', onKey, true);
+        resolve(result);
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          finish(null);
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          finish(input.value);
+        }
+      };
+      ok.addEventListener('click', () => finish(input.value));
+      cancel.addEventListener('click', () => finish(null));
+      overlay.addEventListener('pointerdown', (ev) => {
+        if (ev.target === overlay) finish(null);
+      });
+      document.addEventListener('keydown', onKey, true);
+      input.focus();
+      input.select();
+    });
+  }
+
+
+  async function promptAssetSize(item) {
+    const current = Number(state.assetSizeMul[item.rel]) || 1;
+    const raw = await askText(T('Множитель размера (0.05–8). 1 — как в ползунке «Размер символа».'), String(current));
+    if (raw == null) return;
+    const mul = Number(String(raw).replace(',', '.').trim());
+    if (!Number.isFinite(mul) || mul < 0.05 || mul > 8) return;
+    state.assetSizeMul = Object.assign({}, state.assetSizeMul, { [item.rel]: Math.round(mul * 1000) / 1000 });
+    saveAssetMetaSoon({ sizeMul: state.assetSizeMul });
+    refreshAssetUI();
+  }
+
+  function setPackMeta(item, patch) {
+    const group = String(item.group || '.');
+    const current = Object.assign({}, (state.assetPackOverrides && state.assetPackOverrides[group]) || {});
+    Object.assign(current, patch);
+    state.assetPackOverrides = Object.assign({}, state.assetPackOverrides, { [group]: current });
+    saveAssetMetaSoon({ packs: state.assetPackOverrides });
+    refreshAssetUI();
+  }
+
+  async function promptPackOffset(item) {
+    const current = packMetaOf(item).offsetY;
+    const raw = await askText(T('Смещение набора по Y в пикселях спрайта (минус — вверх).'), String(current));
+    if (raw == null) return;
+    const value = Number(String(raw).replace(',', '.').trim());
+    if (!Number.isFinite(value) || value < -1000 || value > 1000) return;
+    setPackMeta(item, { offsetY: Math.round(value) });
+  }
+
+  async function promptPackSize(item) {
+    const current = Number(packMetaOf(item).sizeMul) || 1;
+    const raw = await askText(T('Множитель размера набора (0.05–8).'), String(current));
+    if (raw == null) return;
+    const value = Number(String(raw).replace(',', '.').trim());
+    if (!Number.isFinite(value) || value < 0.05 || value > 8) return;
+    setPackMeta(item, { sizeMul: Math.round(value * 1000) / 1000 });
+  }
+
+  async function renameAssetUI(item) {
+    const raw = await askText(T('Новое имя символа'), item.name);
+    if (raw == null) return;
+    const name = String(raw).trim();
+    if (!name) return;
+    const res = await window.api.renameAsset(item.rel, name);
+    if (!res || !res.ok) {
+      alert((res && res.error) || T('Не удалось переименовать символ'));
+      return;
+    }
+    const nextRel = res.rel;
+    const nextName = nextRel.slice(nextRel.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+    for (const s of state.stamps) {
+      if (s.rel !== item.rel) continue;
+      s.rel = nextRel;
+      s.name = nextName;
+    }
+    await loadFavorites();
+    await loadAssets();
+    const found = assetByRel(nextRel);
+    if (found) selectAsset(found, false);
+    setDirty(true);
+  }
+
+  async function deleteAssetUI(item) {
+    const used = state.stamps.filter((s) => s.rel === item.rel).length;
+    const message = used
+      ? T('Удалить «{name}» в корзину? В этой карте он стоит {n} раз(а) и станет пропавшим.', { name: item.name, n: used })
+      : T('Удалить «{name}» в корзину?', { name: item.name });
+    if (!confirm(message)) return;
+    const res = await window.api.deleteAsset(item.rel);
+    if (!res || !res.ok) {
+      alert((res && res.error) || T('Не удалось удалить символ'));
+      return;
+    }
+    for (const s of state.stamps) {
+      if (s.rel === item.rel) s.missing = true;
+    }
+    await loadFavorites();
+    await loadAssets();
+    drawScene();
+  }
+
 
   // ------------------------------------------------------------- оформление
   //
@@ -6596,6 +8044,10 @@
   }
 
   function openCustomize() {
+    if (state.chunkProject) {
+      alert(T('Оформление проекта пока не сохраняется: бета правит только маску.'));
+      return;
+    }
     if (state.customizeOpen) return;
     if (state.settingsOpen) closeSettings();
     if (state.visibilityOpen) closeVisibilityPanel();
@@ -7089,6 +8541,9 @@
       case 'tools':
         await loadTools();
         break;
+      case 'assets':
+        await loadAssetSettings();
+        break;
       case 'theme':
         await reloadThemePrefs();
         break;
@@ -7531,6 +8986,7 @@
       case 'tool-height': setTool('height'); break;
       case 'tool-marsh': setTool('marsh'); break;
       case 'tool-country': setTool('country'); break;
+      case 'tool-lasso': setTool('lasso'); break;
       case 'tool-stamp': setTool('stamp'); break;
       case 'tool-text': setTool('text'); break;
       case 'tool-select': setTool('select'); break;
@@ -8340,6 +9796,7 @@
     height: 'Высота',
     marsh: 'Болото',
     country: 'Страны',
+    lasso: 'Лассо',
     stamp: 'Символ',
     text: 'Надпись',
     select: 'Правка',
@@ -8361,14 +9818,28 @@
   function updateHint() {
     let hint;
     const plates = state.doc && state.doc.world && state.doc.world.plates;
-    if (state.plateEdit) {
+    if (state.chunkProject) {
+      hint = T('Проект-чанки (бета): ЛКМ — кисть · Пробел — сдвиг · колесо — зум · Ctrl+S — сохранить');
+    } else if (state.plateEdit) {
       hint = T('Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит');
     } else if (state.showPlates && plates && plates.length) {
       hint = T('Плиты: {n} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка', { n: plates.length });
+    } else if (state.tool === 'lasso') {
+      if (state.region) {
+        hint = T('Выделено {p}% листа · тяните мышью — материк переедет · Del — залить водой · Esc — снять', {
+          p: (regionPercent() || 0).toFixed(1)
+        });
+      } else if (state.regionDraw) {
+        hint = T('Ведите по кромке · отпустите — контур замкнётся · Esc — отмена');
+      } else {
+        hint = T('Обведите материк лассо: зажмите ЛКМ и ведите по кромке, отпустите — замкнётся');
+      }
     } else if (state.tool === 'stamp') {
-      hint = state.selectedAsset
-        ? T('{name} · ЛКМ — поставить · тянуть — рассыпать · [ ] — размер', { name: state.selectedAsset.name })
-        : T('Выберите символ в панели справа');
+      hint = !state.selectedAsset
+        ? T('Выберите символ в панели справа')
+        : (!state.selectedAsset.img
+          ? T('Символ загружается…')
+          : T('{name} · ЛКМ — поставить · тянуть — рассыпать · [ ] — размер', { name: state.selectedAsset.name }));
     } else if (state.tool === 'text') {
       hint = selectedLabel()
         ? T('Текст справа · V — тянуть · R — поворот · Del — удалить')
@@ -8422,6 +9893,7 @@
     water: 'water-block',
     marsh: 'marsh-block',
     country: 'country-block',
+    region: 'region-block',
     labels: 'label-block',
     layers: 'layers-block',
     assets: 'assets-block'
@@ -8434,6 +9906,7 @@
     height: ['height'],
     marsh: ['marsh'],
     country: ['country'],
+    lasso: ['region'],
     stamp: ['assets', 'layers'],
     text: ['labels', 'layers'],
     select: ['layers'],
@@ -8488,11 +9961,21 @@
   }
 
   function setTool(tool) {
+    // В проекте-чанках работают только кисти суши/воды и перемещение.
+    if (state.chunkProject && !['pan', 'land', 'water', 'lake'].includes(tool)) return;
+    if (tool !== 'stamp') state.pendingStamp = null;
     state.tool = tool;
     // панель «Климат» — как редактор плит: уход к инструменту её закрывает
     if (state.climatePanel) closeClimatePanel();
     state.marquee = null;
     pruneSelection();
+    // незаконченное лассо и само выделение не переживают смену инструмента
+    if (tool !== 'lasso') {
+      state.region = null;
+      state.regionDraw = null;
+      state.regionDrag = null;
+      state.regionSel = null;
+    }
     // незаконченный контур болота не переживает смену инструмента
     if (tool !== 'marsh') {
       state.marshDraw = null;
@@ -8522,6 +10005,7 @@
     el.stage.classList.toggle('text-tool', tool === 'text');
     el.stage.classList.toggle('marsh-tool', tool === 'marsh');
     el.stage.classList.toggle('country-tool', tool === 'country');
+    el.stage.classList.toggle('lasso-tool', tool === 'lasso');
     el.statusTool.textContent = T(TOOL_NAMES[tool] || tool);
     if (tool !== 'select') {
       state.waterSel = null;
@@ -8538,6 +10022,7 @@
     syncPanelModes();
     syncMarshPanel();
     syncCountryPanel();
+    syncRegionPanel();
     syncHeightPanel();
     updateHint();
     drawScene();
@@ -8571,17 +10056,19 @@
     };
   }
 
-  async function saveMap(saveAs) {
+  /** Всё, что уходит в `.wmap` и в index.json проекта, без записи на диск. */
+  async function buildMapPayload() {
     const doc = state.doc;
-    if (!doc) return false;
-    busy(T('Сохраняем…'));
     const maskB64 = await window.api.deflate(doc.mask);
-    const payload = {
+    return {
       app: 'stilus',
       version: 2,
       w: doc.w,
       h: doc.h,
       seed: doc.seed,
+      // Число озёр считается по маске; в проекте маски нет, поэтому число
+      // едет в index.json вместе с остальными данными.
+      lakeCount: doc.mask ? countLakes(doc) : (doc.lakeCount || 0),
       palette: doc.palette,
       // Оформление карты — отдельно от темы интерфейса (theme.json).
       appearance: {
@@ -8613,6 +10100,8 @@
       stamps: state.stamps.map((s) => ({
         name: s.name,
         rel: s.rel,
+        w: s.w || (s.img && s.img.width) || 0,
+        h: s.h || (s.img && s.img.height) || 0,
         x: s.x,
         y: s.y,
         scale: s.scale,
@@ -8645,6 +10134,14 @@
         layer: l.layer
       }))
     };
+  }
+
+  async function saveMap(saveAs) {
+    const doc = state.doc;
+    if (!doc) return false;
+    if (state.chunkProject) return saveChunkProject();
+    busy(T('Сохраняем…'));
+    const payload = await buildMapPayload();
     const res = await window.api.saveMap({ json: JSON.stringify(payload), saveAs });
     idle();
     if (!res.ok) return false;
@@ -8656,10 +10153,136 @@
   }
 
   /**
+   * Сохранить проект-чанки: пишутся только правленые чанки. Мипы для них
+   * собирает main из level0, поэтому в IPC уходит 1 МБ на чанк, а не все уровни.
+   */
+  async function saveChunkProject() {
+    const doc = state.doc;
+    if (!doc || !doc.dirtyChunks) return false;
+    const chunks = doc.dirtyChunks();
+    if (!chunks.length) {
+      setDirty(false);
+      return true;
+    }
+    busy(T('Сохраняем чанки…'));
+    try {
+      const res = await window.api.saveChunks(chunks);
+      idle();
+      if (!res || !res.ok) {
+        alert(T('Не удалось сохранить чанки:') + ' ' + ((res && res.error) || ''));
+        return false;
+      }
+      doc.clearDirty();
+      setDirty(false);
+      updateHint();
+      return true;
+    } catch (err) {
+      idle();
+      alert(T('Не удалось сохранить чанки:') + ' ' + err.message);
+      return false;
+    }
+  }
+
+  /** Нарезать открытую `.wmap` в проект-папку и, если согласятся, открыть его. */
+  async function saveAsChunkProject() {
+    const doc = state.doc;
+    if (!doc || !doc.mask) {
+      alert(T('Проект-чанки создаётся из обычной карты: откройте .wmap и повторите.'));
+      return;
+    }
+    busy(T('Нарезаем проект на чанки…'));
+    try {
+      const payload = await buildMapPayload();
+      const res = await window.api.createProject({ json: JSON.stringify(payload) });
+      idle();
+      if (!res.ok) {
+        if (!res.canceled) alert(T('Не удалось сохранить проект:') + ' ' + (res.error || ''));
+        return;
+      }
+      // Проект — это текущее состояние карты: сразу открываем его, иначе
+      // человек останется на `.wmap` и не поймёт, куда делась папка.
+      openMapData({ ok: true, path: res.path, name: res.name, json: res.json });
+    } catch (err) {
+      idle();
+      alert(T('Не удалось сохранить проект:') + ' ' + err.message);
+    }
+  }
+
+  async function openChunkProject() {
+    if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть проект?'))) {
+      return;
+    }
+    // Снимаем старый проект до открытия нового: иначе отложенный
+    // `project:close` погасит уже новый путь в main.
+    leaveChunkProject();
+    const res = await window.api.openProject();
+    if (!res.ok) {
+      if (res.error) alert(T('Не удалось открыть проект:') + ' ' + res.error);
+      return;
+    }
+    openMapData(res);
+  }
+
+  /**
+   * Климат проекта: маски целиком в памяти нет, поэтому суша берётся с
+   * грубого уровня чанков, а высота — из `world.terrainCoarse`. Сетка климата
+   * и так coarse, точности хватает; на 48 Мп это читает ~3 МБ чанков.
+   */
+  async function buildChunkClimate(doc, data) {
+    const tc = data.world && data.world.terrainCoarse;
+    const cp = doc.world && doc.world.params && doc.world.params.climate;
+    if (!tc || !cp || !window.AF.Climate || !doc.levelMask) return null;
+    const w = doc.w;
+    const h = doc.h;
+    let L = 1;
+    while (Math.ceil(w / L) * Math.ceil(h / L) > 4e6) L *= 2;
+    const level = Math.round(Math.log2(L));
+    if (level >= doc.levels) return null;
+    const lm = doc.levelMask(level);
+    const cell = Number(tc.cell) || 0;
+    const gw = Number(tc.w) || 0;
+    const gh = Number(tc.h) || 0;
+    if (!cell || !gw || !gh) return null;
+    const land = new Uint8Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) {
+      const wy = Math.min(h - 1, Math.floor(gy * cell + cell * 0.5));
+      const ly = Math.min(lm.h - 1, Math.floor(wy / L));
+      for (let gx = 0; gx < gw; gx++) {
+        const wx = Math.min(w - 1, Math.floor(gx * cell + cell * 0.5));
+        const lx = Math.min(lm.w - 1, Math.floor(wx / L));
+        land[gy * gw + gx] = lm.data[ly * lm.w + lx] >= 128 ? 1 : 0;
+      }
+    }
+    const src = await window.api.inflate(tc.elev);
+    const max = Number(tc.max) > 0 ? Number(tc.max) : 1;
+    const elev = new Float32Array(gw * gh);
+    for (let i = 0; i < elev.length; i++) {
+      if (land[i] && src[i] > 0) elev[i] = (src[i] / 255) * max;
+    }
+    const climate = window.AF.Climate.build({
+      cell,
+      gw,
+      gh,
+      land,
+      elev,
+      seed: doc.world.seed | 0,
+      params: cp
+    });
+    if (!climate) return null;
+    doc.setClimate(climate);
+    if (doc.hydro) {
+      doc.hydro.climate = climate;
+      doc.hydro.elevCoarse = { max, cell, gw, gh, data: new Uint8Array(src) };
+    }
+    return climate;
+  }
+
+  /**
    * Загружает карту из ответа main-процесса: { json, name, path }.
    * Одним путём идёт и «Файл → Открыть», и двойной клик по .wmap в проводнике.
    */
   function openMapData(res) {
+    leaveChunkProject();
     if (state.plateEdit) closePlateEditor();
     busy(T('Открываем карту…'));
     setTimeout(async () => {
@@ -8669,12 +10292,36 @@
           state.appearanceRaf = 0;
         }
         const data = JSON.parse(res.json);
-        const doc = new MapDoc(data.w, data.h, data.palette);
-        doc.seed = data.seed | 0;
-        doc.rebuildColors();
-        const mask = await window.api.inflate(data.mask);
-        doc.mask = new Uint8Array(mask);
-        await applyLoadedAppearance(doc, data.appearance);
+        const isProject = data.format === 'chunk-project';
+        let doc;
+        if (isProject) {
+          if (!window.AF.ChunkDoc) throw new Error(T('Модуль чанков не загружен.'));
+          doc = new window.AF.ChunkDoc({
+            w: data.w,
+            h: data.h,
+            palette: data.palette,
+            seed: data.seed | 0,
+            chunk: data.chunk || 1024,
+            levels: data.levels || 7,
+            pad: 64,
+            budget: 96 * 1024 * 1024,
+            provider: {
+              readChunk: (cx, cy, level) => window.api.readChunk(cx, cy, level)
+            }
+          });
+          doc.rebuildColors();
+          doc.lakeCount = Number(data.lakeCount) || 0;
+          await applyLoadedAppearance(doc, data.appearance);
+        } else {
+          // На случай, если main всё ещё считает открытым старый проект.
+          if (window.api.closeProject) window.api.closeProject();
+          doc = new MapDoc(data.w, data.h, data.palette);
+          doc.seed = data.seed | 0;
+          doc.rebuildColors();
+          const mask = await window.api.inflate(data.mask);
+          doc.mask = new Uint8Array(mask);
+          await applyLoadedAppearance(doc, data.appearance);
+        }
 
         // Вода — из файла. Только старые карты без секции hydro восстанавливают
         // растровые реки пересчётом мира (это долго, но случается один раз).
@@ -8684,7 +10331,9 @@
           // Старые карты хранили озёра объектами. Озеро теперь — вырез в суше,
           // поэтому разово заливаем их полигоны в маску и живём по одной правде.
           const legacy = data.hydro && Array.isArray(data.hydro.lakes) ? data.hydro.lakes : null;
-          if (legacy && legacy.length && Hydro && Hydro.carveMask) {
+          // В проекте маски в памяти нет: старых карт с озёрами-объектами
+          // там и быть не может, проект создаётся из текущей карты.
+          if (!isProject && legacy && legacy.length && Hydro && Hydro.carveMask) {
             const shapes = legacy.map((lake) => lake && lake.pts).filter((pts) => pts && pts.length >= 3);
             if (shapes.length) doc.mask = Hydro.carveMask(doc.mask, doc.w, doc.h, shapes);
             // У старых рек устье могло ссылаться на озеро-объект. Теперь озеро —
@@ -8710,10 +10359,17 @@
           doc.hydroStale = !!data.hydroStale && !!hydroData;
           // Климат — из сохранённой грубой высоты: поля не пишутся, но и не
           // зависят от версии генератора. Старые карты без блока остаются без
-          // климата и не досчитываются молча.
+          // климата и не досчитываются молча. В проекте маски нет, поэтому
+          // суша для климата берётся с грубого уровня чанков.
           const tc = data.world && data.world.terrainCoarse;
           const cp = doc.world && doc.world.params && doc.world.params.climate;
-          if (tc && cp && Hydro && Hydro.buildClimate) {
+          if (isProject) {
+            try {
+              await buildChunkClimate(doc, data);
+            } catch (err) {
+              console.warn('Климат проекта не восстановлен:', err);
+            }
+          } else if (tc && cp && Hydro && Hydro.buildClimate) {
             try {
               const elev = await window.api.inflate(tc.elev);
               const built = Hydro.buildClimate({
@@ -8737,8 +10393,8 @@
               console.warn('Климат не восстановлен:', err);
             }
           }
-          doc.rebuildSdfAll();
-        } else if (data.world && data.world.seed != null) {
+          if (!isProject) doc.rebuildSdfAll();
+        } else if (!isProject && data.world && data.world.seed != null) {
           busy(T('Восстанавливаем рельеф…'));
           const world = await WorldGen.generate(
             {
@@ -8766,6 +10422,7 @@
 
         state.doc = doc;
         state.hasMap = true;
+        state.chunkProject = isProject ? { path: res.path, name: res.name } : null;
         resetVisibility();
         syncMountainsToggle();
         state.climatePanel = false;
@@ -8835,36 +10492,53 @@
         state.redo = [];
         state.docName = res.name;
         state.docNameAuto = false;
-        el.docName.textContent = res.name;
+        el.docName.textContent = isProject ? `${res.name} · ${T('проект-чанки (бета)')}` : res.name;
         hideStart();
 
-        for (const s of data.stamps || []) {
-          const asset = state.assets.find((a) => a.rel === s.rel);
-          let img = asset && asset.img;
-          if (!img && asset) {
-            const rd = await window.api.readAsset(asset.file);
-            if (rd.ok) {
-              img = new Image();
-              await new Promise((resolve) => {
-                img.onload = resolve;
-                img.onerror = resolve;
-                img.src = rd.dataUrl;
-              });
-            }
-          }
-          if (img) {
-            state.stamps.push({
-              id: state.nextStampId++,
-              name: s.name,
-              rel: s.rel,
-              img,
-              x: s.x,
-              y: s.y,
-              scale: s.scale,
-              rot: s.rot || 0,
-              layer: layerById(s.layer) ? s.layer : state.mapLayers[0].id
-            });
-          }
+        await assetsReady.catch(() => {});
+        const stampData = Array.isArray(data.stamps) ? data.stamps : [];
+        const canonical = (rel) => {
+          const found = assetByRel(rel);
+          return found ? found.rel : String(rel || '').replace(/\\/g, '/');
+        };
+        const stampRels = Array.from(new Set(stampData.map((s) => canonical(s.rel)).filter(Boolean)));
+        if (assetThumbs) assetThumbs.pause();
+        const loadedStamps = await ensureAssetImages(stampRels);
+        if (assetThumbs) assetThumbs.resume();
+        if (assetImages) {
+          assetImages.unpinAll();
+          assetImages.pin(stampRels);
+        }
+        const missingStamps = [];
+        for (const s of stampData) {
+          const rel = canonical(s.rel);
+          const entry = loadedStamps.get(rel);
+          const w = (entry && entry.w) || s.w || 0;
+          const h = (entry && entry.h) || s.h || 0;
+          if (!entry) missingStamps.push(s);
+          state.stamps.push({
+            id: state.nextStampId++,
+            name: s.name,
+            rel,
+            img: entry ? entry.img : null,
+            missing: !entry,
+            w,
+            h,
+            x: s.x,
+            y: s.y,
+            scale: s.scale,
+            rot: s.rot || 0,
+            layer: layerById(s.layer) ? s.layer : state.mapLayers[0].id
+          });
+        }
+        state.missingAssets = missingStamps;
+        if (missingStamps.length) {
+          const list = missingStamps.slice(0, 20).map((s) => s.rel);
+          console.warn('[assets] не найдены символы:', list);
+          showAssetNotice(
+            T('Не найдены символы: {n}', { n: missingStamps.length }),
+            list.join('\n')
+          );
         }
 
         state.view.resize();
@@ -8884,9 +10558,16 @@
         updateMeta();
         updateHint();
         // путь запоминаем только после удачной загрузки: иначе Ctrl+S перезапишет
-        // чужой файл, который пользователь открывать передумал
-        if (res.path) await window.api.adopt(res.path);
+        // чужой файл, который пользователь открывать передумал. Проект-чанки
+        // живёт папкой: main уже запомнил её, `.wmap`-путь сбрасывать нечего.
+        if (!isProject && res.path) await window.api.adopt(res.path);
         setDirty(false);
+        if (isProject) {
+          document.body.classList.add('chunk-view');
+          setTool('land');
+        } else {
+          document.body.classList.remove('chunk-view');
+        }
         drawScene();
         updateZoomLabel();
         idle();
@@ -8916,11 +10597,31 @@
   }
 
   async function exportPng() {
+    if (state.chunkProject) {
+      alert(T('В проекте-чанках экспорт пока недоступен: бета — правка и сохранение.'));
+      return;
+    }
     const doc = state.doc;
     if (!doc) return;
     const megapixels = (doc.w * doc.h) / 1e6;
     busy(T('Готовим PNG ({mp} Мп)…', { mp: megapixels.toFixed(1) }));
     await new Promise((r) => setTimeout(r, 20));
+    // Полные картинки символов могли ещё не загрузиться: библиотека ленивая.
+    const exportRels = Array.from(new Set(state.stamps.map((s) => s.rel).filter(Boolean)));
+    const exportMissing = state.stamps.filter((s) => !s.img).length;
+    if (exportRels.length) {
+      if (assetThumbs) assetThumbs.pause();
+      const loaded = await ensureAssetImages(exportRels);
+      if (assetThumbs) assetThumbs.resume();
+      for (const s of state.stamps) {
+        const entry = loaded.get(s.rel);
+        if (entry) {
+          s.img = entry.img;
+          s.w = entry.w;
+          s.h = entry.h;
+        }
+      }
+    }
     // рендерим полную карту полосами: одним куском это сотни мегабайт
     const out = doc.renderAllToCanvas();
     const ctx = out.getContext('2d');
@@ -8985,8 +10686,10 @@
     });
     idle();
     if (res.ok) {
-      el.statusDirty.textContent = T('PNG сохранён');
-      setTimeout(() => setDirty(state.dirty), 1600);
+      el.statusDirty.textContent = exportMissing
+        ? T('PNG сохранён без {n} символов', { n: exportMissing })
+        : T('PNG сохранён');
+      setTimeout(() => setDirty(state.dirty), exportMissing ? 4000 : 1600);
     }
   }
 
@@ -9390,6 +11093,11 @@
       if (Number.isFinite(Number(cp.band))) state.gen.climateBand = Math.round(clamp(Number(cp.band), 0.4, 2.5) * 100);
     }
     if (Number.isFinite(Number(params.lakes))) state.gen.lakes = Math.round(clamp(Number(params.lakes), 0, 100));
+    if (Number.isFinite(Number(params.widthKm))) {
+      state.gen.widthKm = Math.round(clamp(Number(params.widthKm), 1000, 200000));
+    } else {
+      state.gen.widthKm = 40000;
+    }
     // Скрытая форма мира: старые карты поля не знают — остаются значения типа.
     const prof = params.profile;
     if (prof && typeof prof === 'object' && !Array.isArray(prof)) {
@@ -9411,6 +11119,7 @@
       if (key === 'continents' || key === 'plates' || key === 'clusters') label.textContent = String(v);
       else if (key === 'climateHeat') label.textContent = (v > 0 ? '+' : '') + v + ' °C';
       else if (key === 'shore') label.textContent = v + ' px';
+      else if (key === 'widthKm') label.textContent = v.toLocaleString('ru-RU') + ' км';
       else label.textContent = v + '%';
     });
     el.worldTypes.querySelectorAll('.type-option').forEach((b) => {
@@ -9547,16 +11256,9 @@
         state.sheet.lock = !!saved.sheet.lock;
       }
       if (saved.gen && typeof saved.gen === 'object') {
-        const ranges = {
-          land: [8, 60], clusters: [1, 5], continents: [2, 8], plates: [3, 32],
-          islands: [0, 100], islandFragment: [0, 100], islandElongation: [0, 100],
-          coast: [0, 100], rivers: [0, 100],
-          lakes: [0, 100], shore: [0, 200],
-          massDecay: [30, 120], mainSize: [30, 300], islandGain: [0, 300],
-          islandShare: [2, 70], islandSize: [50, 300],
-          climateEq: [15, 85], climateHeat: [-10, 10],
-          climateWet: [40, 180], climateBand: [40, 220]
-        };
+        // Единый список пределов: добавили настройку — она сразу читается и
+        // сохраняется, без второго списка, где widthKm когда-то потерялся.
+        const ranges = window.AF.WorldTypePresets.GEN_RANGES;
         for (const key of Object.keys(ranges)) {
           const v = Number(saved.gen[key]);
           if (Number.isFinite(v)) state.gen[key] = clamp(Math.round(v), ranges[key][0], ranges[key][1]);
@@ -10106,6 +11808,7 @@
     bindToolbar();
     bindBrushes();
     bindCountryPanel();
+    bindRegionPanel();
     bindPlateEditor();
     bindClimatePanel();
     bindLabelPanel();
@@ -10754,6 +12457,12 @@
         return;
       }
 
+      if (e.key === 'Escape' && (state.region || state.regionDraw)) {
+        e.preventDefault();
+        cancelRegion();
+        return;
+      }
+
       if (e.key === 'Escape' && state.labelSel) {
         e.preventDefault();
         selectLabel(null);
@@ -10771,6 +12480,14 @@
         selectCountry(null);
         updateHint();
         drawScene();
+        return;
+      }
+
+      // выделенный лассо материк удаляется в воду тем же Del
+      if (state.tool === 'lasso' && state.region &&
+        (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        fillRegionWithWater();
         return;
       }
 
@@ -11085,6 +12802,10 @@
   }
 
   function openPlateEditor() {
+    if (state.chunkProject) {
+      alert(T('В проекте-чанках редактор плит недоступен: бета — только просмотр.'));
+      return;
+    }
     const doc = state.doc;
     const plates = doc && doc.world && doc.world.plates;
     if (!plates || plates.length < 3) {
@@ -11235,6 +12956,7 @@
   }
 
   async function applyPlateEdits() {
+    if (state.chunkProject) return;
     const doc = state.doc;
     const draft = state.plateDraft;
     if (!doc || !draft || state.generating) return;
@@ -11272,6 +12994,7 @@
       // параметры карты, а WorldGen о них не знает.
       world.params.climate = params.climate;
       world.params.lakes = params.lakes;
+      world.params.widthKm = params.widthKm;
       doc.applyWorld(world);
       doc.plateDraft = null;
       doc.plateSel = undefined;
@@ -11286,6 +13009,7 @@
             h: doc.h,
             seed: doc.world.seed,
             rivers: oldDensity,
+            widthKm: worldWidthKm(doc),
             carveLakes: true,
             tectonics: tec,
             plates: doc.world.plates,
@@ -11371,6 +13095,8 @@
       case 'rebuild-hydro': rebuildHydro(); break;
       case 'delete-water': deleteWater(); break;
       case 'open': openMap(); break;
+      case 'project-open': openChunkProject(); break;
+      case 'project-save': saveAsChunkProject(); break;
       case 'save': saveMap(false); break;
       case 'save-as': saveMap(true); break;
       case 'export': exportPng(); break;
@@ -11385,6 +13111,7 @@
       case 'edit-plates': openPlateEditor(); break;
       case 'edit-climate': openClimatePanel(); break;
       case 'refresh-assets': loadAssets(); break;
+      case 'import-assets': importAssetsDialog(); break;
       case 'reveal-assets': window.api.revealAssets(); break;
       case 'open-browser': openBrowser(); break;
       case 'open-customize': openCustomize(); break;
@@ -11505,6 +13232,9 @@
     el.marshCount = $('marsh-count');
     el.marshSelected = $('marsh-selected');
     el.marshDelete = $('marsh-delete');
+    el.regionInfo = $('region-info');
+    el.regionWater = $('region-water');
+    el.regionClear = $('region-clear');
     el.countryBlock = $('country-block');
     el.countryCount = $('country-count');
     el.countryName = $('country-name');
@@ -11557,10 +13287,19 @@
     el.assetsDir = $('assets-dir');
     el.assetGroups = $('asset-groups');
     el.assetSearch = $('asset-search');
+    el.assetTileSize = $('asset-tile-size');
+    el.assetShowHidden = $('asset-show-hidden');
+    el.assetAutoRefresh = $('asset-auto-refresh');
+    el.assetCacheMB = $('asset-cache-mb');
+    el.assetCacheInfo = $('asset-cache-info');
+    el.assetCacheClear = $('asset-cache-clear');
+    el.assetCheck = $('asset-check');
+    el.assetSettings = $('asset-settings');
     el.symbolsBrowser = $('symbols-browser');
     el.browserGroups = $('browser-groups');
     el.browserGrid = $('browser-grid');
     el.browserSearch = $('browser-search');
+    el.browserSort = $('browser-sort');
     el.browserClose = $('browser-close');
     el.browserCount = $('browser-count');
     el.browserDir = $('browser-dir');
@@ -11640,6 +13379,7 @@
 
     state.view = new MapView(el.canvas, el.stage);
     window.__stilus = state; // доступ для отладки и автотестов
+    window.__stilusAction = handleAction; // меню/кнопки в автотестах
 
     // Язык читаем до первой отрисовки: иначе подписи, собранные в JS, родятся
     // по-русски и сами не перерисуются.
@@ -11723,9 +13463,16 @@
       }).catch(() => { /* без своих шрифтов программа работает */ });
     }
 
-    loadFavorites();
+    ensureAssetCaches();
+    bindAssetVirtualScroll();
+    bindAssetExtras();
+    if (window.api.onAssetsChanged) window.api.onAssetsChanged(scheduleAssetReload);
+    // Библиотека ленивая: список без пикселей, картинки — по требованию.
+    // `assetsReady` ждёт открытие карты, чтобы не искать символы в пустом списке.
+    assetsReady = loadAssetSettings()
+      .then(() => loadFavorites())
+      .then(() => loadAssets());
     loadHotkeys();
-    loadAssets();
     loadTextureLibrary();
     // свои типы читаем до настроек новой карты: иначе выбранный тип не узнается
     loadWorldTypes().then(() => loadNewMapOptions());

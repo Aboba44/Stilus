@@ -38,7 +38,8 @@
   out.assetTiles = document.querySelectorAll('.asset-tile').length;
   const tiles = document.querySelectorAll('.asset-tile');
   if (tiles.length) tiles[0].click();
-  await wait(300);
+  // Библиотека ленивая: полноразмерная картинка приходит после выбора.
+  for (let i = 0; i < 100 && !(window.__stilus.selectedAsset && window.__stilus.selectedAsset.img); i++) await wait(50);
   out.toolAfterPick = document.querySelector('.tool.active')?.dataset.tool;
   out.hintAfterPick = document.getElementById('status-hint').textContent;
 
@@ -60,7 +61,9 @@
   tap(rect.width * 0.45, rect.height * 0.42);
   await frame();
   tap(rect.width * 0.55, rect.height * 0.55);
-  await wait(300);
+  // клики могли прийти до загрузки картинки — символы ставятся, когда она придёт
+  const st = window.__stilus;
+  for (let i = 0; i < 100 && st.stamps.length < 2; i++) await wait(50);
   out.stampCount = document.getElementById('meta-stamps').textContent;
   out.historyAfterStamps = document.getElementById('meta-history').textContent;
 

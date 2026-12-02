@@ -195,7 +195,7 @@
      * Тот же контракт, что у MapDoc.renderInto: рисует регион мира в img.
      * Внутри собирает маленький документ «регион + кольцо» из чанков.
      */
-    renderInto(img, outW, outH, wx0, wy0, stride) {
+    renderInto(img, outW, outH, wx0, wy0, stride, screenPx) {
       if (outW <= 0 || outH <= 0 || stride <= 0) return;
       const pad = this.pad;
       const x0 = Math.max(0, Math.floor(wx0 - pad));
@@ -226,7 +226,7 @@
       this.#fillMask(doc.mask, rw, rh, x0, y0);
       doc.rebuildSdfAll();
 
-      doc.renderInto(img, outW, outH, wx0 - x0, wy0 - y0, stride);
+      doc.renderInto(img, outW, outH, wx0 - x0, wy0 - y0, stride, screenPx);
       this.stats.renders++;
     }
 

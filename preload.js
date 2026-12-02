@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   saveMap: (payload) => ipcRenderer.invoke('map:save', payload),
@@ -12,6 +12,15 @@ contextBridge.exposeInMainWorld('api', {
   memory: () => ipcRenderer.invoke('app:memory'),
   confirmClose: () => ipcRenderer.invoke('map:confirm-close'),
 
+  // Проект-чанки (бета): папка + уровни маски. Чанк читается синхронно:
+  // ChunkDoc просит его прямо во время отрисовки тайла. В песочнице renderer
+  // нет `fs`, поэтому чтение делает main, а preload только спрашивает.
+  openProject: () => ipcRenderer.invoke('project:open'),
+  createProject: (payload) => ipcRenderer.invoke('project:create', payload),
+  closeProject: () => ipcRenderer.invoke('project:close'),
+  saveChunks: (chunks) => ipcRenderer.invoke('project:save-chunks', chunks),
+  readChunk: (cx, cy, level) => ipcRenderer.sendSync('project:read-chunk', cx, cy, level),
+
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
   windowState: () => ipcRenderer.invoke('window:state'),
 
@@ -21,9 +30,27 @@ contextBridge.exposeInMainWorld('api', {
   exportPng: (payload) => ipcRenderer.invoke('png:export', payload),
 
   listAssets: () => ipcRenderer.invoke('assets:list'),
+  scanAssets: () => ipcRenderer.invoke('assets:scan'),
+  assetInfo: (rels) => ipcRenderer.invoke('assets:info', rels),
+  readAssetBytes: (rel) => ipcRenderer.invoke('assets:bytes', rel),
+  assetThumbGet: (rel) => ipcRenderer.invoke('assets:thumb-get', rel),
+  assetThumbPut: (rel, bytes) => ipcRenderer.invoke('assets:thumb-put', rel, bytes),
+  assetThumbClear: () => ipcRenderer.invoke('assets:thumb-clear'),
+  assetCacheStats: () => ipcRenderer.invoke('assets:cache-stats'),
+  getAssetMeta: () => ipcRenderer.invoke('assets:meta-get'),
+  setAssetMeta: (changes) => ipcRenderer.invoke('assets:meta-set', changes),
+  importAssets: (payload) => ipcRenderer.invoke('assets:import', payload),
+  importAssetsDialog: () => ipcRenderer.invoke('assets:import-dialog'),
+  renameAsset: (rel, name) => ipcRenderer.invoke('assets:rename', rel, name),
+  deleteAsset: (rel) => ipcRenderer.invoke('assets:delete', rel),
+  filePath: (file) => webUtils.getPathForFile(file),
+  revealAsset: (rel) => ipcRenderer.invoke('assets:reveal', rel),
   revealAssets: () => ipcRenderer.invoke('assets:reveal'),
   chooseAssets: () => ipcRenderer.invoke('assets:choose'),
   readAsset: (file) => ipcRenderer.invoke('assets:read', file),
+  onAssetsChanged: (cb) => {
+    ipcRenderer.on('assets:changed', (_e, payload) => cb(payload));
+  },
   chooseTexture: () => ipcRenderer.invoke('texture:choose'),
   listTextures: () => ipcRenderer.invoke('textures:list'),
   saveTexture: (payload) => ipcRenderer.invoke('textures:save', payload),
@@ -66,6 +93,10 @@ contextBridge.exposeInMainWorld('api', {
   // Инструменты: кисти, перо границы, вода, болото, штамп, умолчания подписей.
   getTools: () => ipcRenderer.invoke('settings:tools'),
   setTools: (tools) => ipcRenderer.invoke('settings:tools:set', tools),
+
+  // Библиотека ассетов: размер плитки, сортировка, кэш миниатюр.
+  getAssetSettings: () => ipcRenderer.invoke('settings:assets'),
+  setAssetSettings: (value) => ipcRenderer.invoke('settings:assets:set', value),
 
   // Вид карты — пресет видимости слоёв, настройка программы, а не карты.
   getMapView: () => ipcRenderer.invoke('settings:mapview'),

@@ -32,7 +32,8 @@
   size.value = '60';
   size.dispatchEvent(new Event('input', { bubbles: true }));
   document.querySelector('.asset-tile').click();
-  await wait(150);
+  // Ждём именно картинку, а не фиксированные 150 мс: библиотека ленивая.
+  for (let i = 0; i < 100 && !(st.selectedAsset && st.selectedAsset.img); i++) await wait(50);
 
   const spots = [[0.35, 0.35], [0.45, 0.35], [0.55, 0.35], [0.65, 0.35]];
   for (const [fx, fy] of spots) {

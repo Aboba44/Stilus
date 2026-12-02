@@ -41,9 +41,9 @@
 
   // 1. разделы и кнопки
   const rows = list ? Array.from(list.querySelectorAll('[data-pref-row]')) : [];
-  eq(rows.length, 10, 'число строк разделов');
+  eq(rows.length, 11, 'число строк разделов');
   out.ids = rows.map((row) => row.dataset.prefRow);
-  for (const id of ['hotkeys', 'mapview', 'newmap', 'worldtypes', 'lang', 'controls', 'ui', 'tools', 'theme', 'appearance']) {
+  for (const id of ['hotkeys', 'mapview', 'newmap', 'worldtypes', 'lang', 'controls', 'ui', 'tools', 'assets', 'theme', 'appearance']) {
     if (!out.ids.includes(id)) fail(`нет строки раздела ${id}`);
   }
   out.hasButtons = !!(document.getElementById('prefs-export') &&

@@ -35,6 +35,56 @@
 
   const FIELDS = Object.keys(RANGES);
 
+  // ── Умолчания всей генерации мира ─────────────────────────────────────
+  // Один источник правды: стартовый экран, сброс «Новой карты» и загрузка
+  // сохранённых настроек берут числа отсюда. Форма по умолчанию — это тип
+  // `clusters` (так на старте выбран именно он), поэтому острова и их форма
+  // не расходятся с пресетом. Вода, климат и ширина мира — отдельные
+  // умолчания, у типов мира их нет: тип описывает только силуэт.
+  const WT = (AF.WorldTypes && AF.WorldTypes.clusters) || {};
+  const pct = (v, fallback) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : fallback);
+
+  const GEN_RANGES = Object.assign({}, RANGES, {
+    plates: [3, 32],
+    islands: [0, 100],
+    islandFragment: [0, 100],
+    islandElongation: [0, 100],
+    coast: [0, 100],
+    rivers: [0, 100],
+    lakes: [0, 100],
+    shore: [0, 200],
+    climateEq: [15, 85],
+    climateHeat: [-10, 10],
+    climateWet: [40, 180],
+    climateBand: [40, 220],
+    widthKm: [4000, 80000]
+  });
+
+  const GEN_DEFAULTS = {
+    type: 'clusters',
+    land: WT.land != null ? WT.land : 22,
+    clusters: WT.clusters != null ? WT.clusters : 3,
+    continents: WT.continents != null ? WT.continents : 5,
+    plates: 12,
+    islands: 55,
+    islandFragment: pct(WT.islandFragment, 55),
+    islandElongation: pct(WT.islandElongation, 50),
+    coast: 65,
+    rivers: 40,
+    massDecay: pct(WT.massDecay, 75),
+    mainSize: pct(WT.mainSize, 100),
+    islandGain: pct(WT.islandGain, 100),
+    islandShare: pct(WT.islandShare, 12),
+    islandSize: pct(WT.islandSize, 145),
+    lakes: 50,
+    shore: 34,
+    climateEq: 50,
+    climateHeat: 0,
+    climateWet: 100,
+    climateBand: 100,
+    widthKm: 40000
+  };
+
   function clamp(v, a, b) {
     return v < a ? a : v > b ? b : v;
   }
@@ -90,6 +140,8 @@
     NAME_MAX,
     RANGES,
     FIELDS,
+    GEN_RANGES,
+    GEN_DEFAULTS,
     cleanName,
     cleanList,
     snapshot

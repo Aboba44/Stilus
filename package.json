@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node scripts/launch.js",
     "samples": "node scripts/make-sample-assets.js",
+    "check": "node scripts/check.js",
+    "gen-sheet": "node scripts/gen-sheet.js",
     "render-test": "node scripts/render-test.js",
     "island-test": "node scripts/island-test.js",
     "plate-test": "node scripts/plate-test.js",
@@ -14,6 +16,7 @@
     "river-test": "node scripts/tests/river-geography.js",
     "seam-test": "node scripts/tests/seam-chunks.js",
     "worlddoc-test": "node scripts/tests/worlddoc.js",
+    "chunk-test": "node --expose-gc scripts/tests/chunk-project.js",
     "code-map": "node scripts/code-map.js",
     "icon": "python scripts/make-icon.py",
     "dist:dir": "electron-builder --win --dir -c.electronDist=node_modules/electron/dist",

@@ -70,6 +70,9 @@ jobs:
       - name: WorldDoc
         run: node scripts/tests/worlddoc.js
 
+      - name: Реки только на суше
+        run: node scripts/tests/rivers-land.js
+
       - name: Тектоника и горы
         run: node scripts/tests/tectonics.js --no-big
 

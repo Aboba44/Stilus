@@ -175,7 +175,8 @@ const withRelief = flags.includes('--relief');
         plates: world.plates,
         hotspots: world.hotspots,
         terrain: hydro.terrain || null,
-        tectonicData: hydro.tectonic || null
+        tectonicData: hydro.tectonic || null,
+        rivers: hydro.rivers || null
       }));
     }
     if (hydro.climate && Number.isFinite(strengthOverride)) {

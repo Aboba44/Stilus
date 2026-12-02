@@ -140,6 +140,11 @@
           <span data-i18n="Страны">Страны</span>
         </button>
 
+        <button class="tool" data-tool="lasso" title="Лассо: выделить и перенести (Q)" data-i18n-title="Лассо: выделить и перенести (Q)">
+          <svg viewBox="0 0 24 24"><path d="M12.6 3.2c-4.1 0-7.4 3-7.4 6.6 0 3.9 3.7 6.9 8.1 6.9 1.6 0 3-.4 4.2-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17.4 15.7c.7-1.4.9-3 .4-4.5-.7-2.2-3-3.4-5.2-2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.7" cy="18.9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span data-i18n="Лассо">Лассо</span>
+        </button>
+
         <button class="tool" data-tool="stamp" title="Штамп символа (S)" data-i18n-title="Штамп символа (S)">
           <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
           <span data-i18n="Символ">Символ</span>
@@ -264,6 +269,14 @@
         </label>
         <button type="button" class="btn btn-accent btn-wide" id="height-recalc" disabled data-i18n="Пересчитать климат">Пересчитать климат</button>
         <p class="panel-note" data-i18n="Мазок меняет высоту сразу. Климат, реки и горы зависят от неё — кнопка считает климат заново; реки и горы пересоберутся отдельно.">Мазок меняет высоту сразу. Климат, реки и горы зависят от неё — кнопка считает климат заново; реки и горы пересоберутся отдельно.</p>
+      </section>
+
+      <section class="panel-block" id="region-block" hidden>
+        <h3 data-i18n="Материк">Материк</h3>
+        <span class="hint" id="region-info" data-i18n="Обведите материк по кромке — суша внутри выделится">Обведите материк по кромке — суша внутри выделится</span>
+        <button class="btn btn-ghost btn-wide" id="region-water" disabled data-i18n="Залить водой (Del)">Залить водой (Del)</button>
+        <button class="btn btn-ghost btn-wide" id="region-clear" disabled data-i18n="Снять выделение (Esc)">Снять выделение (Esc)</button>
+        <p class="panel-note" data-i18n="Лассо берёт ровно обведённое: через сушу проходит прямой срез и остаётся ровный берег. Тяните выделение мышью — материк переедет, а на старом месте останется вода. Климат после переноса пересчитывается сам, реки — по кнопке в панели «Климат».">Лассо берёт ровно обведённое: через сушу проходит прямой срез и остаётся ровный берег. Тяните выделение мышью — материк переедет, а на старом месте останется вода. Климат после переноса пересчитывается сам, реки — по кнопке в панели «Климат».</p>
       </section>
 
       <section class="panel-block" id="water-block">
@@ -500,9 +513,38 @@
           <span data-i18n="Разброс поворота и размера при штампе">Разброс поворота и размера при штампе</span>
         </label>
         <div class="asset-actions">
+          <button class="btn btn-ghost" data-action="import-assets" title="Добавить PNG в папку символов" data-i18n-title="Добавить PNG в папку символов" data-i18n="＋ Добавить">＋ Добавить</button>
           <button class="btn btn-ghost" data-action="choose-assets" title="Выбрать другую папку с символами" data-i18n-title="Выбрать другую папку с символами" data-i18n="Сменить папку">Сменить папку</button>
           <button class="btn btn-ghost btn-refresh" data-action="refresh-assets" title="Перечитать папку" data-i18n-title="Перечитать папку">↻</button>
         </div>
+        <details class="asset-settings" id="asset-settings">
+          <summary data-i18n="Настройки ассетов">Настройки ассетов</summary>
+          <label class="field">
+            <span data-i18n="Размер плитки">Размер плитки</span>
+            <select class="asset-sort" id="asset-tile-size">
+              <option value="s" data-i18n="Мелкий">Мелкий</option>
+              <option value="m" data-i18n="Средний">Средний</option>
+              <option value="l" data-i18n="Крупный">Крупный</option>
+            </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="asset-show-hidden" />
+            <span data-i18n="Показывать скрытые">Показывать скрытые</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="asset-auto-refresh" />
+            <span data-i18n="Следить за папкой">Следить за папкой</span>
+          </label>
+          <label class="field">
+            <span data-i18n="Предел кэша, МБ">Предел кэша, МБ</span>
+            <input class="text-input" type="number" id="asset-cache-mb" min="64" max="2048" step="64" value="256" />
+          </label>
+          <div class="asset-cache-row">
+            <span class="hint" id="asset-cache-info" data-i18n="Кэш миниатюр: —">Кэш миниатюр: —</span>
+            <button class="btn btn-ghost" id="asset-cache-clear" data-i18n="Очистить">Очистить</button>
+          </div>
+          <button class="btn btn-ghost btn-wide" id="asset-check" data-i18n="Проверить библиотеку">Проверить библиотеку</button>
+        </details>
       </section>
 
       <section class="panel-block panel-meta" id="map-block">
@@ -516,6 +558,11 @@
           <div><dt data-i18n="Реки">Реки</dt><dd id="meta-hydro">—</dd></div>
           <div><dt data-i18n="История">История</dt><dd id="meta-history">0</dd></div>
         </dl>
+        <div class="panel-project">
+          <button class="btn btn-ghost btn-wide" data-action="project-open" data-i18n="Открыть проект-чанки (бета)…">Открыть проект-чанки (бета)…</button>
+          <button class="btn btn-ghost btn-wide" data-action="project-save" data-i18n="Сохранить как проект-чанки (бета)…">Сохранить как проект-чанки (бета)…</button>
+          <p class="panel-note" data-i18n="Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.">Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.</p>
+        </div>
         <p class="panel-note" data-i18n="Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
       </section>
       </aside>
@@ -556,6 +603,11 @@
           <span class="browser-sub" data-i18n="Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть">Клик по плитке выбирает символ и закрывает окно · ★ — в избранное · Esc — закрыть</span>
         </div>
         <input class="asset-search browser-search" id="browser-search" type="search" placeholder="Поиск по имени и папке…" data-i18n-ph="Поиск по имени и папке…" autocomplete="off" spellcheck="false" />
+        <select class="asset-sort" id="browser-sort" title="Сортировка" data-i18n-title="Сортировка">
+          <option value="name" data-i18n="По имени">По имени</option>
+          <option value="date" data-i18n="По дате">По дате</option>
+          <option value="size" data-i18n="По размеру">По размеру</option>
+        </select>
         <div class="browser-current" id="browser-current" data-i18n="Выбрано: —">Выбрано: —</div>
         <button class="icon-btn" id="browser-close" title="Закрыть (Esc)" data-i18n-title="Закрыть (Esc)">✕</button>
       </header>
@@ -790,13 +842,13 @@
             <details class="start-fold" id="start-advanced">
               <summary><span data-i18n="Расширенные параметры">Расширенные параметры</span><span class="chevron" aria-hidden="true"></span></summary>
               <div class="start-fold-body">
-                <label class="field"><span data-i18n-label="Суша">Суша <b data-gen-val="land">25%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="25" /></label>
+                <label class="field"><span data-i18n-label="Суша">Суша <b data-gen-val="land">22%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="22" /></label>
                 <label class="field"><span data-i18n-label="Скопления">Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
                 <label class="field"><span data-i18n-label="Материков в скоплении">Материков в скоплении <b data-gen-val="continents">5</b></span><input type="range" data-gen="continents" min="2" max="8" step="1" value="5" /></label>
                 <label class="field"><span data-i18n-label="Литосферные плиты">Литосферные плиты <b data-gen-val="plates">12</b></span><input type="range" data-gen="plates" min="3" max="32" step="1" value="12" /></label>
                 <label class="field" data-gen-row="islands"><span data-i18n-label="Острова">Острова <b data-gen-val="islands">55%</b></span><input type="range" data-gen="islands" min="0" max="100" step="1" value="55" /></label>
-                <label class="field" data-gen-row="islands"><span data-i18n-label="Дробность островов">Дробность островов <b data-gen-val="islandFragment">60%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="60" /></label>
-                <label class="field" data-gen-row="islands"><span data-i18n-label="Вытянутость островов">Вытянутость островов <b data-gen-val="islandElongation">55%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Дробность островов">Дробность островов <b data-gen-val="islandFragment">55%</b></span><input type="range" data-gen="islandFragment" min="0" max="100" step="1" value="55" /></label>
+                <label class="field" data-gen-row="islands"><span data-i18n-label="Вытянутость островов">Вытянутость островов <b data-gen-val="islandElongation">50%</b></span><input type="range" data-gen="islandElongation" min="0" max="100" step="1" value="50" /></label>
                 <label class="field" data-gen-row="coast"><span data-i18n-label="Изрезанность">Изрезанность <b data-gen-val="coast">65%</b></span><input type="range" data-gen="coast" min="0" max="100" step="1" value="65" /></label>
                 <div class="start-caption" data-i18n="Форма мира">Форма мира</div>
                 <label class="field"><span data-i18n-label="Затухание материков">Затухание материков <b data-gen-val="massDecay">75%</b></span><input type="range" data-gen="massDecay" min="30" max="120" step="1" value="75" /></label>
@@ -808,6 +860,9 @@
                 <label class="field" data-gen-row="rivers"><span data-i18n-label="Реки">Реки <b data-gen-val="rivers">40%</b></span><input type="range" data-gen="rivers" min="0" max="100" step="1" value="40" /></label>
                 <label class="field" data-gen-row="rivers"><span data-i18n-label="Озёрность">Озёрность <b data-gen-val="lakes">50%</b></span><input type="range" data-gen="lakes" min="0" max="100" step="1" value="50" /></label>
                 <label class="field"><span data-i18n-label="Ширина отмели">Ширина отмели <b data-gen-val="shore">34 px</b></span><input type="range" data-gen="shore" min="0" max="200" step="1" value="34" /></label>
+                <div class="start-caption" data-i18n="Масштаб">Масштаб</div>
+                <label class="field"><span data-i18n-label="Ширина мира">Ширина мира <b data-gen-val="widthKm">40 000 км</b></span><input type="range" data-gen="widthKm" min="4000" max="80000" step="1000" value="40000" /></label>
+                <p class="panel-note" data-i18n="Ширина мира задаёт километры: от неё зависят истинная ширина рек и бассейны в км². 40 000 км — Земля; у старых карт поле читается как 40 000.">Ширина мира задаёт километры: от неё зависят истинная ширина рек и бассейны в км². 40 000 км — Земля; у старых карт поле читается как 40 000.</p>
                 <div class="start-caption" data-i18n="Климат">Климат</div>
                 <label class="field" data-gen-row="climate"><span data-i18n-label="Экватор">Экватор <b data-gen-val="climateEq">50%</b></span><input type="range" data-gen="climateEq" min="15" max="85" step="1" value="50" /></label>
                 <label class="field" data-gen-row="climate"><span data-i18n-label="Тепло">Тепло <b data-gen-val="climateHeat">0 °C</b></span><input type="range" data-gen="climateHeat" min="-10" max="10" step="1" value="0" /></label>
@@ -832,6 +887,7 @@
       <footer class="start-actions">
         <button class="btn btn-ghost" id="start-cancel" hidden data-i18n="← К карте">← К карте</button>
         <span class="grow"></span>
+        <button class="btn btn-ghost" data-action="project-open" data-i18n="Открыть проект-чанки (бета)…">Открыть проект-чанки (бета)…</button>
         <button class="btn btn-ghost" id="start-open" data-i18n="Открыть карту">Открыть карту</button>
         <button class="btn btn-accent" id="start-create" data-i18n="Создать мир">Создать мир</button>
       </footer>
@@ -875,8 +931,10 @@
   <script src="js/hydro.js"></script>
   <script src="js/mountains.js"></script>
   <script src="js/countries.js"></script>
+  <script src="js/region.js"></script>
   <script src="js/coastsnap.js"></script>
   <script src="js/worlddoc.js"></script>
+  <script src="js/chunkdoc.js"></script>
   <script src="js/fonts.js"></script>
   <script src="js/hotkeys.js"></script>
   <script src="js/viewmodes.js"></script>
@@ -886,6 +944,7 @@
   <script src="js/worldtypes.js"></script>
   <script src="js/prefs.js"></script>
   <script src="js/view.js"></script>
+  <script src="js/assets.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
