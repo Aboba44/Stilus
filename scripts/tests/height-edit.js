@@ -188,7 +188,34 @@ const fail = (m) => fails.push(m);
   for (let i = 0; i < ec.data.length; i++) if (ec.data[i] !== snap[i]) { same = false; break; }
   if (!same) fail('снимок байт не вернул исходные высоты');
 
-  // ---------------------------------------------------- 6. климат от новой высоты
+  // ------------------------------------- 6. мгновенный пересчёт высот
+  // Кисть должна показывать правку сразу: alt пересчитывается из байтов,
+  // температура и осадки остаются старыми до кнопки.
+  ec.data.set(snap);
+  doc.refreshHeights();
+  const altBefore = Float32Array.from(doc.climate.alt);
+  const tempBefore = Float32Array.from(doc.climate.temp);
+  const t0 = Date.now();
+  doc.stampHeight({ x: landX, y: landY, radius: 90, amount: 80, softness: 0.5, landOnly: true });
+  const okRefresh = doc.refreshHeights();
+  const ms = Date.now() - t0;
+  const altAfter = doc.climate.alt;
+  const altGain = altAfter[idx(landX, landY)] - altBefore[idx(landX, landY)];
+  let altFar = 0;
+  for (let i = 0; i < altAfter.length; i++) {
+    if (Math.abs(altAfter[i] - altBefore[i]) > 1) altFar++;
+  }
+  let tempDrift = 0;
+  for (let i = 0; i < tempBefore.length; i++) if (doc.climate.temp[i] !== tempBefore[i]) tempDrift++;
+  console.log(`  мгновенный пересчёт: высота +${altGain.toFixed(0)} м, тронуто ${altFar} клеток, ${ms} мс, T изменилась у ${tempDrift} клеток`);
+  if (!okRefresh) fail('refreshHeights не сработал');
+  if (!(altGain > 50)) fail(`высота не выросла сразу: +${altGain.toFixed(0)} м`);
+  if (!(altFar > 20)) fail('пересчёт высот не затронул область мазка');
+  if (tempDrift) fail('мгновенный пересчёт не должен трогать температуру');
+  if (ms > 400) fail(`мгновенный пересчёт слишком долгий: ${ms} мс`);
+  if (doc._contourField !== null) fail('кэш горизонталей не сброшен после правки высот');
+
+  // ---------------------------------------------------- 7. климат от новой высоты
   const raised = Uint8Array.from(snap);
   doc.stampHeight({ x: landX, y: landY, radius: 120, amount: 60, softness: 0.5, landOnly: true });
   const edited = Uint8Array.from(ec.data);

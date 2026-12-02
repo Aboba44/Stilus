@@ -158,6 +158,7 @@
     // выдвижной ящик инструментов у правой панели и вылет «Река/Озеро»
     toolsOpen: false,
     waterFlyoutOpen: false,
+    landFlyoutOpen: false,
     textureCache: new Map(),
     textureLibrary: [],
     textureLibraryReady: false,
@@ -3497,7 +3498,7 @@
     const steps = Math.max(1, Math.ceil(dist / spacing));
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
-      doc.stampHeight({
+      const rect = doc.stampHeight({
         x: from.x + dx * t,
         y: from.y + dy * t,
         radius: b.size / 2,
@@ -3505,8 +3506,18 @@
         softness: b.soft,
         landOnly: b.landOnly
       });
+      if (rect) st.rect = unionRect(st.rect, rect);
     }
     st.last = world;
+    // Показываем правку сразу: пересчитываем только высоты, климат — по кнопке.
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    if (st.rect && (!st.lastPaint || now - st.lastPaint > 150)) {
+      st.lastPaint = now;
+      doc.refreshHeights();
+      if (state.view) state.view.invalidateRect(st.rect);
+      requestFlush(st.rect);
+      drawScene();
+    }
     syncHeightPanel();
   }
 
@@ -3529,6 +3540,10 @@
     if (state.undo.length > 40) state.undo.shift();
     state.redo.length = 0;
     state.heightStale = true;
+    // Финальный пересчёт высот: за время мазка он мог отставать.
+    if (doc.refreshHeights() && st.rect) {
+      if (state.view) state.view.invalidateRect(st.rect);
+    }
     setDirty(true);
     updateMeta();
     syncHeightPanel();
@@ -7594,7 +7609,10 @@
     el.toolsToggle.setAttribute('aria-expanded', String(state.toolsOpen));
     el.toolsDrawer.setAttribute('aria-hidden', String(!state.toolsOpen));
     el.toolsToggle.title = state.toolsOpen ? T('Скрыть инструменты') : T('Инструменты');
-    if (!state.toolsOpen) setWaterFlyout(false);
+    if (!state.toolsOpen) {
+      setWaterFlyout(false);
+      setLandFlyout(false);
+    }
   }
 
   function setWaterFlyout(open) {
@@ -7603,6 +7621,16 @@
     el.waterTool.setAttribute('aria-expanded', String(state.waterFlyoutOpen));
     const group = el.waterTool.closest('.tool-group');
     if (group) group.classList.toggle('flyout-open', state.waterFlyoutOpen);
+  }
+
+  /** Вылет «Суши»: внутри кисть высоты — как у «Воды» река/озеро/болото. */
+  function setLandFlyout(open) {
+    state.landFlyoutOpen = !!open;
+    if (!el.landFlyout || !el.landTool) return;
+    el.landFlyout.classList.toggle('open', state.landFlyoutOpen);
+    el.landTool.setAttribute('aria-expanded', String(state.landFlyoutOpen));
+    const group = el.landTool.closest('.tool-group');
+    if (group) group.classList.toggle('flyout-open', state.landFlyoutOpen);
   }
 
   function setTool(tool) {
@@ -7630,6 +7658,11 @@
       el.waterTool.classList.toggle('active', tool === 'water' || tool === 'river' || tool === 'lake' || tool === 'marsh');
     }
     if (tool !== 'water' && tool !== 'river' && tool !== 'lake') setWaterFlyout(false);
+    // «Суша» подсвечена, когда выбрана кисть высоты из её вылета
+    if (el.landTool) {
+      el.landTool.classList.toggle('active', tool === 'land' || tool === 'height');
+    }
+    if (tool !== 'land' && tool !== 'height') setLandFlyout(false);
     el.stage.classList.toggle('pan-tool', tool === 'pan');
     el.stage.classList.toggle('edit-tool', tool === 'select');
     el.stage.classList.toggle('text-tool', tool === 'text');
@@ -9086,11 +9119,17 @@
     el.toolbarButtons = Array.from(document.querySelectorAll('[data-tool]'));
     el.toolbarButtons.forEach((b) => b.addEventListener('click', () => {
       const tool = b.dataset.tool;
-      // «Вода» — родитель для реки и озера: повторный клик сворачивает вылет
+      // «Вода» и «Суша» — родители вылетов: повторный клик сворачивает вылет
       if (tool === 'water') {
         const close = state.tool === 'water' && state.waterFlyoutOpen;
         setTool('water');
         setWaterFlyout(!close);
+        return;
+      }
+      if (tool === 'land') {
+        const close = state.tool === 'land' && state.landFlyoutOpen;
+        setTool('land');
+        setLandFlyout(!close);
         return;
       }
       setTool(tool);
@@ -9098,11 +9137,12 @@
 
     el.toolsToggle.addEventListener('click', () => setToolsOpen(!state.toolsOpen));
 
-    // Клик мимо «Воды» и её вылета убирает вылет, но не сам ящик.
+    // Клик мимо «Воды»/«Суши» и их вылетов убирает вылет, но не сам ящик.
     document.addEventListener('pointerdown', (e) => {
-      if (!state.waterFlyoutOpen) return;
+      if (!state.waterFlyoutOpen && !state.landFlyoutOpen) return;
       if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle')) return;
       setWaterFlyout(false);
+      setLandFlyout(false);
     });
 
     document.querySelectorAll('[data-action]').forEach((b) => {
@@ -9578,6 +9618,11 @@
       if (state.waterFlyoutOpen && e.key === 'Escape') {
         e.preventDefault();
         setWaterFlyout(false);
+        return;
+      }
+      if (state.landFlyoutOpen && e.key === 'Escape') {
+        e.preventDefault();
+        setLandFlyout(false);
         return;
       }
       // «Видимость» — не модальное окно: Esc только закрывает панель,
@@ -10392,6 +10437,8 @@
     el.toolsDrawer = $('tools-drawer');
     el.waterTool = $('water-tool');
     el.waterFlyout = $('water-flyout');
+    el.landTool = $('land-tool');
+    el.landFlyout = $('land-flyout');
     el.metaSize = $('meta-size');
     el.metaWorld = $('meta-world');
     el.metaSeed = $('meta-seed');

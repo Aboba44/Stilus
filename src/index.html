@@ -95,10 +95,20 @@
       </button>
 
       <div class="tools-drawer" id="tools-drawer" aria-hidden="true">
-        <button class="tool" data-tool="land" title="Кисть суши (B)" data-i18n-title="Кисть суши (B)">
-          <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
-          <span data-i18n="Суша">Суша</span>
-        </button>
+        <div class="tool-group" id="land-group">
+          <button class="tool tool-parent" data-tool="land" id="land-tool" title="Кисть суши (B)" data-i18n-title="Кисть суши (B)" aria-expanded="false" aria-controls="land-flyout">
+            <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
+            <span data-i18n="Суша">Суша</span>
+            <span class="tool-caret" aria-hidden="true"></span>
+          </button>
+          <div class="tools-flyout" id="land-flyout">
+            <button class="fly-tool" data-tool="height" title="Кисть высоты (G)" data-i18n-title="Кисть высоты (G)">
+              <svg viewBox="0 0 24 24"><path d="M3 18.5 8.4 9.8l3.4 2.6 3.2-5.2 6 11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span data-i18n="Высота">Высота</span>
+              <kbd>G</kbd>
+            </button>
+          </div>
+        </div>
 
         <div class="tool-group">
           <button class="tool tool-parent" data-tool="water" id="water-tool" title="Кисть воды (E)" data-i18n-title="Кисть воды (E)" aria-expanded="false" aria-controls="water-flyout">
@@ -124,11 +134,6 @@
             </button>
           </div>
         </div>
-
-        <button class="tool" data-tool="height" title="Кисть высоты (G)" data-i18n-title="Кисть высоты (G)">
-          <svg viewBox="0 0 24 24"><path d="M3 18.5 8.4 9.8l3.4 2.6 3.2-5.2 6 11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <span data-i18n="Высота">Высота</span>
-        </button>
 
         <button class="tool" data-tool="country" title="Границы стран (C)" data-i18n-title="Границы стран (C)">
           <svg viewBox="0 0 24 24"><path d="M4.4 3.4v17.2M19.6 3.4v17.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.4 6.6c3.6 0 3.6 2.8 7.6 2.8s4-2.8 7.6-2.8M4.4 12.2c3.2 0 3.2 2.8 7.6 2.8s4.4-2.8 7.6-2.8M4.4 17.4c2.6 0 2.6 2.2 6 2.2s3.4-2.2 6-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="2 2.4"/></svg>

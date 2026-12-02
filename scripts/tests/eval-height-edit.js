@@ -43,6 +43,14 @@
   }
 
   // --- 1. инструмент и панель
+  // «Высота» живёт в вылете «Суши», как река и озеро — в вылете «Воды».
+  const landBtn = document.getElementById('land-tool');
+  out.hasLandFlyout = !!document.getElementById('land-flyout');
+  if (landBtn) {
+    landBtn.click();
+    await wait(60);
+  }
+  out.flyoutOpen = state.landFlyoutOpen === true;
   const btn = document.querySelector('[data-tool="height"]');
   out.hasTool = !!btn;
   if (!btn) return out;
@@ -60,6 +68,8 @@
   const cx = rect.left + rect.width / 2;
   const cy = rect.top + rect.height / 2;
   const before = Uint8Array.from(doc.hydro.elevCoarse.data);
+  const altBefore = Float32Array.from(doc.climate.alt);
+  const tempBefore = Float32Array.from(doc.climate.temp);
   const ev = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
     clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1,
     pointerId: 7, pointerType: 'mouse', bubbles: true
@@ -67,26 +77,28 @@
   ev('pointerdown', cx, cy);
   ev('pointermove', cx + 12, cy + 6);
   ev('pointerup', cx + 12, cy + 6);
-  await wait(80);
+  await wait(120);
   let changed = 0;
   for (let i = 0; i < before.length; i++) if (doc.hydro.elevCoarse.data[i] !== before[i]) changed++;
   out.changedCells = changed;
   out.stale = state.heightStale === true;
   out.recalcEnabled = !document.getElementById('height-recalc').disabled;
-  console.log('changed', changed, 'stale', state.heightStale);
+  // Высота должна быть видна сразу, до кнопки: alt пересчитан из байтов.
+  out.altRefreshed = doc.climate.alt.some((v, i) => Math.abs(v - altBefore[i]) > 1);
+  console.log('changed', changed, 'stale', state.heightStale, 'alt', out.altRefreshed);
   if (!changed) fail('мазок не изменил высоту');
   if (!out.stale) fail('правка не помечена как «есть правки»');
   if (!out.recalcEnabled) fail('кнопка «Пересчитать климат» не включилась');
+  if (!out.altRefreshed) fail('высота не пересчиталась сразу после мазка');
 
-  // --- 3. пересчёт климата
-  const altBefore = doc.climate.alt.slice();
+  // --- 3. пересчёт климата: температура должна измениться (высота уже видна)
   document.getElementById('height-recalc').click();
   await wait(400);
-  let altDiff = 0;
-  for (let i = 0; i < altBefore.length; i++) if (Math.abs(doc.climate.alt[i] - altBefore[i]) > 1) altDiff++;
-  out.altDiff = altDiff;
+  let tempDiff = 0;
+  for (let i = 0; i < tempBefore.length; i++) if (Math.abs(doc.climate.temp[i] - tempBefore[i]) > 0.3) tempDiff++;
+  out.tempDiff = tempDiff;
   out.recalcDisabled = document.getElementById('height-recalc').disabled;
-  if (!altDiff) fail('климат не пересчитался: высоты те же');
+  if (!tempDiff) fail('климат не пересчитался: температура та же');
   if (!out.recalcDisabled) fail('кнопка осталась включённой после пересчёта');
 
   // --- 4. undo возвращает высоту

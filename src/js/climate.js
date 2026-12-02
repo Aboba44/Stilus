@@ -954,9 +954,44 @@
     return lat < -90 ? -90 : lat > 90 ? 90 : lat;
   }
 
+  /**
+   * Высоты из байтов грубой высоты — без температуры, осадков и течений.
+   * Нужны кисти высоты: правка должна быть видна сразу, а полный климат
+   * считается по кнопке. Формула та же, что в `build`: квант → сглаживание
+   * два прохода → вогнутая шкала.
+   */
+  const altWork = { n: 0, elev: null, tmp: null, out: null };
+
+  function altitudesFrom(opts) {
+    const gw = opts.gw | 0;
+    const gh = opts.gh | 0;
+    const n = gw * gh;
+    if (!n) return new Float32Array(0);
+    if (altWork.n !== n) {
+      altWork.n = n;
+      altWork.elev = new Float32Array(n);
+      altWork.tmp = new Float32Array(n);
+      altWork.out = new Float32Array(n);
+    }
+    const elev = altWork.elev;
+    const land = opts.land;
+    const max = opts.max > 0 ? opts.max : 1;
+    const src = opts.elev;
+    for (let i = 0; i < n; i++) {
+      elev[i] = land && land[i] && src[i] > 0 ? (src[i] / 255) * max : 0;
+    }
+    const work = { tmp: altWork.tmp, out: altWork.out };
+    let smooth = elev;
+    for (let pass = 0; pass < 2; pass++) smooth = smoothLand(smooth, land, gw, gh, work);
+    const alt = opts.out && opts.out.length === n ? opts.out : new Float32Array(n);
+    for (let i = 0; i < n; i++) alt[i] = altitudeOf(smooth[i]);
+    return alt;
+  }
+
   AF.Climate = {
     build,
     estimate,
+    altitudesFrom,
     classify,
     latitudeAt,
     latitudeAtY,

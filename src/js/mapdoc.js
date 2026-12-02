@@ -490,6 +490,33 @@
     }
 
     /**
+     * Быстрый пересчёт ТОЛЬКО высот из правленых байтов: кисть высоты должна
+     * показывать результат сразу, а температура, осадки и биомы остаются
+     * старыми до кнопки «Пересчитать климат».
+     */
+    refreshHeights() {
+      const cl = this.climate;
+      const ec = this.hydro && this.hydro.elevCoarse;
+      const F = window.AF && window.AF.Climate;
+      if (!cl || !ec || !ec.data || !F || !F.altitudesFrom) return false;
+      cl.alt = F.altitudesFrom({
+        land: cl.land,
+        elev: ec.data,
+        max: ec.max,
+        gw: cl.gw,
+        gh: cl.gh,
+        out: cl.alt
+      });
+      // Производные от высоты кэши сбрасываем: иначе горизонтали и отмывка
+      // останутся от старого рельефа.
+      this._contourField = null;
+      this._reliefShade = null;
+      this._heightRamp = null;
+      this.buildClimateColors();
+      return true;
+    }
+
+    /**
      * Кисть высоты: меняет байты `hydro.elevCoarse` — ту самую высоту, из
      * которой считается климат. Ничего не пересчитывает: климат, реки и горы
      * после правки устаревают, их обновляют отдельно.
