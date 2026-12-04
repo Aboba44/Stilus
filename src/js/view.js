@@ -1221,14 +1221,25 @@
         }
       }
 
-      // узлы — только у ручных фич и только если их не сотни
-      const manual = pts.length <= 600;
-      if (manual) {
+      // Ручки: у реки — скелет (4–20 точек), а не каждая вершина плотной
+      // ломаной. Раньше кружок рисовался на каждую из сотен вершин с шагом
+      // меньше пикселя: выбранная река превращалась в цепочку бус, и за неё
+      // нельзя было взяться. У полигонов (озеро, болото) — прореженные вершины.
+      const handles = Array.isArray(water.handles) ? water.handles : null;
+      let nodes = null;
+      if (handles && handles.length) {
+        nodes = handles;
+      } else if (pts.length <= 600) {
+        nodes = [];
+        const step = sel.kind === 'lake' ? 3 : 1;
+        for (let i = 0; i < pts.length; i += step) nodes.push(i);
+      }
+      if (nodes) {
         ctx.fillStyle = 'rgba(255, 240, 210, 0.95)';
         ctx.strokeStyle = 'rgba(30, 24, 14, 0.85)';
         ctx.lineWidth = Math.max(1, 0.8 / zoom);
-        const r = Math.max(1.6, 3 / zoom);
-        for (let i = 0; i < pts.length; i += sel.kind === 'lake' ? 3 : 1) {
+        const r = Math.max(1.4, 2.4 / zoom);
+        for (const i of nodes) {
           const active = water.node === i;
           ctx.fillStyle = active ? 'rgba(255, 196, 80, 0.98)' : 'rgba(255, 240, 210, 0.95)';
           ctx.beginPath();

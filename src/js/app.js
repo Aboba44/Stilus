@@ -1493,6 +1493,15 @@
       const copy = JSON.parse(JSON.stringify(river));
       copy.id = ++riverId;
       if (!copy.mouth || copy.mouth.type === 'lake') copy.mouth = { type: 'basin', id: null };
+      // Связь со стволом у старой сборки указывала на её id; в новой сборке
+      // те же номера — другие реки. Связь сбрасываем, `Hydro.repair` найдёт
+      // ствол заново по геометрии.
+      if (copy.mouth) {
+        delete copy.mouth.node;
+        delete copy.mouth.parent;
+        delete copy.mouth.at;
+      }
+      delete copy.jn;
       fresh.rivers.push(copy);
     }
     // Болото — такой же ручной слой: пересчёт заменяет только 'gen'.
@@ -1503,6 +1512,14 @@
       const copy = JSON.parse(JSON.stringify(marsh));
       copy.id = ++marshId;
       fresh.marshes.push(copy);
+    }
+    // Новая сборка — новые id: ручные устья заново привязываем к стволам.
+    if (AF.Hydro && AF.Hydro.repair) {
+      try {
+        AF.Hydro.repair(fresh, {});
+      } catch (err) {
+        console.warn('Связи рек не восстановились:', err);
+      }
     }
     updateHydroStats(fresh);
     return fresh;
@@ -3352,25 +3369,57 @@
     if (!feature || !doc) return;
     let mode = 'move';
     let index = -1;
+    let from = -1;
+    let to = -1;
     const pts = feature.item.pts || [];
     const zoom = state.view ? state.view.zoom : 1;
-    const pick = 8 / zoom;
-    if (pts.length <= 2000) {
+    const pick = 9 / zoom;
+    // Ручка — точка скелета, а не любая вершина: иначе за реку нельзя
+    // взяться «между ручками», и одна и та же точка ловит курсор по-разному
+    // в зависимости от того, как часто её пересэмплила трассировка.
+    const handles = feature.kind === 'river' ? waterHandleIndices(feature) : null;
+    if (handles && handles.length) {
       let best = Infinity;
-      for (let i = 0; i < pts.length; i++) {
+      for (const i of handles) {
         const d = Math.hypot(pts[i][0] - world.x, pts[i][1] - world.y);
         if (d <= pick && d < best) {
           best = d;
           index = i;
         }
       }
-      if (index >= 0) mode = 'vertex';
+      if (index >= 0) {
+        mode = 'vertex';
+        // Радиус изгиба — доля длины реки, а не расстояние до соседней ручки:
+        // у извилистого русла ручки стоят часто, и «до соседней» давало бы
+        // изгиб в три пикселя. Тянем участок ~5 % длины (10–60 px).
+        let len = 0;
+        for (let i = 1; i < pts.length; i++) {
+          len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        }
+        const radius = clamp(len * 0.05, 10, 60);
+        from = index;
+        let d = 0;
+        while (from > 0) {
+          d += Math.hypot(pts[from][0] - pts[from - 1][0], pts[from][1] - pts[from - 1][1]);
+          if (d > radius) break;
+          from--;
+        }
+        to = index;
+        d = 0;
+        while (to < pts.length - 1) {
+          d += Math.hypot(pts[to + 1][0] - pts[to][0], pts[to + 1][1] - pts[to][1]);
+          if (d > radius) break;
+          to++;
+        }
+      }
     }
     state.waterDrag = {
       kind: feature.kind,
       id: feature.item.id,
       mode,
       index,
+      from,
+      to,
       startX: world.x,
       startY: world.y,
       pts0: pts.map((p) => [p[0], p[1]]),
@@ -3390,10 +3439,27 @@
     let dx = world.x - drag.startX;
     let dy = world.y - drag.startY;
     if (drag.mode === 'vertex') {
-      const p0 = drag.pts0[drag.index];
-      const x = clamp(p0[0] + dx, 0, doc.w - 1);
-      const y = clamp(p0[1] + dy, 0, doc.h - 1);
-      feature.item.pts[drag.index] = [+x.toFixed(1), +y.toFixed(1)];
+      const from = drag.from >= 0 ? drag.from : drag.index;
+      const to = drag.to >= 0 ? drag.to : drag.index;
+      // Тянем не одну вершину, а дугу до соседних ручек: сначала возвращаем
+      // участок к исходной форме, потом накладываем сдвиг с затуханием.
+      for (let i = from; i <= to; i++) {
+        const p = drag.pts0[i];
+        feature.item.pts[i] = [p[0], p[1]];
+      }
+      if (AF.Hydro && AF.Hydro.bendInto) {
+        AF.Hydro.bendInto(feature.item.pts, from, to, drag.index, dx, dy);
+      } else {
+        const p0 = drag.pts0[drag.index];
+        feature.item.pts[drag.index] = [p0[0] + dx, p0[1] + dy];
+      }
+      for (let i = from; i <= to; i++) {
+        const p = feature.item.pts[i];
+        feature.item.pts[i] = [
+          +clamp(p[0], 0, doc.w - 1).toFixed(1),
+          +clamp(p[1], 0, doc.h - 1).toFixed(1)
+        ];
+      }
     } else {
       // сдвиг целиком: не даём фиче уехать за лист
       let minX = Infinity;
@@ -3431,10 +3497,10 @@
     if (!drag) return;
     if (state.view) state.view.clearScratch();
     if (drag.moved) {
-      commitHydro(drag.before, drag.rect);
+      const rect = commitHydro(drag.before, drag.rect) || drag.rect;
       if (state.view) {
-        state.view.invalidateRect(drag.rect);
-        state.view.renderNow(state.doc, drag.rect);
+        state.view.invalidateRect(rect);
+        state.view.renderNow(state.doc, rect);
       }
     }
     refreshWaterIssues();
@@ -3446,7 +3512,18 @@
 
   function commitHydro(before, rect) {
     const doc = state.doc;
-    if (!doc || !doc.hydro) return;
+    if (!doc || !doc.hydro) return rect;
+    // Система: устья притоков держатся за стволы. Ремонт идёт до снимка
+    // «после», чтобы отмена возвращала уже починенное состояние; если ремонт
+    // задел соседей, перерисовываем и их.
+    if (AF.Hydro && AF.Hydro.repair) {
+      try {
+        const rep = AF.Hydro.repair(doc.hydro, rect ? { rect } : {});
+        if (rep && rep.rect) rect = rect ? unionRect(rect, rep.rect) : rep.rect;
+      } catch (err) {
+        console.warn('Ремонт гидросети не удался:', err);
+      }
+    }
     state.undo.push({ type: 'hydro', before, after: cloneHydro(doc.hydro) });
     if (state.undo.length > 40) state.undo.shift();
     state.redo.length = 0;
@@ -3458,6 +3535,7 @@
       state.view.invalidateRect(rect);
       requestFlush(rect);
     }
+    return rect;
   }
 
   function deleteWater() {
@@ -3527,6 +3605,31 @@
     drawScene();
   }
 
+  /**
+   * Ручки редактора реки: не каждая вершина плотной ломаной (их сотни, шаг
+   * меньше пикселя), а скелет из 4–20 точек, который держит форму. Геометрия
+   * остаётся плотной: ручки — это вид и способ правки, а не данные, поэтому
+   * `.wmap`, рендер и проверка физики не меняются.
+   */
+  function waterHandleIndices(feature) {
+    const pts = feature.item.pts || [];
+    const all = pts.map((_, i) => i);
+    if (feature.kind !== 'river' || pts.length < 3 || !AF.Hydro || !AF.Hydro.simplifyIdx) {
+      return all;
+    }
+    const cache = state.waterHandles;
+    if (cache && cache.id === feature.item.id && cache.n === pts.length) return cache.indices;
+    const w = Array.isArray(feature.item.w) && feature.item.w.length
+      ? feature.item.w[(feature.item.w.length / 2) | 0]
+      : Number(feature.item.w) || 2;
+    // Допуск — около половины ширины русла: изгиб уже ширины на карте не
+    // читается, а излучины сохраняются.
+    const tol = clamp(w * 0.6, 0.75, 8);
+    const indices = AF.Hydro.simplifyIdx(pts, tol);
+    state.waterHandles = { id: feature.item.id, n: pts.length, indices };
+    return indices;
+  }
+
   /** Что нарисовать поверх карты: черновик жеста и/или выбранная фича. */
   function waterEditState() {
     const out = {};
@@ -3547,6 +3650,7 @@
         w: feature.kind === 'river' ? feature.item.w : null,
         density: feature.kind === 'marsh' ? feature.item.density : null
       };
+      if (feature.kind === 'river') out.handles = waterHandleIndices(feature);
       if (state.waterPhysics && state.waterIssues) out.issues = state.waterIssues;
       out.node = state.waterNodeSel && state.waterNodeSel.id === feature.item.id
         ? state.waterNodeSel.index
@@ -9861,7 +9965,7 @@
           ? '«' + item.name + '»'
           : water.kind === 'river' ? T('река') : water.kind === 'marsh' ? T('болото') : T('озеро');
         hint = water.kind === 'river'
-          ? T('{name} · тяните целиком или за узел · [ ] ширина · Del удалить · Esc снять', { name })
+          ? T('{name} · тяните целиком или за ручку · [ ] ширина · Del удалить · Esc снять', { name })
           : water.kind === 'marsh'
             ? T('{name} · тяните целиком или за узел · плотность справа · Del удалить · Esc снять', { name })
             : T('{name} · тяните целиком · Del удалить · Esc снять', { name });
@@ -10356,6 +10460,15 @@
               }
             : null;
           doc.setHydro(hydroData || null);
+          // Старая карта без узлов: связи восстанавливаем из геометрии —
+          // устья прижимаются к стволам, дальше система следит за ними сама.
+          if (hydroData && Hydro && Hydro.relink && !(hydroData.nodes && hydroData.nodes.length)) {
+            try {
+              Hydro.relink(doc.hydro);
+            } catch (err) {
+              console.warn('Связи рек не восстановились:', err);
+            }
+          }
           doc.hydroStale = !!data.hydroStale && !!hydroData;
           // Климат — из сохранённой грубой высоты: поля не пишутся, но и не
           // зависят от версии генератора. Старые карты без блока остаются без

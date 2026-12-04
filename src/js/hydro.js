@@ -1005,9 +1005,13 @@
     return out;
   }
 
-  /** Упрощение Дугласа–Пекера: убирает лестницу D8, не меняя форму. */
-  function simplify(pts, tol) {
-    if (pts.length < 3) return pts;
+  /**
+   * Индексы опорных точек ломаной (Дуглас—Пекер): те вершины, что держат форму.
+   * Это ручки редактора, а не данные: сама река остаётся плотной ломаной,
+   * поэтому рендер, проверка физики и `.wmap` не меняются.
+   */
+  function simplifyIdx(pts, tol) {
+    if (pts.length < 3) return pts.map((_, i) => i);
     const keep = new Uint8Array(pts.length);
     keep[0] = 1;
     keep[pts.length - 1] = 1;
@@ -1037,8 +1041,34 @@
       }
     }
     const out = [];
-    for (let i = 0; i < pts.length; i++) if (keep[i]) out.push(pts[i]);
+    for (let i = 0; i < pts.length; i++) if (keep[i]) out.push(i);
     return out;
+  }
+
+  function simplify(pts, tol) {
+    return simplifyIdx(pts, tol).map((i) => pts[i]);
+  }
+
+  /**
+   * Изгиб участка полилинии: вес 1 в `index` и 0 на `from`/`to`, плавно между
+   * ними (smoothstep — у краёв нулевой наклон, поэтому на стыке нет излома).
+   * Ручка тянет не одну вершину (иначе шип), а целую дугу; за краями участка
+   * `from`/`to` полилиния остаётся на месте. Меняет `pts` на месте.
+   */
+  function bendInto(pts, from, to, index, dx, dy) {
+    if (!pts.length || !(dx || dy)) return;
+    from = Math.max(0, from | 0);
+    to = Math.min(pts.length - 1, to | 0);
+    index = Math.max(from, Math.min(to, index | 0));
+    for (let i = from; i <= to; i++) {
+      const t = i === index ? 1 : i < index
+        ? (index > from ? (i - from) / (index - from) : 0)
+        : (to > index ? (to - i) / (to - index) : 0);
+      const w = t * t * (3 - 2 * t);
+      if (w <= 0) continue;
+      pts[i][0] += dx * w;
+      pts[i][1] += dy * w;
+    }
   }
 
   /**
@@ -1536,7 +1566,385 @@
         });
       }
     }
-    for (const e of extra) rivers.push(e);
+    for (const e of extra) {
+      e.id = rivers.length;
+      rivers.push(e);
+    }
+  }
+
+  // ------------------------------------------------------- узлы и правила
+
+  /**
+   * Ближайшая точка на ломаной реки. Возвращает расстояние, точку, номер
+   * сегмента и долю по нему; null, если ближе maxD не нашлось.
+   */
+  function nearestOnRiver(river, x, y, maxD) {
+    const pts = river && river.pts;
+    if (!pts || pts.length < 2) return null;
+    let best = null;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      let t = l2 > 0 ? ((x - a[0]) * dx + (y - a[1]) * dy) / l2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = a[0] + dx * t;
+      const qy = a[1] + dy * t;
+      const d = Math.hypot(qx - x, qy - y);
+      if (!best || d < best.d) best = { d, x: qx, y: qy, i, t };
+    }
+    if (maxD != null && best.d > maxD) return null;
+    return best;
+  }
+
+  /**
+   * Точка на реке по доле длины (0 — исток, 1 — устье). Узел хранит именно
+   * долю, а не номер сегмента: тогда он переживает вставку и удаление точек.
+   */
+  function arcPointAt(river, f) {
+    const pts = river && river.pts;
+    if (!pts || pts.length < 2) return null;
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    }
+    if (!(total > 0)) return { x: pts[0][0], y: pts[0][1], i: 1, t: 0 };
+    let target = Math.max(0, Math.min(1, f)) * total;
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (acc + seg >= target) {
+        const t = seg > 0 ? (target - acc) / seg : 0;
+        return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, i, t };
+      }
+      acc += seg;
+    }
+    const n = pts.length - 1;
+    return { x: pts[n][0], y: pts[n][1], i: n, t: 1 };
+  }
+
+  /** Доля длины реки, ближайшая к точке (для узла). */
+  function arcFractionAt(river, x, y) {
+    const pts = river && river.pts;
+    if (!pts || pts.length < 2) return null;
+    const hit = nearestOnRiver(river, x, y, null);
+    if (!hit) return null;
+    let total = 0;
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const seg = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      total += seg;
+      if (i < hit.i) acc += seg;
+      else if (i === hit.i) acc += seg * hit.t;
+    }
+    return total > 0 ? acc / total : 0;
+  }
+
+  /**
+   * Узлы слияний: у притока и ствола одна общая точка с id. Без этого связь
+   * живёт только в координатах: сдвинул ствол — устье оторвалось. Узел даёт
+   * системе точку, за которую держатся все, кто в неё впадает.
+   */
+  function buildNodes(rivers, cell) {
+    const nodes = [];
+    const byKey = new Map();
+    const g = Math.max(1, cell * 2.5);
+    const key = (gx, gy) => gx + ',' + gy;
+    // Сетка сегментов: поиск ствола под устьем не должен быть O(рек²).
+    const grid = new Map();
+    for (const o of rivers) {
+      if (!o.pts || o.pts.length < 2) continue;
+      for (let i = 1; i < o.pts.length; i++) {
+        const a = o.pts[i - 1];
+        const b = o.pts[i];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const steps = Math.max(1, Math.ceil(len / g));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const gx = Math.floor((a[0] + (b[0] - a[0]) * t) / g);
+          const gy = Math.floor((a[1] + (b[1] - a[1]) * t) / g);
+          const k = key(gx, gy);
+          let list = grid.get(k);
+          if (!list) grid.set(k, (list = []));
+          list.push({ f: o, a, b });
+        }
+      }
+    }
+    const radius = g * 2;
+    for (const r of rivers) {
+      if (!r.mouth || r.mouth.type !== 'junction' || !r.pts || r.pts.length < 2) continue;
+      const p = r.pts[r.pts.length - 1];
+      let best = null;
+      const gx = Math.floor(p[0] / g);
+      const gy = Math.floor(p[1] / g);
+      for (let yy = gy - 1; yy <= gy + 1; yy++) {
+        for (let xx = gx - 1; xx <= gx + 1; xx++) {
+          const list = grid.get(key(xx, yy));
+          if (!list) continue;
+          for (const s of list) {
+            if (s.f === r) continue;
+            const a = s.a;
+            const b = s.b;
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const l2 = dx * dx + dy * dy;
+            let t = l2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const qx = a[0] + dx * t;
+            const qy = a[1] + dy * t;
+            const d = Math.hypot(qx - p[0], qy - p[1]);
+            if (d <= radius && (!best || d < best.d)) best = { d, x: qx, y: qy, parent: s.f };
+          }
+        }
+      }
+      if (!best) {
+        r.mouth.parent = null;
+        r.mouth.node = null;
+        continue;
+      }
+      // Устья, сошедшиеся ближе половины пикселя, — один узел: иначе у одного
+      // слияния появляется несколько почти совпадающих узлов.
+      const kx = Math.round(best.x * 2) / 2;
+      const ky = Math.round(best.y * 2) / 2;
+      const nk = kx.toFixed(2) + ',' + ky.toFixed(2);
+      let node = byKey.get(nk);
+      if (!node) {
+        node = { id: nodes.length + 1, x: +kx.toFixed(2), y: +ky.toFixed(2) };
+        nodes.push(node);
+        byKey.set(nk, node);
+      }
+      r.mouth.parent = best.parent.id;
+      r.mouth.node = node.id;
+      const at = arcFractionAt(best.parent, best.x, best.y);
+      r.mouth.at = at == null ? null : +at.toFixed(4);
+      r.pts[r.pts.length - 1] = [node.x, node.y];
+      if (!r.jn) r.jn = [];
+      if (r.jn.indexOf(node.id) < 0) r.jn.push(node.id);
+    }
+    return nodes;
+  }
+
+  /**
+   * Убирает соседние точки ближе 0.05 px (и их ширины). Возвращает true, если
+   * что-то убрано. Это чисто механическая чистка: форма русла не меняется.
+   */
+  function dedupeRiver(r) {
+    const pts = r && r.pts;
+    if (!pts || pts.length < 2) return false;
+    let touched = false;
+    for (let i = pts.length - 1; i >= 1; i--) {
+      if (Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) < 0.05) {
+        pts.splice(i, 1);
+        if (Array.isArray(r.w) && r.w.length > i) r.w.splice(i, 1);
+        if (Array.isArray(r.wM) && r.wM.length > i) r.wM.splice(i, 1);
+        touched = true;
+      }
+    }
+    return touched;
+  }
+
+  /** Границы реки: нужны для локального ремонта и проверок. */
+  function riverBounds(r) {
+    if (!r.pts || !r.pts.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of r.pts) {
+      if (p[0] < x0) x0 = p[0];
+      if (p[1] < y0) y0 = p[1];
+      if (p[0] > x1) x1 = p[0];
+      if (p[1] > y1) y1 = p[1];
+    }
+    return { x0, y0, x1, y1 };
+  }
+
+  function rectsOverlap(a, b, pad) {
+    const p = pad || 0;
+    return a.x0 <= b.x1 + p && a.x1 >= b.x0 - p && a.y0 <= b.y1 + p && a.y1 >= b.y0 - p;
+  }
+
+  function unionBounds(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return {
+      x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0),
+      x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1)
+    };
+  }
+
+  /**
+   * Нарушения, которые система не должна пропускать. Только чтение; ничего не
+   * меняет. Возвращает { ok, total, counts, samples }.
+   */
+  function validate(hydro, opts) {
+    opts = opts || {};
+    const rivers = (hydro && hydro.rivers) || [];
+    const list = (hydro && hydro.nodes) || [];
+    const byId = new Map();
+    for (const n of list) byId.set(n.id, n);
+    const parents = new Map();
+    for (const r of rivers) parents.set(r.id, r);
+    const counts = {
+      short: 0, widths: 0, dupe: 0, widthDown: 0,
+      noNode: 0, noParent: 0, nodeMiss: 0, nodeOff: 0
+    };
+    const samples = [];
+    const note = (kind, r, extra) => {
+      counts[kind] = (counts[kind] || 0) + 1;
+      if (samples.length < 5) samples.push({ kind, id: r && r.id, ...(extra || {}) });
+    };
+    for (const r of rivers) {
+      const pts = r.pts || [];
+      if (pts.length < 2) { note('short', r); continue; }
+      // Ширина бывает числом, парой [исток, устье] (ручные и старые реки) или
+      // массивом по точкам (генерация). Всё три формы законны.
+      const wArr = Array.isArray(r.w) ? r.w : null;
+      const perPoint = !!wArr && wArr.length === pts.length;
+      if (wArr && !perPoint && wArr.length > 2) note('widths', r);
+      for (let i = 1; i < pts.length; i++) {
+        if (Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) < 0.05) {
+          note('dupe', r, { i });
+          break;
+        }
+      }
+      // Рукав дельты — не река, а ветвь: он делит расход, поэтому ширина к
+      // морю падает. Требование «не убывает» к нему не относится.
+      if (perPoint && !r.delta) {
+        for (let i = 1; i < r.w.length; i++) {
+          if (r.w[i] < r.w[i - 1] - 1e-6) { note('widthDown', r, { i }); break; }
+        }
+      }
+      if (!r.mouth || r.mouth.type !== 'junction') continue;
+      if (!r.mouth.node) { note('noNode', r); continue; }
+      const node = byId.get(r.mouth.node);
+      const parent = parents.get(r.mouth.parent);
+      if (!node) { note('nodeMiss', r, { node: r.mouth.node }); continue; }
+      if (!parent || parent === r) { note('noParent', r); continue; }
+      const p = pts[pts.length - 1];
+      if (Math.hypot(p[0] - node.x, p[1] - node.y) > 0.02) note('nodeOff', r, { node: node.id });
+      const hit = nearestOnRiver(parent, p[0], p[1], opts.nodeSnap == null ? 1.5 : opts.nodeSnap);
+      if (!hit) note('nodeOff', r, { node: node.id, why: 'parent' });
+    }
+    let total = 0;
+    for (const k of Object.keys(counts)) total += counts[k];
+    return { ok: total === 0, total, counts, samples };
+  }
+
+  /**
+   * Починка «механических» поломок: дубли, убывающая ширина, оторванные устья.
+   * Не двигает то, что человек нарисовал осознанно (подъёмы и пересечения
+   * остаются флагами проверки физики). Возвращает прямоугольник изменений.
+   */
+  function repair(hydro, opts) {
+    opts = opts || {};
+    const rivers = (hydro && hydro.rivers) || [];
+    const rect = opts.rect || null;
+    const pad = opts.pad == null ? 2 : opts.pad;
+    if (!Array.isArray(hydro.nodes)) hydro.nodes = [];
+    const byId = new Map();
+    for (const r of rivers) if (r.id != null) byId.set(r.id, r);
+    const nodes = new Map();
+    for (const n of hydro.nodes) nodes.set(n.id, n);
+    let changed = null;
+    const touch = (r) => {
+      const b = riverBounds(r);
+      if (b) changed = unionBounds(changed, b);
+    };
+    const inArea = (r) => {
+      if (!rect) return true;
+      const b = riverBounds(r);
+      return !!b && rectsOverlap(b, rect, pad);
+    };
+    // 1. Дубли точек и убывающая ширина.
+    for (const r of rivers) {
+      if (!inArea(r)) continue;
+      const pts = r.pts || [];
+      if (pts.length < 2) continue;
+      let touched = dedupeRiver(r);
+      if (Array.isArray(r.w) && !r.delta) {
+        for (let i = 1; i < r.w.length; i++) {
+          if (r.w[i] < r.w[i - 1]) { r.w[i] = r.w[i - 1]; touched = true; }
+        }
+      }
+      if (touched) touch(r);
+    }
+    // 2. Устья-слияния: узел обязан лежать на стволе.
+    const eps = Math.max(1, (hydro.cell || 4) * 1.5);
+    for (const r of rivers) {
+      if (!r.mouth || r.mouth.type !== 'junction' || !r.pts || r.pts.length < 2) continue;
+      if (!inArea(r)) continue;
+      const p = r.pts[r.pts.length - 1];
+      let parent = byId.get(r.mouth.parent);
+      // Ствол — источник правды: узел стоит на нём в своей доле длины, поэтому
+      // сдвинули ствол — устье поехало вместе с ним, а не «нашло ближайшую».
+      let hit = parent && parent !== r
+        ? (r.mouth.at != null && isFinite(r.mouth.at)
+          ? arcPointAt(parent, r.mouth.at)
+          : nearestOnRiver(parent, p[0], p[1], null))
+        : null;
+      if (!hit) {
+        // Ствол удалили или увели: ищем нового по всему миру, но только рядом.
+        let best = null;
+        for (const o of rivers) {
+          if (o === r || !o.pts || o.pts.length < 2) continue;
+          const b = riverBounds(o);
+          if (!b || !rectsOverlap(b, { x0: p[0], y0: p[1], x1: p[0], y1: p[1] }, eps)) continue;
+          const h = nearestOnRiver(o, p[0], p[1], eps);
+          if (h && (!best || h.d < best.d)) best = { ...h, river: o };
+        }
+        if (best) { hit = best; parent = best.river; }
+      }
+      if (!hit) {
+        // Ствол исчез и нового рядом нет: приток больше не приток, а русло,
+        // кончающееся в земле. Врать «слияние без узла» нельзя.
+        r.mouth = { type: 'basin', id: null };
+        if (r.jn) r.jn.length = 0;
+        touch(r);
+        continue;
+      }
+      const kx = Math.round(hit.x * 2) / 2;
+      const ky = Math.round(hit.y * 2) / 2;
+      const nk = kx.toFixed(2) + ',' + ky.toFixed(2);
+      let node = null;
+      for (const n of nodes.values()) {
+        if (n.x.toFixed(2) + ',' + n.y.toFixed(2) === nk) { node = n; break; }
+      }
+      if (!node) {
+        node = { id: hydro.nodes.length + 1, x: +kx.toFixed(2), y: +ky.toFixed(2) };
+        hydro.nodes.push(node);
+        nodes.set(node.id, node);
+      }
+      const moved = Math.abs(p[0] - node.x) > 0.01 || Math.abs(p[1] - node.y) > 0.01;
+      r.pts[r.pts.length - 1] = [node.x, node.y];
+      r.mouth.parent = parent.id;
+      r.mouth.node = node.id;
+      const at = arcFractionAt(parent, hit.x, hit.y);
+      r.mouth.at = at == null ? null : +at.toFixed(4);
+      if (!r.jn) r.jn = [];
+      if (r.jn.indexOf(node.id) < 0) r.jn.push(node.id);
+      if (moved) touch(r);
+    }
+    return { rect: changed, nodes: hydro.nodes.length };
+  }
+
+  /**
+   * Пересобрать связи для старой карты (в файле их не было): узлы и родители
+   * выводятся из геометрии. Геометрия не меняется, кроме прижатия устьев.
+   */
+  function relink(hydro) {
+    if (!hydro || !Array.isArray(hydro.rivers)) return null;
+    hydro.nodes = [];
+    for (const r of hydro.rivers) {
+      if (r.mouth && r.mouth.type === 'junction') {
+        r.mouth.parent = null;
+        r.mouth.node = null;
+      }
+      r.jn = [];
+    }
+    hydro.nodes = buildNodes(hydro.rivers, hydro.cell || 4);
+    return repair(hydro, {});
   }
 
   function build(opts) {
@@ -1562,6 +1970,7 @@
       widthKm,
       kmPerPx,
       rivers: [],
+      nodes: [],
       falls: [],
       marshes: [],
       stats: { rivers: 0, lakesCarved: 0, length: 0, lengthPerMp: 0, widthMax: 0, widthMaxM: 0, buildMs: 0 }
@@ -1965,6 +2374,10 @@
         mouth: res.mouth,
         a0,
         a1,
+        // Вода, которую участок приносит к слиянию: площадь в клетке ПЕРЕД
+        // узлом. `a1` — площадь уже в самом узле, она у всех притоков одна и
+        // та же, поэтому по ней нельзя решить, кто главный.
+        aIn: area[res.cells[Math.max(0, res.cells.length - 2)]] || a0,
         startKind: lakeOutlet[i] ? 'lake' : isSource(i) ? 'source' : 'junction'
       });
     }
@@ -1977,6 +2390,10 @@
     for (const r of reaches) byStart.set(r.start, r);
     const byEnd = new Map();
     for (const r of reaches) {
+      // Участок «узел → сразу вода» начинается и кончается в одной клетке: он
+      // не приток, а продолжение русла вниз, и в конкурсе за главного ему
+      // делать нечего — иначе он побеждал сам себя, и река рвалась в узле.
+      if (r.start === r.end) continue;
       if (!byEnd.has(r.end)) byEnd.set(r.end, []);
       byEnd.get(r.end).push(r);
     }
@@ -1988,7 +2405,11 @@
       }
       let best = list[0];
       for (const r of list) {
-        if (r.a1 > best.a1 + 1e-6 || (Math.abs(r.a1 - best.a1) <= 1e-6 && r.id < best.id)) best = r;
+        // Главный — тот, кто приносит к узлу больше воды. Сравнивать площадь
+        // в самом узле нельзя: она у всех притоков одна (это уже общая вода),
+        // и тогда главного выбирал порядок обхода сетки — русло рвалось на
+        // части, а на карте большая река кончалась в меньшей.
+        if (r.aIn > best.aIn + 1e-6 || (Math.abs(r.aIn - best.aIn) <= 1e-6 && r.id < best.id)) best = r;
       }
       mainAtEnd.set(end, best);
     }
@@ -2129,6 +2550,18 @@
         }
         pts = clean;
       }
+      // Точки ближе 0.05 px — один и тот же пиксель: сглаживание и меандр
+      // иногда сажают две вершины друг на друга. Держим такую же чистоту, какую
+      // потом требует система (`Hydro.validate`).
+      if (pts.length > 2) {
+        const uniq = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+          const q = uniq[uniq.length - 1];
+          if (Math.hypot(pts[i][0] - q[0], pts[i][1] - q[1]) < 0.05) continue;
+          uniq.push(pts[i]);
+        }
+        if (uniq.length >= 2) pts = uniq;
+      }
 
       const last = chain[chain.length - 1];
       const ws = [];
@@ -2149,10 +2582,36 @@
         if (i && wphys < wm[i - 1]) wphys = wm[i - 1];
         wm.push(+wphys.toFixed(2));
       }
+      // Ширина росла ступенькой: на слиянии площадь скачет сразу на всю воду
+      // притока, и русло выглядело набором «хвостов», каждый меньше
+      // предыдущего. Несколько проходов симметричного сглаживания растягивают
+      // уступ на несколько ширин — река расширяется постепенно. Профиль при
+      // этом остаётся неубывающим, а ширина у устья не меняется (на краях
+      // окно прижато к самой точке).
+      if (ws.length > 2) {
+        for (let pass = 0; pass < 4; pass++) {
+          const nws = ws.slice();
+          const nwm = wm.slice();
+          for (let i = 0; i < ws.length; i++) {
+            const a = Math.max(0, i - 1);
+            const b = Math.min(ws.length - 1, i + 1);
+            nws[i] = (ws[a] + 2 * ws[i] + ws[b]) / 4;
+            nwm[i] = (wm[a] + 2 * wm[i] + wm[b]) / 4;
+          }
+          for (let i = 0; i < ws.length; i++) {
+            ws[i] = +nws[i].toFixed(2);
+            wm[i] = +nwm[i].toFixed(2);
+            if (i && ws[i] < ws[i - 1]) ws[i] = ws[i - 1];
+            if (i && wm[i] < wm[i - 1]) wm[i] = wm[i - 1];
+          }
+        }
+      }
       // Приток заканчивается в узле слияния, где площадь уже общая: если взять
       // её, приток у устья становится шириной главной реки. Ширину последней
       // точки берём с участка до слияния.
       if (last.mouth && last.mouth.type === 'junction' && ws.length >= 2) {
+        // Узел слияния уже содержит общую воду; не даём притоку раздуться до
+        // ширины ствола, но и не сужаем его: ширина на узле = предыдущая.
         ws[ws.length - 1] = ws[ws.length - 2];
         wm[wm.length - 1] = wm[wm.length - 2];
       }
@@ -2194,6 +2653,9 @@
         source: 'gen',
         name: null
       });
+      // Какие участки вошли в эту реку: нужен проверке «главная река — один
+      // объект» и отладке; в файл не пишется.
+      for (const part of chain) part.feature = rivers.length - 1;
     }
 
     // Каждый исток и каждая точка перелива озера начинают свою реку.
@@ -2289,6 +2751,12 @@
       }
     }
 
+    // Узлы: общая точка притока и ствола. Строятся после сварки — иначе узел
+    // встал бы на старое место устья.
+    for (const r of rivers) dedupeRiver(r);
+    for (let i = 0; i < rivers.length; i++) if (rivers[i].id == null) rivers[i].id = i;
+    hydro.nodes = buildNodes(rivers, cell);
+
     let length = 0;
     for (const r of rivers) {
       for (let i = 1; i < r.pts.length; i++) length += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
@@ -2323,7 +2791,23 @@
     hydro._threshold = areaThreshold;
     hydro._elevAt = elevAtPoint;
     hydro._filledAt = waterLevelAt;
-    if (opts.debug) hydro._dbg = { area, recv, sink, filled, land, areaThreshold, qual, touchesSea: flow.touchesSea };
+    if (opts.debug) {
+      hydro._dbg = { area, recv, sink, filled, land, areaThreshold, qual, touchesSea: flow.touchesSea };
+      // Участки и то, в какую реку они вошли: проверка «главная река — один
+      // объект» смотрит, продолжает ли русло тот же объект, что и приток.
+      hydro._dbg.reaches = reaches.map((r) => ({
+        id: r.id,
+        start: r.start,
+        end: r.end,
+        a0: r.a0,
+        a1: r.a1,
+        aIn: r.aIn,
+        continues: !!r.continues,
+        mouth: r.mouth ? r.mouth.type : null,
+        startKind: r.startKind,
+        feature: r.feature == null ? -1 : r.feature
+      }));
+    }
     // Поле и пояса тектоники — для гор и проверок; в файл не идут.
     hydro.tectonics = tectonics;
     return hydro;
@@ -2632,6 +3116,8 @@
       widthKm: hydro.widthKm || null,
       kmPerPx: hydro.kmPerPx || null,
       rivers: hydro.rivers,
+      // Узлы слияний: общая точка притока и ствола.
+      nodes: hydro.nodes || [],
       falls: hydro.falls || [],
       marshes: hydro.marshes || [],
       // Солёные озёра — клетки сетки: по ним рендер делает мягкую подсветку.
@@ -2656,6 +3142,7 @@
       widthKm: Number(data.widthKm) > 0 ? Number(data.widthKm) : null,
       kmPerPx: Number(data.kmPerPx) > 0 ? Number(data.kmPerPx) : null,
       rivers: data.rivers,
+      nodes: Array.isArray(data.nodes) ? data.nodes : [],
       falls: Array.isArray(data.falls) ? data.falls : [],
       marshes: Array.isArray(data.marshes) ? data.marshes : [],
       salt: Array.isArray(data.salt) ? data.salt : [],
@@ -2674,6 +3161,11 @@
     pickCell,
     carveMask,
     smoothClosed,
-    simplifyClosed
+    simplifyClosed,
+    simplifyIdx,
+    bendInto,
+    validate,
+    repair,
+    relink
   };
 })();

@@ -1573,7 +1573,10 @@
             : [Math.max(2.5, (widths || 1) * 3.2)];
           const base = c.landLo || c.land || c.river;
           const vc = [Math.round(base[0] * 0.72), Math.round(base[1] * 0.68), Math.round(base[2] * 0.6)];
-          hydroStroke(routePts, vw, layer, outW, outH, wx0, wy0, stride, 1.0, false, vc, true, 0.14);
+          // Возвращённый прямоугольник обязан попасть в `bb`: композит читает
+          // слой только внутри него, и раньше тень обрезалась по границе
+          // тонкого русла — на карте оставались прямоугольные обрубки.
+          bb = hydroUnion2(bb, hydroStroke(routePts, vw, layer, outW, outH, wx0, wy0, stride, 1.0, false, vc, true, 0.14));
         }
         bb = hydroUnion2(bb, hydroStroke(routePts, widths, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true));
       }
@@ -2832,12 +2835,15 @@
       const wb = widthAt(i1, t1);
       const halfA = Math.max(minPx, worldWidth ? wa / stride : wa) * 0.5;
       const halfB = Math.max(minPx, worldWidth ? wb / stride : wb) * 0.5;
-      const half = (halfA + halfB) * 0.5;
+      // Ширина интерполируется вдоль отрезка, а не берётся средняя на весь
+      // отрезок: иначе каждый отрезок — капсула своей ширины, и русло
+      // читается как цепочка сегментов, а не одна лента.
+      const halfMax = Math.max(halfA, halfB);
 
-      let x0 = Math.floor(Math.min(ax, bx) - half - 1);
-      let x1 = Math.ceil(Math.max(ax, bx) + half + 1);
-      let y0 = Math.floor(Math.min(ay, by) - half - 1);
-      let y1 = Math.ceil(Math.max(ay, by) + half + 1);
+      let x0 = Math.floor(Math.min(ax, bx) - halfMax - 1);
+      let x1 = Math.ceil(Math.max(ax, bx) + halfMax + 1);
+      let y0 = Math.floor(Math.min(ay, by) - halfMax - 1);
+      let y1 = Math.ceil(Math.max(ay, by) + halfMax + 1);
       if (x1 < 0 || y1 < 0 || x0 >= outW || y0 >= outH) continue;
       if (x0 < 0) x0 = 0;
       if (y0 < 0) y0 = 0;
@@ -2859,6 +2865,7 @@
           const qx = ax + dx * t - cx;
           const qy = ay + dy * t - cy;
           const dist = Math.sqrt(qx * qx + qy * qy);
+          const half = halfA + (halfB - halfA) * t;
           const c = half + 0.5 - dist;
           if (c <= 0) continue;
           let v = c > 1 ? 255 : (c * 255) | 0;

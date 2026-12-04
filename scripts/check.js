@@ -62,6 +62,9 @@ const CHECKS = [
   // ------------------------------------------------------------------ гидросеть
   { name: 'hydro-test', file: 'scripts/hydro-test.js', tags: ['gen'], note: 'реки, озёра, шов воды' },
   { name: 'river-geography', file: 'scripts/tests/river-geography.js', args: ['1600', '1000'], tags: ['gen'], note: 'физика рек: устья, озёра, ширина, пересечения' },
+  { name: 'river-handles', file: 'scripts/tests/river-handles.js', args: ['1600', '1000'], tags: ['gen'], note: 'ручки редактора: скелет реки и изгиб участка' },
+  { name: 'river-main-stem', file: 'scripts/tests/river-main-stem.js', args: ['1600', '1000'], tags: ['gen'], note: 'главная река — один объект от истока до устья' },
+  { name: 'river-nodes', file: 'scripts/tests/river-nodes.js', args: ['1600', '1000'], tags: ['gen'], note: 'система рек: узлы, инварианты, авторемонт' },
   { name: 'rivers-land', file: 'scripts/tests/rivers-land.js', tags: ['gen'], note: 'реки только на суше' },
   { name: 'lakes-carve', file: 'scripts/tests/lakes-carve.js', tags: ['gen'], note: 'озёра-вырезы: маска меняется, источник цел' },
   { name: 'lakes-shape', file: 'scripts/tests/lakes-shape.js', tags: ['gen'], note: 'озёра: без прямых кромок' },

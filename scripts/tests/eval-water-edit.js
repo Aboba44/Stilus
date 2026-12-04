@@ -219,6 +219,12 @@
     generated: doc.hydro.rivers.filter((r) => r.source === 'gen').length,
     stale: !!doc.hydroStale
   };
+  // Пересчёт рвёт связи по id — ручные устья обязаны привязаться заново.
+  const afterValidate = window.AF.Hydro && window.AF.Hydro.validate
+    ? window.AF.Hydro.validate(doc.hydro)
+    : { ok: true, total: 0 };
+  out.afterRebuild.validate = afterValidate.total;
+  if (!afterValidate.ok) fail('после пересчёта нарушения связей: ' + JSON.stringify(afterValidate.counts));
   if (out.afterRebuild.handRivers !== handRiversBefore) fail('пересчёт потерял ручные реки');
   if (out.afterRebuild.carvedWater < carvedBefore) fail('пересчёт стёр вырезанную воду');
   if (out.afterRebuild.stale) fail('после пересчёта осталась пометка «устарело»');

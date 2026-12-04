@@ -674,6 +674,8 @@
   'ЛКМ — поставить надпись · текст справа': 'LMB — place a label · text on the right',
   '«{name}» · тяните · уголки — масштаб · кружок — поворот · {bones} · Del удалить':
     '«{name}» · drag · corners scale · the circle rotates · {bones} · Del deletes',
+  '{name} · тяните целиком или за ручку · [ ] ширина · Del удалить · Esc снять':
+    '{name} · drag the whole river or a handle · [ ] width · Del deletes · Esc deselects',
   '{name} · тяните целиком или за узел · [ ] ширина · Del удалить · Esc снять':
     '{name} · drag the whole river or a node · [ ] width · Del deletes · Esc deselects',
   '{name} · тяните целиком или за узел · плотность справа · Del удалить · Esc снять':
