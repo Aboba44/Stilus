@@ -1457,12 +1457,12 @@
       if (!this._hLayer || this._hLayer.length !== n * 4) this._hLayer = new Uint8ClampedArray(n * 4);
       const layer = this._hLayer;
       layer.fill(0);
+      if (!this._hMouth || this._hMouth.length !== n) this._hMouth = new Uint8Array(n);
+      const mouthCoverage = this._hMouth;
+      mouthCoverage.fill(0);
       const c = this.colors;
       let bb = null;
 
-      // реки; на отдалённой камере ручьи не рисуем — иначе на общем плане
-      // получается чаща из одинаковых ниток. Чем дальше камера, тем меньше
-      // подробностей; минимум на экране — тонкая нитка, а не полоса.
       // Замёрзшая река в холодном климате рисуется льдом, а не водой:
       // цвет воды здесь перекрывает основную заливку, и без этого реки в
       // тундре оставались синими.
@@ -1520,31 +1520,18 @@
       const kmPerPx = Number(hydro.kmPerPx) || 0;
       const screenKm = kmPerPx > 0 ? kmPerPx * stride : Infinity;
       const physT = kmPerPx > 0 ? clamp((3 - screenKm) / 2, 0, 1) : 0;
-      // Порядок теперь не зависит от порога генерации (см. hydro.js:orderRef),
-      // а LOD — от масштаба карты, а не только от зума: на 1:1 маленького мира
-      // экранный пиксель — это десятки километров, и все ручьи показывать нельзя.
-      // 20 км/px — только очень крупные (order > 3), 8 — средние, 3 — мелкие,
-      // ближе 3 км/px — всё.
-      let lod;
-      if (kmPerPx > 0) {
-        lod = screenKm >= 20 ? 3 : screenKm >= 8 ? 2 : screenKm >= 3 ? 1 : 0;
-      } else {
-        lod = stride > 8 ? 3 : stride > 4 ? 2 : stride > 2 ? 1 : 0;
-      }
       for (const river of hydro.rivers) {
         if (!river.pts || river.pts.length < 2) continue;
-        if ((river.order || 1) <= lod) continue;
-        // Совсем короткий обрывок на экране — не река, а точка. Порог в
-        // экранных пикселях, а не в мировых: при приближении тот же ручей
-        // становится длинным и появляется.
+        // Показываем русла длиной от одного пикселя растра при текущем масштабе.
         let worldLen = 0;
-        for (let i = 1; i < river.pts.length; i++) {
+        for (let i = 1; i < river.pts.length && worldLen < stride; i++) {
           worldLen += Math.hypot(river.pts[i][0] - river.pts[i - 1][0], river.pts[i][1] - river.pts[i - 1][1]);
         }
-        if (worldLen / stride < 8) continue;
+        if (worldLen < stride) continue;
         // Пересыхающее русло (кончается в степи, не дойдя до воды) рисуется
         // выцветшим: это по-прежнему вода, но её почти нет.
-        const col = river.mouth && river.mouth.type === 'basin' ? c.riverDry : isFrozen(river) ? iceRiverCol : riverTint(river);
+        const dry = river.mouth?.type === 'basin' && (!river.mouth.cut || river.mouth.dry);
+        const col = dry ? c.riverDry : isFrozen(river) ? iceRiverCol : riverTint(river);
         let widths = river.w;
         if (
           physT > 0 &&
@@ -1561,9 +1548,18 @@
         }
         // Один проход Chaikin на общем плане, два — при глубоком зуме: чем
         // ближе камера, тем заметнее прямые отрезки D8.
-        const route = smoothRoute(river.pts, widths, stride < 0.5 ? 2 : 1);
+        // Новая генерация уже хранит окончательно сглаженную и проверенную
+        // геометрию. Повторный Chaikin в рендере менял топологию: две чистые
+        // осевые линии могли пересечься только на картинке. Старые и ручные
+        // реки продолжаем сглаживать для совместимости.
+        const route = river.routeFinal
+          ? { pts: river.pts, widths }
+          : smoothRoute(river.pts, widths, stride < 0.5 ? 2 : 1);
         const routePts = route.pts;
         widths = route.widths;
+        const cutCaps = river.headCut || river.mouth?.cut
+          ? { start: river.headCut, end: river.mouth?.cut }
+          : null;
         // Долинная тень: широкий мягкий след под руслом. Он привязывает реку
         // к рельефу — без него линия лежит на плоском цвете биома. Рисуется
         // первым, река перекрывает его сверху.
@@ -1576,11 +1572,24 @@
           // Возвращённый прямоугольник обязан попасть в `bb`: композит читает
           // слой только внутри него, и раньше тень обрезалась по границе
           // тонкого русла — на карте оставались прямоугольные обрубки.
-          bb = hydroUnion2(bb, hydroStroke(routePts, vw, layer, outW, outH, wx0, wy0, stride, 1.0, false, vc, true, 0.14));
+          bb = hydroUnion2(bb, hydroStroke(routePts, vw, layer, outW, outH, wx0, wy0, stride, 1.0, false, vc, true,
+            0.14, null, cutCaps));
         }
-        bb = hydroUnion2(bb, hydroStroke(routePts, widths, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true));
+        let contacts = null;
+        if (river.routeFinal && (river.source === 'gen' || cutCaps)) {
+          const ends = [];
+          if (river.headLake) ends.push(0);
+          if (river.mouth && (river.mouth.type === 'lake' || river.mouth.type === 'sea')) ends.push(routePts.length - 1);
+          contacts = ends.map((i) => {
+            const width = Array.isArray(widths) ? widths[i] : widths;
+            return { x: (routePts[i][0] - wx0) / stride, y: (routePts[i][1] - wy0) / stride,
+              radius: Math.max(3, (width || 1) / stride + 2) };
+          });
+        }
+        bb = hydroUnion2(bb, hydroStroke(routePts, widths, layer, outW, outH, wx0, wy0, stride, 0.7, false, col, true,
+          null, contacts && contacts.length ? { coverage: mouthCoverage, ends: contacts } : null, cutCaps));
       }
-      return { layer, bb: bb || HYDRO_EMPTY };
+      return { layer, mouthCoverage, bb: bb || HYDRO_EMPTY };
     }
 
     /**
@@ -2529,10 +2538,11 @@
           // линия русла у самого берега размазывалась на соседние пиксели
           // моря. Отступ в мировых пикселях, а не экранных, на 600 % давал бы
           // дыру в несколько десятков пикселей — река обрывалась до берега.
-          if (hydroData && d > edgePad && mask[i] > 127) {
+          const mouth = hydroData ? hydroData.mouthCoverage[p >> 2] * INV : 0;
+          if (hydroData && (mouth > 0 || (d > edgePad && mask[i] > 127))) {
             const hb = hydroData.bb;
             if (ox >= hb.x0 && ox < hb.x1 && oy >= hb.y0 && oy < hb.y1) {
-              const ha = hydroData.layer[p + 3];
+              const ha = d > edgePad && mask[i] > 127 ? hydroData.layer[p + 3] : mouth * 255;
               if (ha) {
                 const k = ha * INV;
                 r += (hydroData.layer[p] - r) * k;
@@ -2546,7 +2556,7 @@
           const ad = d < 0 ? -d : d;
           const coastW = 1.35 * Math.max(1, stride * 0.75);
           if (ad < coastW) {
-            const t = (1 - ad / coastW) * 0.95;
+            const t = (1 - ad / coastW) * 0.95 * (1 - mouth);
             r += (coast[0] - r) * t;
             g += (coast[1] - g) * t;
             b += (coast[2] - b) * t;
@@ -2800,7 +2810,7 @@
     return { pts: p, widths: w || widths };
   }
 
-  function hydroStroke(pts, widths, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth, alpha) {
+  function hydroStroke(pts, widths, layer, outW, outH, wx0, wy0, stride, minPx, closed, color, worldWidth, alpha, contacts, cutCaps) {
     const n = pts.length;
     if (n < 2) return null;
     // Ширина может быть числом, парой [исток, устье] (старые карты и ручные
@@ -2820,6 +2830,24 @@
     const cb = color[2];
     let bb = null;
     const segs = closed ? n : n - 1;
+    // Капсулы соседних отрезков тоже могут выступать за край широкого русла.
+    // Плоскостью среза ограничиваем только примыкающие к нему отрезки.
+    const cutPlane = (start) => {
+      const origin = pts[start ? 0 : n - 1];
+      const next = pts[start ? 1 : n - 2];
+      const dx = next[0] - origin[0];
+      const dy = next[1] - origin[1];
+      const len = Math.hypot(dx, dy);
+      if (!len) return null;
+      return { x: (origin[0] - wx0) / stride, y: (origin[1] - wy0) / stride, dx: dx / len, dy: dy / len };
+    };
+    const startCut = cutCaps?.start ? cutPlane(true) : null;
+    const endCut = cutCaps?.end ? cutPlane(false) : null;
+    let distance = 0;
+    let length = 0;
+    if (endCut) {
+      for (let i = 1; i < n; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) / stride;
+    }
     for (let s = 0; s < segs; s++) {
       const i0 = s;
       const i1 = (s + 1) % n;
@@ -2839,6 +2867,12 @@
       // отрезок: иначе каждый отрезок — капсула своей ширины, и русло
       // читается как цепочка сегментов, а не одна лента.
       const halfMax = Math.max(halfA, halfB);
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy || 1e-9;
+      const flatStart = startCut && distance <= halfMax + 1;
+      if (startCut || endCut) distance += Math.sqrt(len2);
+      const flatEnd = endCut && length - distance <= halfMax + 1;
 
       let x0 = Math.floor(Math.min(ax, bx) - halfMax - 1);
       let x1 = Math.ceil(Math.max(ax, bx) + halfMax + 1);
@@ -2850,28 +2884,34 @@
       if (x1 > outW) x1 = outW;
       if (y1 > outH) y1 = outH;
       bb = hydroUnion(bb, x0, y0, x1, y1);
+      const ends = contacts && contacts.ends.filter((e) =>
+        e.x + e.radius >= x0 && e.x - e.radius <= x1 && e.y + e.radius >= y0 && e.y - e.radius <= y1);
 
-      const dx = bx - ax;
-      const dy = by - ay;
-      const len2 = dx * dx + dy * dy || 1e-9;
       for (let py = y0; py < y1; py++) {
         const cy = py + 0.5;
         const row = py * outW;
         for (let px = x0; px < x1; px++) {
           const cx = px + 0.5;
           let t = ((cx - ax) * dx + (cy - ay) * dy) / len2;
+          let cap = 1;
+          if (flatStart) cap = Math.min(cap, 0.5 + (cx - startCut.x) * startCut.dx + (cy - startCut.y) * startCut.dy);
+          if (flatEnd) cap = Math.min(cap, 0.5 + (cx - endCut.x) * endCut.dx + (cy - endCut.y) * endCut.dy);
+          if (cap <= 0) continue;
           if (t < 0) t = 0;
           else if (t > 1) t = 1;
           const qx = ax + dx * t - cx;
           const qy = ay + dy * t - cy;
           const dist = Math.sqrt(qx * qx + qy * qy);
           const half = halfA + (halfB - halfA) * t;
-          const c = half + 0.5 - dist;
+          const c = Math.min(cap, half + 0.5 - dist);
           if (c <= 0) continue;
           let v = c > 1 ? 255 : (c * 255) | 0;
           if (alpha != null && alpha < 1) v = (v * alpha) | 0;
           if (v <= 0) continue;
           const idx = (row + px) << 2;
+          if (ends && ends.some((e) => (cx - e.x) ** 2 + (cy - e.y) ** 2 <= e.radius ** 2)) {
+            contacts.coverage[row + px] = Math.max(v, contacts.coverage[row + px]);
+          }
           if (v > layer[idx + 3]) {
             layer[idx] = cr;
             layer[idx + 1] = cg;

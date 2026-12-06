@@ -268,7 +268,10 @@ function buildSynth(orientation, ridgeX, params) {
     if (!(hydro.rivers.length > 20)) fail(`${tc.type}: рек ${hydro.rivers.length}`);
     const dry = hydro.rivers.filter((r) => r.mouth && r.mouth.type === 'basin').length;
     if (tc.type !== 'archipelago' && dry < 1) fail(`${tc.type}: нет пересыхающих рек`);
-    if (tc.type === 'supercontinent' && !(hydro.salt && hydro.salt.length > 0)) fail('supercontinent: нет солёных клеток');
+    const closedSalt = new Set((hydro._lakes || []).filter((l) => l.endorheic).flatMap((l) => l.cells));
+    if ((hydro.salt || []).some((c) => !closedSalt.has(c)) || (hydro.salt || []).length !== closedSalt.size) {
+      fail(`${tc.type}: солёные клетки расходятся с балансом бессточных озёр`);
+    }
     let bad = 0;
     for (let i = 0; i < c.precip.length; i++) {
       if (!Number.isFinite(c.precip[i]) || !Number.isFinite(c.temp[i])) bad++;

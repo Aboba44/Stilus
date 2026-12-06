@@ -107,7 +107,6 @@ function waterNear(hydro, p, rad) {
 
   const mouths = { sea: 0, lake: 0, junction: 0, basin: 0 };
   const widths = [];
-  const starts = [];
   const allPts = [];
   let totalLen = 0;
   let maxLen = 0;
@@ -118,7 +117,6 @@ function waterNear(hydro, p, rad) {
 
   for (const r of hydro.rivers) {
     mouths[r.mouth.type] = (mouths[r.mouth.type] || 0) + 1;
-    starts.push(r.pts[0]);
     for (const w of r.w || []) widths.push(w);
     let len = 0;
     for (let i = 1; i < r.pts.length; i++) {
@@ -198,16 +196,23 @@ function waterNear(hydro, p, rad) {
   let lakesWithInflow = 0;
   let lakesMissingOutflow = 0;
   let lakesNoOutlet = 0;
+  let closedBasins = 0;
+  let invalidOutlets = 0;
   const threshold = hydro._threshold || 1;
   for (const lake of lakes) {
     if (lake.inflow > 0) lakesWithInflow++;
     if (lake.outlet < 0) {
-      lakesNoOutlet++;
+      if (lake.closedByTerrain) closedBasins++;
+      else lakesNoOutlet++;
       continue;
     }
+    let cell = lake.outlet;
+    while (hydro._dbg.recv[cell] >= 0) cell = hydro._dbg.recv[cell];
+    if (hydro._dbg.sink[cell] !== lake.downstream || lake.downstream === lake.id) invalidOutlets++;
     if (lake.inflow > 0 && lake.total >= threshold) {
       const p = pointOf(hydro, lake.outlet);
-      const has = starts.some((s) => Math.hypot(s[0] - p[0], s[1] - p[1]) <= hydro.cell * 0.51);
+      const has = hydro.rivers.some((r) => r.headLake === lake.id ||
+        Math.hypot(r.pts[0][0] - p[0], r.pts[0][1] - p[1]) <= hydro.cell * 0.51);
       if (!has) lakesMissingOutflow++;
     }
   }
@@ -282,6 +287,8 @@ function waterNear(hydro, p, rad) {
     lakesWithInflow,
     lakesMissingOutflow,
     lakesNoOutlet,
+    closedBasins,
+    invalidOutlets,
     maxW: +maxW.toFixed(2),
     medianW: +medianW.toFixed(2),
     p90W: +p90W.toFixed(2),
@@ -298,6 +305,7 @@ function waterNear(hydro, p, rad) {
   if (crossings > 0) fail(`пересечения рек: ${crossings}`);
   if (lakesMissingOutflow > 0) fail(`озёра с притоком без стока: ${lakesMissingOutflow}`);
   if (lakesNoOutlet > 0) fail(`озёра без точки перелива: ${lakesNoOutlet}`);
+  if (invalidOutlets > 0) fail(`переливы с неверным направлением: ${invalidOutlets}`);
   if (maxW < shortSide * 0.002) fail(`главная река слишком тонкая: ${report.maxW} px`);
   if (report.widthRatio < 1.8) fail(`нет иерархии ширины: max/median = ${report.widthRatio}`);
   if (hydro.stats.buildMs > 8000) fail(`гидросеть строится слишком долго: ${hydro.stats.buildMs} мс`);

@@ -10,6 +10,13 @@ npm run samples                  # перегенерировать демо-с�
 node scripts/hydro-test.js shots/hydro.png 1600 1000   # реки, озёра, шов воды
 node scripts/tests/river-geography.js 1600 1000         # физика рек: устья, озёра, ширина, пересечения
 node scripts/tests/river-geography.js 6000 4000         # то же на 24 Мп
+node scripts/tests/hydro-audit.js --summary --strict    # пересечения, устья и связность на 12 мирах
+node scripts/tests/river-mouth-render.js                # видимый стык русла с водой при четырёх масштабах
+node scripts/tests/lake-balance.js                      # озеро и соль при двух режимах осадков
+node scripts/tests/hydro-audit.js --strict --summary --climate --lake-share=0.0002 --size=1600x1000
+node scripts/tests/hydro-audit.js --strict --summary --size=6000x4000 --types=pangaea,supercontinent --seeds=7
+node scripts/tests/hydro-audit.js --strict --summary --climate --size=6000x4000 --types=pangaea --seeds=7 --lake-share=0.0002
+node scripts/tests/hydro-audit.js --size=1600x1000 --types=pangaea,supercontinent --seeds=7,42 --sheet=shots/hydro-before-after.png
 node scripts/tests/tectonics.js                         # тектоника: поднятие, горы, реки, старый режим, 1600 и 6000×4000
 node scripts/tests/tectonics.js --no-big                # то же без 24 Мп (быстро)
 node scripts/tests/marsh-test.js 1600 1000              # болота: где, уклон, вода, площадь, детерминизм

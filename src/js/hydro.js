@@ -290,7 +290,7 @@
    * Получаем `filled` — рельеф, по которому вода гарантированно стекает, и по
    * разнице filled−elev находим настоящие впадины (будущие озёра).
    */
-  function priorityFlood(elev, land, gw, gh) {
+  function priorityFlood(elev, land, gw, gh, seed) {
     const n = gw * gh;
     const EPS = 1e-6;
     const filled = new Float64Array(n).fill(NaN);
@@ -330,7 +330,17 @@
           const j = yy * gw + xx;
           if (!land[j] || done[j]) continue;
           done[j] = 1;
-          filled[j] = Math.max(elev[j], fi + EPS);
+          // В затопленной низине одинаковая прибавка на каждом шаге
+          // давала квадратные изолинии вокруг перелива. Дно ниже перелива
+          // направляет сток в ложбины; на ровном дне помогает плавная
+          // вариация стоимости пути. Прибавка всегда положительна.
+          let step = EPS;
+          if (elev[j] <= fi) {
+            const depth = clamp((fi - elev[j]) / 0.04, 0, 1);
+            const rough = vnoise(xx / 6, yy / 6, seed + 479);
+            step *= 0.4 + (1 - depth) * 0.8 + 1.6 * rough + hash2(xx, yy, seed + 643) * 0.45;
+          }
+          filled[j] = Math.max(elev[j], fi + step);
           heap.push(filled[j], j);
         }
       }
@@ -472,7 +482,7 @@
    * 2+ — озёра (вода, не связанная с краем). Озеро остаётся отсутствием суши,
    * но для стока это узел: у него есть приток, поверхность и точка перелива.
    */
-  function waterBodies(land, gw, gh, cell) {
+  function waterBodies(land, gw, gh, cell, oceanCell) {
     const n = gw * gh;
     const label = new Int32Array(n);
     const stack = new Int32Array(n);
@@ -519,9 +529,87 @@
         if (y > 0 && !land[i - gw] && !label[i - gw]) { label[i - gw] = id; stack[sp++] = i - gw; }
         if (y < gh - 1 && !land[i + gw] && !label[i + gw]) { label[i + gw] = id; stack[sp++] = i + gw; }
       }
+      // До вырезания озёр в маске нового мира остался только океан.
+      // Узкий пролив может исчезнуть на крупной сетке, но его пиксельная
+      // вода всё ещё соединена с морем. Такой компонент — залив.
+      if (oceanCell && cells.some(oceanCell)) {
+        for (const c of cells) label[c] = 1;
+        continue;
+      }
       lakes.push({ id, cells, areaPx: cells.length * cell * cell, inflow: 0, total: 0, outlet: -1 });
     }
     return { label, lakes };
+  }
+
+  /** Грубая сетка может разрезать озеро тонким сухим перешейком между отсчётами. */
+  function joinRasterLakes(water, mask, sourceMask, w, h, gw, cell) {
+    const parent = new Int32Array(water.lakes.length + 2);
+    for (let i = 1; i < parent.length; i++) parent[i] = i;
+    const root = (id) => {
+      while (id !== parent[id]) id = parent[id];
+      return id;
+    };
+    let changed = false;
+    function join(a, b) {
+      a = root(a);
+      b = root(b);
+      if (a === b) return;
+      parent[Math.max(a, b)] = Math.min(a, b);
+      changed = true;
+    }
+    const center = (i, limit) => Math.min(limit - 1, Math.floor((i + 0.5) * cell));
+    const verified = new Set();
+    // Полноразмерные озёра уже имеют устойчивое представление на сетке.
+    // Растровую проверку выполняем у мелких компонентов, где потеря одной
+    // клетки разрывает связность. Остановка ограничивает пик памяти у моря.
+    for (const lake of water.lakes) {
+      if (lake.cells.length > 16 || verified.has(lake.id) || root(lake.id) === 1) continue;
+      const c = lake.cells[0];
+      const start = center(Math.floor(c / gw), h) * w + center(c % gw, w);
+      const seen = new Set([start]);
+      const pending = [start];
+      const push = (i) => {
+        if (mask[i] < 128 && !seen.has(i)) { seen.add(i); pending.push(i); }
+      };
+      while (pending.length && seen.size < 65536) {
+        const i = pending.pop();
+        if (sourceMask && sourceMask[i] < 128) { join(lake.id, 1); break; }
+        const x = i % w, y = Math.floor(i / w);
+        const gx = Math.floor(x / cell), gy = Math.floor(y / cell);
+        if (x === center(gx, w) && y === center(gy, h)) {
+          const label = water.label[gy * gw + gx];
+          if (label) {
+            join(lake.id, label);
+            verified.add(label);
+            if (root(lake.id) === 1) break;
+          }
+        }
+        if (x > 0) push(i - 1);
+        if (x + 1 < w) push(i + 1);
+        if (y > 0) push(i - w);
+        if (y + 1 < h) push(i + w);
+      }
+    }
+    if (!changed) return water;
+    const merged = new Map();
+    for (const lake of water.lakes) {
+      const group = root(lake.id);
+      if (group === 1) {
+        for (const c of lake.cells) water.label[c] = 1;
+        continue;
+      }
+      let dest = merged.get(group);
+      if (!dest) {
+        dest = { id: merged.size + 2, cells: [], areaPx: 0, inflow: 0, total: 0, outlet: -1 };
+        merged.set(group, dest);
+      }
+      for (const c of lake.cells) {
+        water.label[c] = dest.id;
+        dest.cells.push(c);
+      }
+      dest.areaPx += lake.areaPx;
+    }
+    return { label: water.label, lakes: [...merged.values()] };
   }
 
   /**
@@ -529,29 +617,26 @@
    * с которой вода уходит прочь от озера. Если такой нет — озеро бессточное
    * (в решётке это значит, что берег замкнут, а не «река оборвалась»).
    *
-   * В сухом климате часть озёр оставляем бессточными намеренно: это плюс
-   * реальной гидрографии (Каспий, Чад, Эйр), а не ошибка. Озеро с притоком,
-   * но без стока, копит соль — рендер уже умеет солёную воду.
+   * Перелив должен вести за пределы озера по всему маршруту, включая
+   * точку назначения. Проверяем после построения направлений стока.
    */
-  function lakeOutlets(lakes, elev, filled, land, label, gw, gh, opts) {
-    const precip = opts && opts.precip ? opts.precip : null;
-    const seed = opts && opts.seed ? opts.seed : 1;
-    const minCells = opts && opts.minCells ? opts.minCells : 30;
-    for (const lake of lakes) {
-      if (precip && lake.cells.length >= minCells) {
-        let sum = 0;
-        for (const c of lake.cells) sum += precip[c] || 0;
-        const mean = sum / lake.cells.length;
-        // 350 мм — граница сухих степей и полупустынь. Не все сухие озёра
-        // закрыты: детерминированная монета, иначе карта станет одинаковой.
-        if (mean < 350 && hash2(lake.id, 17, seed + 91) < 0.45) {
-          lake.endorheic = true;
-          lake.outlet = -1;
-          continue;
-        }
+  function lakeOutlets(lakes, filled, land, gw, gh, recv, sink) {
+    const incoming = Array.from({ length: lakes.length + 2 }, () => []);
+    const endAt = new Int32Array(land.length).fill(-1);
+    const path = [];
+    function terminal(start) {
+      let i = start;
+      path.length = 0;
+      while (recv[i] >= 0 && endAt[i] < 0) {
+        path.push(i);
+        i = recv[i];
       }
-      let best = -1;
-      let bestKey = Infinity;
+      const value = endAt[i] < 0 ? sink[i] : endAt[i];
+      for (const p of path) endAt[p] = value;
+      return value;
+    }
+    for (const lake of lakes) {
+      const best = new Map();
       for (const c of lake.cells) {
         const x = c % gw;
         const y = (c / gw) | 0;
@@ -561,19 +646,38 @@
           if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
           const j = yy * gw + xx;
           if (!land[j]) continue;
-          const step = steepest(elev, filled, land, label, gw, gh, j);
-          // Кандидат не годится, если его единственный сток — обратно в озеро:
-          // тогда это не перелив, а внутренний склон.
-          if (step.sink === lake.id) continue;
-          const key = filled[j];
-          if (key < bestKey - 1e-9 || (Math.abs(key - bestKey) <= 1e-9 && (best < 0 || j < best))) {
-            bestKey = key;
-            best = j;
-          }
+          const to = terminal(j);
+          if (!to || to === lake.id) continue;
+          const other = best.get(to);
+          if (other == null || filled[j] < filled[other] || (filled[j] === filled[other] && j < other)) best.set(to, j);
         }
       }
-      lake.outlet = best;
+      lake.downstream = 0;
+      for (const [to, j] of best) incoming[to].push({ lake, j, to });
     }
+    // Устанавливаем переливы от моря вверх по сети. Из двух озёр, которые
+    // могли бы переливаться друг в друга, первым закрепляется то, у которого
+    // есть уже подтверждённый путь до моря через более низкий порог.
+    const edges = incoming.flat();
+    const heap = new Heap(edges.length + 2);
+    edges.forEach((edge, i) => { edge.id = i; });
+    const push = (to, level) => {
+      for (const edge of incoming[to]) {
+        if (!edge.lake.downstream) heap.push(Math.max(level, filled[edge.j]), edge.id);
+      }
+    };
+    const levelOf = new Float64Array(lakes.length + 2);
+    levelOf[1] = -Infinity;
+    push(1, levelOf[1]);
+    while (heap.n) {
+      const { lake, j, to } = edges[heap.pop()];
+      if (lake.downstream) continue;
+      lake.outlet = j;
+      lake.downstream = to;
+      levelOf[lake.id] = Math.max(levelOf[to], filled[j]);
+      push(lake.id, levelOf[lake.id]);
+    }
+    for (const lake of lakes) if (lake.outlet < 0) lake.closedByTerrain = true;
   }
 
   /**
@@ -581,7 +685,7 @@
    * притоки в озёра, второй — уже с полным водосбором озера, вылитым в точку
    * перелива. Так река ниже озера не теряет воду, которую собрала выше.
    */
-  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell, weight, transit) {
+  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell, weight, transit, climate) {
     const n = gw * gh;
     const recv = new Int32Array(n).fill(-1);
     const sink = new Int32Array(n);
@@ -593,6 +697,7 @@
       sink[i] = step.sink;
       if (step.sink === 1) touchesSea[i] = 1;
     }
+    if (lakes.length) lakeOutlets(lakes, filled, land, gw, gh, recv, sink);
 
     const area = new Float32Array(n);
     for (let i = 0; i < n; i++) if (land[i]) area[i] = cell * cell;
@@ -632,54 +737,52 @@
     }
 
     accumulate(false);
-    for (const lake of lakes) {
-      lake.inflow = lakeIn[lake.id] || 0;
-      // Дождь на самом зеркале озера тоже питает сток: площадь воды — часть
-      // водосбора, иначе ниже большого озера река была бы тоньше, чем выше.
-      // С климатом он взвешен осадками над водой — в пустыне озеро собирает
-      // меньше, чем в тропиках.
-      let rainW = 1;
-      if (weight) {
-        let sum = 0;
-        for (const c of lake.cells) sum += weight[c];
-        rainW = lake.cells.length ? sum / lake.cells.length : 1;
-      }
-      lake.total = lake.inflow + lake.areaPx * rainW;
-    }
+    for (const lake of lakes) lake.inflow = lakeIn[lake.id] || 0;
     // Цепочки озёр: озеро может переливаться в другое озеро. Складываем
     // водосбор по течению, иначе ниже второго озера вода теряется.
     {
       const byId = new Map();
       for (const lake of lakes) byId.set(lake.id, lake);
-      const target = new Int32Array(lakes.length + 2);
-      for (const lake of lakes) {
-        if (lake.outlet < 0) continue;
-        let c = lake.outlet;
-        let guard = 0;
-        while (c >= 0 && guard++ <= n) {
-          const r = recv[c];
-          if (r < 0) {
-            target[lake.id] = sink[c] > 1 ? sink[c] : 0;
-            break;
-          }
-          c = r;
-        }
-      }
       const indegL = new Int32Array(lakes.length + 2);
-      for (const lake of lakes) if (target[lake.id] > 1) indegL[target[lake.id]]++;
+      for (const lake of lakes) if (lake.downstream > 1) indegL[lake.downstream]++;
       const ql = [];
       for (const lake of lakes) if (indegL[lake.id] === 0) ql.push(lake);
       for (let qi = 0; qi < ql.length; qi++) {
         const lake = ql[qi];
-        const t = target[lake.id];
+        const t = lake.downstream;
+        lake.total = lake.inflow + lake.areaPx;
+        if (climate) {
+          let rain = 0, temp = 0;
+          for (const c of lake.cells) {
+            rain += climate.precip[c];
+            temp += climate.temp[c];
+          }
+          rain /= lake.cells.length;
+          temp /= lake.cells.length;
+          // Годовой баланс на единицу площади зеркала. Расход сети хранится
+          // в эквивалентной площади, поэтому переводим его через средние
+          // осадки суши и долю поверхностного стока (грубая оценка).
+          const runoffMm = Math.max(1, climate.precipMean * 0.35);
+          const supply = rain + lake.inflow / lake.areaPx * runoffMm;
+          const evaporation = clamp(400 + 38 * temp, 160, 1800);
+          lake.balance = { rain, evaporation, supply };
+          lake.total = Math.max(0, (supply - evaporation) * lake.areaPx / runoffMm);
+          if (!lake.total && lake.inflow > 0 && supply >= evaporation * 0.5) {
+            lake.endorheic = true;
+            lake.outlet = -1;
+          } else if (!lake.total) {
+            lake.outlet = -1;
+            lake.seasonal = true;
+          }
+        }
         if (t <= 1) continue;
         const dst = byId.get(t);
         if (!dst) continue;
-        dst.total += lake.total;
+        if (lake.outlet >= 0) dst.inflow += lake.total;
         if (--indegL[t] === 0) ql.push(dst);
       }
     }
-    accumulate(true);
+    if (lakes.some((lake) => lake.outlet >= 0)) accumulate(true);
 
     // Плоские плато и редкие циклы D8: остаток раздаём вниз, как раньше,
     // иначе часть водосбора молча теряется.
@@ -807,8 +910,9 @@
     const edgeId = (x, y, vert) => (y * nx + x) * 2 + (vert ? 1 : 0);
     const px = new Float32Array(nEdges);
     const py = new Float32Array(nEdges);
-    const ax = (x) => x0 * cell + x * step;
-    const ay = (y) => y0 * cell + y * step;
+    // Высоты живут в центрах клеток, а не на их верхнем левом углу.
+    const ax = (x) => (x0 + 0.5) * cell + x * step;
+    const ay = (y) => (y0 + 0.5) * cell + y * step;
 
     const setEdge = (id, x1w, y1w, x2w, y2w, va, vb) => {
       const t = va / (va - vb || 1e-9);
@@ -850,10 +954,16 @@
           case 2: case 13: seg(top, right); break;
           case 3: case 12: seg(left, right); break;
           case 4: case 11: seg(right, bottom); break;
-          case 5: seg(left, bottom); seg(top, right); break;
+          case 5:
+            if (va * vc > vb * vd) { seg(left, bottom); seg(top, right); }
+            else { seg(left, top); seg(right, bottom); }
+            break;
           case 6: case 9: seg(top, bottom); break;
           case 7: case 8: seg(left, bottom); break;
-          case 10: seg(left, top); seg(right, bottom); break;
+          case 10:
+            if (vb * vd > va * vc) { seg(left, top); seg(right, bottom); }
+            else { seg(left, bottom); seg(top, right); }
+            break;
         }
       }
     }
@@ -871,8 +981,8 @@
     const used = new Uint8Array(segA.length);
     let best = null;
     let bestArea = 0;
-    const boxX = cx * cell;
-    const boxY = cy * cell;
+    const boxX = (cx + 0.5) * cell;
+    const boxY = (cy + 0.5) * cell;
 
     for (let s0 = 0; s0 < segA.length; s0++) {
       if (used[s0]) continue;
@@ -880,17 +990,20 @@
       let s = s0;
       let entry = segA[s];
       let exit = segB[s];
+      const first = entry;
       let guard = 0;
       while (s >= 0 && !used[s] && guard++ < segA.length + 4) {
         used[s] = 1;
         loop.push([px[entry], py[entry]]);
+        if (exit === first) break;
         const other = inc0[exit] === s ? inc1[exit] : inc0[exit];
         if (other < 0 || used[other]) break;
         s = other;
         entry = exit;
         exit = segA[s] === exit ? segB[s] : segA[s];
       }
-      if (loop.length < 6) continue;
+      // Незамкнутый контур по краю окна нельзя замыкать длинной хордой.
+      if (exit !== first || loop.length < 6) continue;
       // точка центра впадины должна быть внутри контура
       let inside = false;
       for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
@@ -945,12 +1058,16 @@
     const R = Math.sqrt((lakeCells.length * cell * cell) / Math.PI);
     const amp = Math.max(R * 0.18, cell * 0.6);
     best = wobbleClosed(best, amp, seed);
+    // У крупного озера длинная волна изгибает весь берег разом. Второй,
+    // более мелкий масштаб оставляет бухты и на почти прямом склоне.
+    if (R > cell * 7) best = wobbleClosed(best, clamp(amp * 0.35, cell * 0.5, cell * 1.8), seed + 686);
     return simplify(best, Math.max(0.3, cell * 0.08));
   }
 
   // ------------------------------------------------------------ геометрия
 
-  function smoothOpen(pts, iterations) {    let cur = pts;
+  function smoothOpen(pts, iterations) {
+    let cur = pts;
     for (let it = 0; it < iterations; it++) {
       if (cur.length < 3) return cur;
       const out = [cur[0]];
@@ -1071,35 +1188,181 @@
     }
   }
 
-  /**
-   * Лёгкая извилистость: смещение по нормали от шума по МИРОВЫМ координатам,
-   * а не по длине русла. Тогда соседние реки в одной долине изгибаются вместе
-   * и не перекрещиваются — иначе получается «коса» из параллельных ниток.
-   */
-  function meander(pts, amp, wavelength, seed, ok) {
-    if (pts.length < 3) return pts;
-    const out = pts.map((p) => [p[0], p[1]]);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const a = pts[i - 1];
-      const b = pts[i + 1];
-      const dx = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const t = i / (pts.length - 1);
-      const taper = Math.sin(Math.PI * t);
-      const shift = (vnoise(pts[i][0] / wavelength, pts[i][1] / wavelength, seed + 5) - 0.5) * 2 * amp * taper;
-      const x1 = pts[i][0] + nx * shift;
-      const y1 = pts[i][1] + ny * shift;
-      // Смещение не должно уводить русло в воду или в гору: иначе «извилистость»
-      // создаёт обрыв на берегу и реку, текущую вверх. Сдвиг не критичен —
-      // лучше прямая линия, чем физическая ошибка.
-      if (ok && !ok(pts[i][0], pts[i][1], x1, y1)) continue;
-      out[i][0] = x1;
-      out[i][1] = y1;
+  function riverSegmentsClash(a, b, c, d, sharedEnd, allowedPoint) {
+    const side = (p, q, r) => {
+      const cross = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      return Math.abs(cross) < 1e-8 ? 0 : Math.sign(cross);
+    };
+    const abC = side(a, b, c), abD = side(a, b, d);
+    const cdA = side(c, d, a), cdB = side(c, d, b);
+    if (abC * abD < 0 && cdA * cdB < 0) return true;
+    // Общие концы допустимы между участками сетки. Вершина посередине
+    // чужого отрезка или наложение вдоль него — нет.
+    const interior = (p, q, r) => (r[0] - p[0]) * (r[0] - q[0]) + (r[1] - p[1]) * (r[1] - q[1]) < -1e-8;
+    if ((!abC && interior(a, b, c)) || (!abD && interior(a, b, d)) ||
+        (!cdA && interior(c, d, a)) || (!cdB && interior(c, d, b))) return true;
+    const same = (p, q) => p[0] === q[0] && p[1] === q[1];
+    if (!sharedEnd) {
+      if ((same(a, c) || same(a, d)) && (!allowedPoint || !same(a, allowedPoint))) return true;
+      if ((same(b, c) || same(b, d)) && (!allowedPoint || !same(b, allowedPoint))) return true;
     }
-    return out;
+    return (same(a, c) && same(b, d)) || (same(a, d) && same(b, c));
+  }
+
+  function distSeg2(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return (p[0] - a[0] - dx * t) ** 2 + (p[1] - a[1] - dy * t) ** 2;
+  }
+
+  /** Первый пиксель воды на отрезке, с небольшим заходом за берег. */
+  function riverShorePoint(a, b, waterAt, overlap) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) * 4));
+    let wet = null;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      // Проверяем те же координаты, которые попадут в векторный маршрут.
+      const p = [+(a[0] + dx * t).toFixed(2), +(a[1] + dy * t).toFixed(2)];
+      if (waterAt(p[0], p[1])) {
+        if (!wet) wet = p;
+        if (Math.hypot(p[0] - wet[0], p[1] - wet[1]) >= overlap) return p;
+      } else if (wet) return wet;
+    }
+    return wet;
+  }
+
+  /** Индекс точной геометрии. В нём остаются и ещё не обработанные русла. */
+  function riverSegmentIndex(cell, w) {
+    const step = Math.max(4, cell * 3);
+    const cols = Math.ceil(w / step) + 2;
+    const grid = new Map();
+    function visit(a, b, fn, pad = 0) {
+      const x0 = Math.floor((Math.min(a[0], b[0]) - pad) / step), x1 = Math.floor((Math.max(a[0], b[0]) + pad) / step);
+      const y0 = Math.floor((Math.min(a[1], b[1]) - pad) / step), y1 = Math.floor((Math.max(a[1], b[1]) + pad) / step);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        if (fn(y * cols + x)) return true;
+      }
+      return false;
+    }
+    return {
+      add(owner, a, b, system, radius = 0) {
+        const edge = { owner, a, b, system, radius };
+        visit(a, b, (key) => {
+          let entries = grid.get(key);
+          if (!entries) grid.set(key, (entries = new Set()));
+          entries.add(edge);
+        }, radius);
+        return edge;
+      },
+      remove(edge) {
+        visit(edge.a, edge.b, (key) => {
+          const entries = grid.get(key);
+          entries.delete(edge);
+          if (!entries.size) grid.delete(key);
+        }, edge.radius);
+      },
+      clashes(a, b, skip, system, radius = 0, self, previous, allowedPoint) {
+        return visit(a, b, (key) => {
+          const entries = grid.get(key);
+          if (!entries) return false;
+          for (const edge of entries) {
+            if (edge.owner === skip) continue;
+            const gap = system && edge.system !== system ? Math.min(cell, radius + edge.radius) : 0;
+            if (Math.min(a[0], b[0]) - gap > Math.max(edge.a[0], edge.b[0]) ||
+                Math.min(edge.a[0], edge.b[0]) - gap > Math.max(a[0], b[0]) ||
+                Math.min(a[1], b[1]) - gap > Math.max(edge.a[1], edge.b[1]) ||
+                Math.min(edge.a[1], edge.b[1]) - gap > Math.max(a[1], b[1])) continue;
+            const sharedEnd = !allowedPoint && (edge.owner !== self || edge === previous);
+            if (riverSegmentsClash(a, b, edge.a, edge.b, sharedEnd, Array.isArray(allowedPoint) ? allowedPoint : null)) return true;
+            if (gap && Math.min(distSeg2(a, edge.a, edge.b), distSeg2(b, edge.a, edge.b),
+              distSeg2(edge.a, a, b), distSeg2(edge.b, a, b)) < gap * gap) return true;
+          }
+          return false;
+        }, radius);
+      }
+    };
+  }
+
+  /** Смягчаем углы и добавляем изгибы между двумя неизменными узлами стока. */
+  function shapeReach(raw, width, cell, seed, roundPoint, levelAt, landAt, accept, cornerClear) {
+    if (raw.length < 3) return raw;
+    const smooth = smoothOpen(raw, 1).map(roundPoint);
+    const distance = [0];
+    for (let i = 1; i < smooth.length; i++) {
+      distance.push(distance[i - 1] + Math.hypot(smooth[i][0] - smooth[i - 1][0], smooth[i][1] - smooth[i - 1][1]));
+    }
+    const length = distance[distance.length - 1];
+    if (!length) return raw;
+    const wave = clamp(width * 9, cell * 7, cell * 18);
+    const amplitude = Math.min(cell * 1.5, width * 1.35, length * 0.09);
+    const phase = hash2(raw[0][0], raw[0][1], seed) * Math.PI * 2;
+    const levels = smooth.map((p) => levelAt(p[0], p[1]));
+    const bent = smooth.slice();
+    for (let i = 1; i + 1 < smooth.length; i++) {
+      const [x, y] = smooth[i];
+      const dx = smooth[i + 1][0] - smooth[i - 1][0];
+      const dy = smooth[i + 1][1] - smooth[i - 1][1];
+      const d = Math.hypot(dx, dy);
+      if (d < 0.01 || !Number.isFinite(levels[i])) continue;
+      const along = distance[i];
+      const taper = Math.min(1, along / (cell * 2), (length - along) / (cell * 2));
+      const t = along * Math.PI * 2 / wave;
+      // На крутом склоне ручей держится ближе ко дну долины. В пологой
+      // части допускаем более широкие изгибы при том же коридоре.
+      const grade = (levels[i - 1] - levels[i + 1]) / d;
+      const slopeFactor = Number.isFinite(grade) ? 1 - 0.55 * clamp(grade * cell / 0.02, 0, 1) : 0.45;
+      const shift = amplitude * taper * slopeFactor * (Math.sin(t + phase) * 0.8 + Math.sin(t * 0.58 - phase) * 0.2);
+      for (const scale of [1, 0.5, 0.25]) {
+        const p = roundPoint([x - dy / d * shift * scale, y + dx / d * shift * scale]);
+        const z = levelAt(p[0], p[1]);
+        if (!Number.isFinite(z) || !landAt(p[0], p[1])) continue;
+        if (z > levels[i - 1] + 0.0001 || z < levels[i + 1] - 0.0001) continue;
+        bent[i] = p;
+        levels[i] = z;
+        break;
+      }
+    }
+    // Короткий второй проход убирает углы между сегментами там, где от
+    // округления не меняется сток. Его кандидат проверяется той же геометрией.
+    const fine = (route) => smoothOpen(route, 1).map(roundPoint);
+    const roundedBend = fine(bent);
+    if (accept(roundedBend)) return roundedBend;
+    if (accept(bent)) return bent;
+    // На длинном участке берег или один тесный поворот могут забраковать
+    // изгибы всей реки. Вызывающий разделит его и проверит части независимо.
+    if (raw.length >= 12) return null;
+    const roundedSmooth = fine(smooth);
+    if (accept(roundedSmooth)) return roundedSmooth;
+    if (accept(smooth)) return smooth;
+    // У устья или возле соседней долины достаточно одного жёсткого изгиба,
+    // чтобы вся пробная линия не прошла. Тогда скругляем углы по отдельности.
+    // Между соседними скруглениями остаётся часть исходного D8-отрезка.
+    const rounded = [raw[0]];
+    for (let i = 1; i + 1 < raw.length; i++) {
+      const a = raw[i - 1], b = raw[i], c = raw[i + 1];
+      const [bx, by] = b;
+      if (Math.abs((bx - a[0]) * (c[1] - by) - (by - a[1]) * (c[0] - bx)) < 0.0001) {
+        rounded.push(b);
+        continue;
+      }
+      let added = false;
+      for (const t of [0.40, 0.24, 0.12]) {
+        const p = roundPoint([bx + (a[0] - bx) * t, by + (a[1] - by) * t]);
+        const q = roundPoint([bx + (c[0] - bx) * t, by + (c[1] - by) * t]);
+        const m = roundPoint([(p[0] + 2 * bx + q[0]) * 0.25, (p[1] + 2 * by + q[1]) * 0.25]);
+        if (!cornerClear(p, m) || !cornerClear(m, q)) continue;
+        const za = levelAt(a[0], a[1]), zp = levelAt(p[0], p[1]);
+        const zm = levelAt(m[0], m[1]), zq = levelAt(q[0], q[1]), zc = levelAt(c[0], c[1]);
+        if (zp > za + 0.0001 || zm > zp + 0.0001 || zq > zm + 0.0001 || zc > zq + 0.0001) continue;
+        rounded.push(p, m, q);
+        added = true;
+        break;
+      }
+      if (!added) rounded.push(b);
+    }
+    rounded.push(raw[raw.length - 1]);
+    return accept(rounded, true) ? rounded : raw;
   }
 
   // ------------------------------------------------------------ болота
@@ -1509,9 +1772,10 @@
    * помечена водой по большинству, а её край — суша, и рукав кончался бы на
    * берегу.
    */
-  function addDeltaArms(rivers, waterAt, cell, shortSide) {
+  function addDeltaArms(rivers, waterAt, cell, shortSide, channels, roundPoint) {
     const minW = Math.max(2, shortSide * 0.0015);
     const extra = [];
+    const junctions = new Set(rivers.filter((r) => r.mouth?.type === 'junction').map((r) => r.pts[r.pts.length - 1].join(',')));
     for (const r of rivers) {
       if (!r || !r.mouth || r.mouth.type !== 'sea') continue;
       const pts = r.pts;
@@ -1524,6 +1788,7 @@
       const back = Math.max(3, Math.round(pts.length * 0.18));
       const k = Math.max(1, pts.length - back);
       const a = pts[k];
+      if (junctions.has(a.join(','))) continue;
       const b = pts[pts.length - 1];
       const dx = b[0] - a[0];
       const dy = b[1] - a[1];
@@ -1538,32 +1803,35 @@
         const vx = ux * ca - uy * sa;
         const vy = ux * sa + uy * ca;
         const armPts = [[a[0], a[1]]];
-        let hit = false;
         const steps = 10;
+        let hit = false;
+        let blocked = false;
         for (let st = 1; st <= steps; st++) {
-          const px = a[0] + (vx * armLen * st) / steps;
-          const py = a[1] + (vy * armLen * st) / steps;
-          if (!waterAt(px, py)) {
-            armPts.push([+px.toFixed(2), +py.toFixed(2)]);
-            continue;
-          }
-          armPts.push([+px.toFixed(2), +py.toFixed(2)]);
-          hit = true;
-          break;
+          const prev = armPts[armPts.length - 1];
+          const next = [a[0] + (vx * armLen * st) / steps, a[1] + (vy * armLen * st) / steps];
+          const shore = riverShorePoint(prev, next, waterAt, Math.max(0.5, wLast * 0.25));
+          const point = roundPoint(shore || next);
+          if (channels.clashes(prev, point, null, null, 0, null, null, st === 1 ? a : true)) { blocked = true; break; }
+          armPts.push(point);
+          if (shore) { hit = true; break; }
         }
-        if (!hit || armPts.length < 3) continue;
+        if (blocked || !hit || armPts.length < 3) continue;
         const w = armPts.map((p, i) => +Math.max(0.8, wLast * 0.55 * (1 - i / (armPts.length + 1))).toFixed(2));
         const wmLast = Array.isArray(r.wM) && r.wM.length ? r.wM[r.wM.length - 1] : 0;
         const wm = armPts.map((p, i) => +Math.max(2, wmLast * 0.55 * (1 - i / (armPts.length + 1))).toFixed(2));
-        extra.push({
+        const arm = {
           pts: armPts,
           w,
           wM: wm,
           order: r.order || 1,
           mouth: { type: 'sea', id: null },
           source: 'gen',
-          delta: true
-        });
+          routeFinal: true,
+          delta: true,
+          deltaParent: r.id
+        };
+        extra.push(arm);
+        for (let i = 1; i < armPts.length; i++) channels.add(arm, armPts[i - 1], armPts[i]);
       }
     }
     for (const e of extra) {
@@ -1652,25 +1920,29 @@
   function buildNodes(rivers, cell) {
     const nodes = [];
     const byKey = new Map();
+    const byId = new Map(rivers.map((r) => [r.id, r]));
     const g = Math.max(1, cell * 2.5);
     const key = (gx, gy) => gx + ',' + gy;
     // Сетка сегментов: поиск ствола под устьем не должен быть O(рек²).
-    const grid = new Map();
-    for (const o of rivers) {
-      if (!o.pts || o.pts.length < 2) continue;
-      for (let i = 1; i < o.pts.length; i++) {
-        const a = o.pts[i - 1];
-        const b = o.pts[i];
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const steps = Math.max(1, Math.ceil(len / g));
-        for (let s = 0; s <= steps; s++) {
-          const t = s / steps;
-          const gx = Math.floor((a[0] + (b[0] - a[0]) * t) / g);
-          const gy = Math.floor((a[1] + (b[1] - a[1]) * t) / g);
-          const k = key(gx, gy);
-          let list = grid.get(k);
-          if (!list) grid.set(k, (list = []));
-          list.push({ f: o, a, b });
+    let grid;
+    function buildGrid() {
+      grid = new Map();
+      for (const o of rivers) {
+        if (!o.pts || o.pts.length < 2) continue;
+        for (let i = 1; i < o.pts.length; i++) {
+          const a = o.pts[i - 1];
+          const b = o.pts[i];
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const steps = Math.max(1, Math.ceil(len / g));
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const gx = Math.floor((a[0] + (b[0] - a[0]) * t) / g);
+            const gy = Math.floor((a[1] + (b[1] - a[1]) * t) / g);
+            const k = key(gx, gy);
+            let list = grid.get(k);
+            if (!list) grid.set(k, (list = []));
+            list.push({ f: o, a, b });
+          }
         }
       }
     }
@@ -1678,10 +1950,13 @@
     for (const r of rivers) {
       if (!r.mouth || r.mouth.type !== 'junction' || !r.pts || r.pts.length < 2) continue;
       const p = r.pts[r.pts.length - 1];
-      let best = null;
+      const parent = r.routeFinal && byId.get(r.mouth.parent);
+      const hit = parent && nearestOnRiver(parent, p[0], p[1], 0.02);
+      let best = hit ? { d: hit.d, x: p[0], y: p[1], parent } : null;
+      if (!hit && !grid) buildGrid();
       const gx = Math.floor(p[0] / g);
       const gy = Math.floor(p[1] / g);
-      for (let yy = gy - 1; yy <= gy + 1; yy++) {
+      for (let yy = gy - 1; !hit && yy <= gy + 1; yy++) {
         for (let xx = gx - 1; xx <= gx + 1; xx++) {
           const list = grid.get(key(xx, yy));
           if (!list) continue;
@@ -1708,8 +1983,8 @@
       }
       // Устья, сошедшиеся ближе половины пикселя, — один узел: иначе у одного
       // слияния появляется несколько почти совпадающих узлов.
-      const kx = Math.round(best.x * 2) / 2;
-      const ky = Math.round(best.y * 2) / 2;
+      const kx = hit ? p[0] : Math.round(best.x * 2) / 2;
+      const ky = hit ? p[1] : Math.round(best.y * 2) / 2;
       const nk = kx.toFixed(2) + ',' + ky.toFixed(2);
       let node = byKey.get(nk);
       if (!node) {
@@ -1951,7 +2226,7 @@
     const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     const w = opts.w | 0;
     const h = opts.h | 0;
-    const mask = opts.mask;
+    let mask = opts.mask;
     const seed = (opts.seed | 0) || 1;
     const density = clamp(opts.rivers == null ? 0.45 : opts.rivers, 0, 1);
     const cell = opts.cell || pickCell(w, h);
@@ -1962,6 +2237,11 @@
     const gw = Math.ceil(w / cell);
     const gh = Math.ceil(h / cell);
     const n = gw * gh;
+    // WorldGen отвечает за материки и океан, а не за озёра. Замкнутые дырки в
+    // его силуэте не имеют водосбора и выглядят как вода «в вакууме», поэтому
+    // при первичной генерации/полной пересборке заполняем их до расчёта высот.
+    // Обычный пересчёт рек флаг не передаёт и ручную воду не затрагивает.
+    if (opts.cleanSourceLakes) mask = cleanTinyWater(mask, w, h, Infinity, Infinity);
     const hydro = {
       version: 3,
       cell,
@@ -1995,16 +2275,22 @@
     // Два прохода «врезания русел»: где воды больше, там земля ниже. Это то,
     // что делает сеть деревообразной — без врезания на гладком склоне D8 даёт
     // пучок параллельных ручьёв, которые текут рядом до самого моря.
-    let filled = priorityFlood(elev, land, gw, gh);
+    let filled = priorityFlood(elev, land, gw, gh, seed);
     const noWater = new Int32Array(n);
+    let preLakeArea = null;
+    let preLakeRecv = null;
     for (let pass = 0; pass < 2; pass++) {
       const inc = flowNetwork(elev, filled, land, noWater, [], gw, gh, cell);
+      if (opts.carveLakes && pass === 1) {
+        preLakeArea = inc.area;
+        preLakeRecv = inc.recv;
+      }
       for (let i = 0; i < n; i++) {
         if (!land[i] || inc.area[i] <= 0) continue;
         const q = inc.area[i] / landArea0;
         elev[i] -= 0.05 * Math.sqrt(q);
       }
-      filled = priorityFlood(elev, land, gw, gh);
+      filled = priorityFlood(elev, land, gw, gh, seed);
     }
 
     // Впадины — будущие озёра. Озеро остаётся отсутствием суши: полигон
@@ -2015,7 +2301,7 @@
     // вырезанных озёр), поэтому для порога берём грубую оценку осадков на
     // сетке вдвое реже.
     let lakeEst = null;
-    if (opts.climate && AF.Climate && AF.Climate.estimate) {
+    if (opts.carveLakes && opts.climate && AF.Climate && AF.Climate.estimate) {
       try {
         lakeEst = AF.Climate.estimate({
           cell,
@@ -2039,8 +2325,26 @@
       const lakeMinShare = opts.lakeMinShare != null ? opts.lakeMinShare : 0.0005;
       const minLake = Math.max(5, Math.round(landCells * lakeMinShare));
       const depressions = findDepressions(elev, filled, land, gw, gh, minLake);
+      const basins = new Float64Array(depressions.list.length);
+      for (let i = 0; i < n; i++) {
+        const r = preLakeRecv[i];
+        if (r < 0) continue;
+        const destination = depressions.lake[r];
+        if (destination >= 0 && depressions.lake[i] !== destination) basins[destination] += preLakeArea[i];
+      }
       const meanP = lakeEst && lakeEst.mean > 1 ? lakeEst.mean : 0;
       for (const d of depressions.list) {
+        // Впадина без водосбора — ямка в шуме, а не озеро. Проверяем до
+        // вырезания маски, пока исходная сеть стока ещё цела. Дождь на самом
+        // зеркале здесь не считается притоком: иначе любая ямка оправдывает
+        // собственное существование.
+        const basin = basins[d.id];
+        // Используем тот же порядок величины, что и будущий порог видимого
+        // ручья. Озеро с меньшим бассейном всё равно останется без читаемого
+        // притока и на карте будет выглядеть случайной водной дыркой.
+        const visibleBasin = Math.max(cell * cell * 8,
+          Math.max(280, cell * cell * 22) * (1.5 - 0.9 * density));
+        if (basin < visibleBasin) continue;
         // Осадки над впадиной: чем суше, тем крупнее должен быть водоём.
         let localP = meanP;
         if (lakeEst) {
@@ -2054,12 +2358,10 @@
           }
           if (d.cells.length) localP = sum / d.cells.length;
         }
-        const wetFactor = lakeEst ? clamp(localP / meanP, 0.25, 3) : 1;
+        const wetFactor = meanP > 0 ? clamp(localP / meanP, 0.25, 3) : 1;
         if (d.area < minLake / wetFactor) continue;
         const poly = lakePolygon(elev, gw, gh, cell, d.cells, d.level, seed);
         if (poly.length >= 3) {
-          // Бессточное озеро в сухом климате — солёное: рисуется иначе.
-          poly.salt = !!lakeEst && localP < 450;
           poly.cells = d.cells;
           shapes.push(poly);
         }
@@ -2070,7 +2372,8 @@
       // не трогаем. Пересчёт существующей карты сюда не заходит — там вода
       // может быть нарисована рукой.
       const minPx = Math.max(400, cell * cell * 40);
-      const cleaned = cleanTinyWater(workMask, w, h, minPx, Math.max(12, Math.round(cell * 4)));
+      const cleaned = shapes.length || !opts.cleanSourceLakes
+        ? cleanTinyWater(workMask, w, h, minPx, Math.max(12, Math.round(cell * 4))) : workMask;
       if (cleaned !== workMask) workMask = cleaned;
       // Полигоны, которые уборка залила сушей, больше не озёра: если оставить
       // их в списке, повторное вырезание вернуло бы лужи обратно.
@@ -2092,32 +2395,22 @@
       // carveMask, и повторное вырезание ничего не добавляет.
       if (shapes.length) workMask = carveMask(workMask, w, h, shapes);
     }
+    preLakeArea = null;
+    preLakeRecv = null;
     if (workMask !== mask) {
       land = sampleLand(workMask, w, h, gw, gh, cell);
       landCells = 0;
       for (let i = 0; i < n; i++) landCells += land[i];
-      const carvedTerrain = buildElevation(land, gw, gh, cell, seed, uplift);
-      elev = carvedTerrain.elev;
-      distWater = carvedTerrain.dist;
-      filled = priorityFlood(elev, land, gw, gh);
+      // Озёра найдены на `elev`, поэтому после вырезания нельзя строить новое
+      // поле высот от новой береговой линии: это уже другой рельеф, на котором
+      // исходная впадина может исчезнуть, а притоки — пройти мимо озера.
+      // Единственная правда — прежний рельеф; меняется лишь классификация
+      // вырезанных клеток как воды. Расстояние до воды пересчитываем отдельно:
+      // оно нужно болотам, но форму склонов и направления стока не меняет.
+      distWater = distanceToSea(land, gw, gh);
+      filled = priorityFlood(elev, land, gw, gh, seed);
     }
     hydro.stats.lakesCarved = shapes.length;
-    // Солёные озёра: их клетки нужны и файлу, и рендеру (мягкая подсветка
-    // вместо синей воды). Обычно это бессточные водоёмы сухих краёв.
-    const saltCells = [];
-    for (const poly of shapes) {
-      if (!poly.salt) continue;
-      for (const c of poly.cells) {
-        // Берём только те клетки впадины, что после вырезания стали водой:
-        // край полигона может остаться сушей, и подсвечивать там нечего.
-        const gx = c % gw;
-        const gy = (c / gw) | 0;
-        const px = clamp(Math.round(gx * cell + cell * 0.5), 0, w - 1);
-        const py = clamp(Math.round(gy * cell + cell * 0.5), 0, h - 1);
-        if (workMask[py * w + px] < 128) saltCells.push(c);
-      }
-    }
-    hydro.salt = saltCells;
 
     // Климат: та же сетка и тот же рельеф, что у стока (с тектоническим
     // поднятием), поэтому дождевая тень ложится туда же, где стоят горы.
@@ -2202,9 +2495,6 @@
           if (!land[i]) continue;
           flowWeight[i] /= wMean;
         }
-        // Над водой вес не определён: озеро берёт среднее по своим клеткам,
-        // а проливы и море в накоплении не участвуют.
-        for (let i = 0; i < n; i++) if (!land[i]) flowWeight[i] = 1;
       }
     }
 
@@ -2226,19 +2516,28 @@
 
     // Лагуны, которые грубая сетка оторвала от моря: это не озёра. Заливаем их
     // сушей в решётке (маска не меняется), иначе они становятся узлами стока.
-    const tinyFilled = fillTinyGridWater(land, gw, gh, 4);
+    const tinyFilled = opts.cleanSourceLakes ? 0 : fillTinyGridWater(land, gw, gh, 4);
     if (tinyFilled) landCells += tinyFilled;
 
-    const water = waterBodies(land, gw, gh, cell);
-    lakeOutlets(water.lakes, elev, filled, land, water.label, gw, gh, {
-      precip: hydro.climate ? hydro.climate.precip : null,
-      seed,
-      minCells: Math.max(20, Math.round(landCells * 0.00002))
-    });
-    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell, flowWeight, flowTransit);
+    const sourceOceanCell = opts.cleanSourceLakes ? (c) => {
+      const x = Math.min(w - 1, Math.floor((c % gw + 0.5) * cell));
+      const y = Math.min(h - 1, Math.floor((Math.floor(c / gw) + 0.5) * cell));
+      return mask[y * w + x] < 128;
+    } : null;
+    let water = waterBodies(land, gw, gh, cell, sourceOceanCell);
+    if (opts.cleanSourceLakes && workMask !== mask) water = joinRasterLakes(water, workMask, mask, w, h, gw, cell);
+    // При пересчёте известен только текущий берег. Проверяем узкие проливы
+    // по нему: мелкий залив может быть отрезан от моря на сетке стока.
+    else if (!opts.carveLakes) water = joinRasterLakes(water, workMask, null, w, h, gw, cell);
+    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell, flowWeight, flowTransit, hydro.climate);
+    hydro.salt = [];
+    for (const lake of water.lakes) if (lake.endorheic) {
+      for (const c of lake.cells) hydro.salt.push(c);
+    }
     const recv = flow.recv;
     const sink = flow.sink;
     const area = flow.area;
+
     const landArea = landCells * cell * cell;
     hydro._lakes = water.lakes;
     hydro._water = water.label;
@@ -2272,6 +2571,36 @@
     for (let i = 0; i < n; i++) {
       if (land[i] && area[i] >= areaThreshold) qual[i] = 1;
     }
+    // Озеро с настоящим бассейном не должно висеть в вакууме лишь потому, что
+    // питающий ручей чуть тоньше общего порога рек. Находим самый полноводный
+    // вход и показываем короткий главный рукав вверх по течению. Это не создаёт
+    // новую воду: путь уже существует в графе стока, меняется только LOD.
+    const bestDonor = new Int32Array(n).fill(-1);
+    const bestFeeder = new Int32Array(water.lakes.length + 2).fill(-1);
+    for (let i = 0; i < n; i++) {
+      const r = recv[i];
+      if (land[i] && r >= 0 && (bestDonor[r] < 0 || area[i] > area[bestDonor[r]])) bestDonor[r] = i;
+      if (sink[i] > 1 && (bestFeeder[sink[i]] < 0 || area[i] > area[bestFeeder[sink[i]]])) bestFeeder[sink[i]] = i;
+    }
+    for (const lake of water.lakes) {
+      if (!(lake.inflow > 0)) continue;
+      let cur = bestFeeder[lake.id];
+      for (let steps = 0; cur >= 0 && steps < 10; steps++) {
+        qual[cur] = 1;
+        cur = bestDonor[cur];
+      }
+    }
+    for (const lake of water.lakes) {
+      if (lake.outlet < 0) continue;
+      let cur = lake.outlet;
+      // Без климатических потерь перелив должен доходить до существующей
+      // сети или воды. Обрезка через 10 клеток создавала искусственный пруд.
+      const limit = hydro.climate ? 10 : n;
+      for (let steps = 0; cur >= 0 && steps < limit && !qual[cur]; steps++) {
+        qual[cur] = 1;
+        cur = recv[cur];
+      }
+    }
 
     const up = new Int32Array(n);
     for (let i = 0; i < n; i++) {
@@ -2279,14 +2608,14 @@
       const r = recv[i];
       if (r >= 0 && qual[r]) up[r]++;
     }
-    const lakeOutlet = new Uint8Array(n);
+    const lakeOutlet = new Int32Array(n);
     for (const lake of water.lakes) {
-      if (lake.outlet >= 0) lakeOutlet[lake.outlet] = 1;
+      if (lake.outlet >= 0) lakeOutlet[lake.outlet] = lake.id;
     }
 
     // Озеро — это узел, а не обрыв: река заканчивается на его берегу, а из
     // точки перелива начинается новая река с полным водосбором озера.
-    const isJunction = (i) => qual[i] && (up[i] >= 2 || lakeOutlet[i] === 1);
+    const isJunction = (i) => qual[i] && (up[i] >= 2 || lakeOutlet[i] > 1);
     const isSource = (i) => qual[i] && up[i] === 0;
     const pointOf = (i) => [(i % gw) * cell + cell * 0.5, ((i / gw) | 0) * cell + cell * 0.5];
 
@@ -2309,18 +2638,40 @@
       return best;
     }
 
-    function midPointToWater(i, want) {
+    const pixelWaterAt = (x, y) => workMask[clamp(Math.floor(y), 0, h - 1) * w + clamp(Math.floor(x), 0, w - 1)] < 128;
+
+    function shorePoint(i, want) {
+      const a = pointOf(i);
       const j = waterNeighborOf(i, want);
-      if (j < 0) return pointOf(i);
-      const pa = pointOf(i);
-      const pb = pointOf(j);
-      return [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+      if (j < 0) {
+        // Край карты — выход стока за пределы листа, даже если там суша.
+        const x = i % gw, y = (i / gw) | 0;
+        return [x === 0 ? 0 : x === gw - 1 ? w - 1 : a[0], y === 0 ? 0 : y === gh - 1 ? h - 1 : a[1]];
+      }
+      const b = pointOf(j);
+      const overlap = clamp(widthOf(area[i]) * 0.5, 0.5, cell);
+      const direct = riverShorePoint(a, b, pixelWaterAt, overlap);
+      if (direct) return direct;
+      // Вода не всегда проходит через центр клетки. Ищем её в той же
+      // клетке, чтобы не перепрыгнуть в соседнее озеро или залив.
+      const x0 = (j % gw) * cell, y0 = ((j / gw) | 0) * cell;
+      let target = null, best = Infinity;
+      for (let y = y0; y < Math.min(h, y0 + cell); y++) for (let x = x0; x < Math.min(w, x0 + cell); x++) {
+        if (!pixelWaterAt(x, y)) continue;
+        const d = (x + 0.5 - b[0]) ** 2 + (y + 0.5 - b[1]) ** 2;
+        if (d < best) { best = d; target = [x + 0.5, y + 0.5]; }
+      }
+      return (target && riverShorePoint(a, target, pixelWaterAt, overlap)) || [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
     }
 
     const reaches = [];
 
     function trace(start, force) {
       const pts = [pointOf(start)];
+      if (lakeOutlet[start]) {
+        const shore = shorePoint(start, lakeOutlet[start]);
+        if (pixelWaterAt(shore[0], shore[1]) && Math.hypot(shore[0] - pts[0][0], shore[1] - pts[0][1]) >= 0.05) pts.unshift(shore);
+      }
       const cells = [start];
       let cur = start;
       let mouth = null;
@@ -2330,10 +2681,10 @@
         if (r < 0) {
           const s = sink[cur];
           if (s > 1) {
-            pts.push(midPointToWater(cur, s));
+            pts.push(shorePoint(cur, s));
             mouth = { type: 'lake', id: s };
           } else if (s === 1) {
-            pts.push(midPointToWater(cur, 1));
+            pts.push(shorePoint(cur, 1));
             mouth = { type: 'sea', id: null };
           } else {
             mouth = { type: 'basin', id: null };
@@ -2435,17 +2786,128 @@
     const waterLevelAt = (x, y) => {
       const gx = clamp(x / cell - 0.5, 0, gw - 1.001);
       const gy = clamp(y / cell - 0.5, 0, gh - 1.001);
-      return sampleElev(filled, gw, gh, gx, gy);
-    };
-    const areaAtPoint = (p, fallback) => {
-      const gx = clamp(Math.floor(p[0] / cell), 0, gw - 1);
-      const gy = clamp(Math.floor(p[1] / cell), 0, gh - 1);
-      const idx = gy * gw + gx;
-      return land[idx] ? area[idx] || fallback : fallback;
+      const x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const a = y0 * gw + x0, b = a + 1, c = a + gw, d = c + 1;
+      const u = gx - x0, v = gy - y0;
+      // В узкой диагональной долине билинейная выборка подмешивает оба
+      // высоких берега даже на оси русла. Два треугольника с общим ребром
+      // вдоль стока сохраняют уклон дна между центрами клеток.
+      if (recv[a] === d || recv[d] === a) {
+        const z = u >= v ? (1 - u) * filled[a] + (u - v) * filled[b] + v * filled[d]
+          : (1 - v) * filled[a] + (v - u) * filled[c] + u * filled[d];
+        if (Number.isFinite(z)) return z;
+      } else if (recv[b] === c || recv[c] === b) {
+        const z = u + v <= 1 ? (1 - u - v) * filled[a] + u * filled[b] + v * filled[c]
+          : (1 - v) * filled[b] + (1 - u) * filled[c] + (u + v - 1) * filled[d];
+        if (Number.isFinite(z)) return z;
+      }
+      const z = sampleElev(filled, gw, gh, gx, gy);
+      if (Number.isFinite(z)) return z;
+      // На берегу часть четырёх отсчётов — вода (NaN). Учитываем только
+      // сухие отсчёты, иначе проверка уклона там фактически отключалась.
+      let sum = 0, weight = 0;
+      for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++) {
+        const v = filled[(y0 + dy) * gw + x0 + dx];
+        if (!Number.isFinite(v)) continue;
+        const f = (1 - Math.abs(gx - x0 - dx)) * (1 - Math.abs(gy - y0 - dy));
+        sum += v * f;
+        weight += f;
+      }
+      return weight > 0 ? sum / weight : NaN;
     };
 
+    // Резервируем исходные пути всей сети, включая ещё не обработанные
+    // притоки. Изменение крупного русла не отнимет путь у мелкого: если
+    // изгиб не помещается, остаётся более простой маршрут в том же коридоре.
+    const roundPoint = (p) => [+clamp(p[0], 0, w - 1).toFixed(2), +clamp(p[1], 0, h - 1).toFixed(2)];
+    const channels = riverSegmentIndex(cell, w);
+    const reserved = new Map();
+    for (const reach of reaches) {
+      if (reach.system == null) {
+        const upstream = [];
+        let r = reach;
+        while (r.next && r.system == null) { upstream.push(r); r = r.next; }
+        if (r.system == null) r.system = r.id + 1;
+        for (const part of upstream) part.system = r.system;
+      }
+      reach.radius = Math.min(cell, widthOf(reach.aIn) / 2);
+      reach.pts = reach.pts.map(roundPoint);
+      const edges = [];
+      for (let i = 1; i < reach.pts.length; i++) {
+        const a = reach.pts[i - 1], b = reach.pts[i];
+        edges.push(a[0] === b[0] && a[1] === b[1] ? null : channels.add(reach.pts, a, b, reach.system, reach.radius));
+      }
+      reserved.set(reach, edges);
+    }
+    const placement = reaches.slice().sort((a, b) => b.aIn - a.aIn || a.id - b.id);
+    function placePart(reach, raw, edges) {
+      const startsInLake = raw[0] === reach.pts[0] && reach.startKind === 'lake';
+      const endsInWater = raw.at(-1) === reach.pts.at(-1) && (reach.mouth.type === 'sea' || reach.mouth.type === 'lake');
+      const shaped = shapeReach(raw, widthOf(reach.aIn), cell, seed, roundPoint, waterLevelAt, landAtPoint, (route, localCorners) => {
+        const candidate = [];
+        const seen = new Set([route[0].join(',')]);
+        let ok = true;
+        let previousLevel = waterLevelAt(route[0][0], route[0][1]);
+        for (let i = 1; i < route.length; i++) {
+          const a = route[i - 1], b = route[i];
+          const key = b[0] + ',' + b[1];
+          const level = waterLevelAt(b[0], b[1]);
+          const waterEnd = endsInWater && i === route.length - 1;
+          // При локальном скруглении новые вершины уже проверены внутри
+          // каждого угла. Остальной путь остаётся на исходных сегментах.
+          const invalidTerrain = !waterEnd && ((!localCorners && (!landAtPoint(b[0], b[1]) || pixelWaterAt(b[0], b[1]))) ||
+            ((i > 1 || !startsInLake) && level > previousLevel + (localCorners ? 0.0009 : 0.0001)));
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05 || seen.has(key) || invalidTerrain ||
+              channels.clashes(a, b, raw, localCorners ? null : reach.system, reach.radius, route, candidate[candidate.length - 1])) {
+            ok = false;
+            break;
+          }
+          seen.add(key);
+          previousLevel = level;
+          candidate.push(channels.add(route, a, b, reach.system, reach.radius));
+        }
+        const discard = ok ? edges : candidate;
+        for (const edge of discard) if (edge) channels.remove(edge);
+        return ok;
+      }, (p, q) => landAtPoint(p[0], p[1]) && landAtPoint(q[0], q[1]) && !pixelWaterAt(p[0], p[1]) &&
+        !pixelWaterAt(q[0], q[1]) && !channels.clashes(p, q, raw));
+      if (shaped) return shaped;
+      const mid = Math.floor(raw.length / 2);
+      const left = raw.slice(0, mid + 1);
+      const right = raw.slice(mid);
+      // Вторая половина остаётся зарезервированной при обработке первой.
+      for (let i = 0; i < edges.length; i++) if (edges[i]) edges[i].owner = i < mid ? left : right;
+      const first = placePart(reach, left, edges.slice(0, mid));
+      const second = placePart(reach, right, edges.slice(mid));
+      return first.concat(second.slice(1));
+    }
+    for (const reach of placement) {
+      reach.pts = placePart(reach, reach.pts, reserved.get(reach));
+      reserved.delete(reach);
+    }
+
     const rivers = [];
+    const mouths = [];
     const used = new Set();
+
+    function reachProfile(part, endsAtJunction) {
+      // После изгиба вершина может оказаться в клетке соседней ветви.
+      // Расход переносим вдоль исходного русла, где известен водосбор.
+      // На устье притока оставляем его расход до смешения со стволом.
+      const sizes = part.cells.map((c) => area[c]);
+      if (endsAtJunction && sizes.length > 1) sizes[sizes.length - 1] = sizes[sizes.length - 2];
+      const cumulative = [0];
+      for (let i = 1; i < part.pts.length; i++) {
+        const a = part.pts[i - 1], b = part.pts[i];
+        cumulative.push(cumulative[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+      }
+      const length = cumulative[cumulative.length - 1] || 1;
+      return cumulative.map((d) => {
+        const at = d / length * (sizes.length - 1);
+        const i = Math.min(sizes.length - 1, Math.floor(at));
+        return sizes[i] + ((sizes[i + 1] ?? sizes[i]) - sizes[i]) * (at - i);
+      });
+    }
 
     function makeFeature(startReach) {
       const chain = [];
@@ -2458,118 +2920,27 @@
       }
       if (!chain.length) return;
 
-      // Сырые точки всей системы, затем одно упрощение и одно сглаживание:
-      // иначе на каждом слиянии остаётся излом от отдельной обработки.
-      const joints = [];
-      for (let k = 0; k < chain.length - 1; k++) {
-        const part = chain[k];
-        joints.push([part.pts[part.pts.length - 1][0], part.pts[part.pts.length - 1][1]]);
-      }
-      const tail = chain[chain.length - 1];
-      if (tail.mouth && tail.mouth.type === 'junction') {
-        joints.push([tail.pts[tail.pts.length - 1][0], tail.pts[tail.pts.length - 1][1]]);
-      }
-      const raw = [];
-      for (const part of chain) {
-        const from = raw.length ? 1 : 0;
-        for (let i = from; i < part.pts.length; i++) raw.push([part.pts[i][0], part.pts[i][1]]);
-      }
-      if (raw.length < 2) return;
-
-      let pts = simplify(raw, Math.max(0.6, cell * 0.6));
-      pts = smoothOpen(pts, 3);
-      // Меандр — от ширины русла, а не от клетки. Иначе на 6400 главная река
-      // шириной 15 px получала амплитуду 9 px (< ширины) и выглядела прямым
-      // каналом, а на 1600 тот же коэффициент давал нормальный вид. Длина
-      // волны ~11 ширин, амплитуда ~1.3 ширины — как у настоящих меандров.
-      const wMeander = widthOf(tail.a1 || area[tail.start] || 0);
-      let rawLen = 0;
-      for (let i = 1; i < pts.length; i++) rawLen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      // Амплитуда не больше десятой части длины русла: иначе короткий ручей
-      // складывается петлёй и пересекает соседа.
-      const mamp = Math.min(clamp(wMeander * 1.2, cell * 1.1, cell * 1.5), Math.max(1.2, rawLen * 0.05));
-      const mlen = clamp(wMeander * 11, cell * 10, cell * 30);
-      pts = meander(pts, mamp, mlen, seed, (x0, y0, x1, y1) =>
-        landAtPoint(x1, y1) && waterLevelAt(x1, y1) <= waterLevelAt(x0, y0) + 1e-4);
-      // Сглаживание может поднять отдельную точку выше предыдущей (изгиб
-      // через гребень). Такую точку выбрасываем: река не имеет права идти
-      // в гору, даже на один пиксель.
-      if (pts.length > 2) {
-        const clean = [pts[0]];
-        for (let i = 1; i < pts.length; i++) {
-          const p = pts[i];
-          if (i < pts.length - 1 && landAtPoint(p[0], p[1])) {
-            const prev = clean[clean.length - 1];
-            if (waterLevelAt(p[0], p[1]) > waterLevelAt(prev[0], prev[1]) + 1e-4) continue;
-          }
-          clean.push(p);
-        }
-        pts = clean;
-      }
-      // Узлы слияния обязаны остаться на месте: приток заканчивается ровно в
-      // них. Упрощение и сглаживание могут убрать точку — возвращаем её.
-      for (const j of joints) {
-        let bi = -1;
-        let bd = Infinity;
-        for (let i = 0; i < pts.length; i++) {
-          const d = Math.hypot(pts[i][0] - j[0], pts[i][1] - j[1]);
-          if (d < bd) {
-            bd = d;
-            bi = i;
-          }
-        }
-        // Индекс 0 не трогаем: у короткой реки узел на другом конце иначе
-        // «притягивает» исток к устью и река схлопывается в точку.
-        if (bi > 0 && bi < pts.length - 1 && bd <= cell * 3) pts[bi] = [j[0], j[1]];
-      }
-      // Узел вернули, но сглаженная точка перед ним может оказаться ниже узла
-      // (изгиб прошёл по низкой клетке). Убираем такие точки: подъём к
-      // слиянию — это река в гору, пусть и на два пикселя.
-      if (pts.length > 2 && joints.length) {
-        const key = (p) => `${Math.round(p[0] * 2)},${Math.round(p[1] * 2)}`;
-        const jset = new Set(joints.map(key));
-        const clean = [pts[0]];
-        for (let i = 1; i < pts.length; i++) {
-          const p = pts[i];
-          if (!landAtPoint(p[0], p[1])) {
-            clean.push(p);
-            continue;
-          }
-          if (jset.has(key(p))) {
-            while (
-              clean.length > 1 &&
-              waterLevelAt(clean[clean.length - 1][0], clean[clean.length - 1][1]) <
-                waterLevelAt(p[0], p[1]) - 1e-4
-            ) clean.pop();
-            clean.push(p);
-            continue;
-          }
-          const prev = clean[clean.length - 1];
-          if (i < pts.length - 1 && waterLevelAt(p[0], p[1]) > waterLevelAt(prev[0], prev[1]) + 1e-4) continue;
-          clean.push(p);
-        }
-        pts = clean;
-      }
-      // Точки ближе 0.05 px — один и тот же пиксель: сглаживание и меандр
-      // иногда сажают две вершины друг на друга. Держим такую же чистоту, какую
-      // потом требует система (`Hydro.validate`).
-      if (pts.length > 2) {
-        const uniq = [pts[0]];
-        for (let i = 1; i < pts.length; i++) {
-          const q = uniq[uniq.length - 1];
-          if (Math.hypot(pts[i][0] - q[0], pts[i][1] - q[1]) < 0.05) continue;
-          uniq.push(pts[i]);
-        }
-        if (uniq.length >= 2) pts = uniq;
-      }
-
+      const pts = [];
+      const profile = [];
       const last = chain[chain.length - 1];
+      for (const part of chain) {
+        const from = pts.length ? 1 : 0;
+        const values = reachProfile(part, part === last && last.mouth.type === 'junction');
+        for (let i = from; i < part.pts.length; i++) {
+          const p = part.pts[i];
+          const prev = pts[pts.length - 1];
+          if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= 0.05) {
+            pts.push(p);
+            profile.push(values[i]);
+          }
+        }
+      }
+      if (pts.length < 2) return;
+
       const ws = [];
       const wm = [];
-      let lastArea = area[chain[0].start] || cell * cell;
       for (let i = 0; i < pts.length; i++) {
-        const a = areaAtPoint(pts[i], lastArea);
-        lastArea = a;
+        const a = profile[i];
         let wv = widthOf(a);
         if (i && wv < ws[i - 1]) wv = ws[i - 1];
         ws.push(+wv.toFixed(2));
@@ -2651,8 +3022,11 @@
         kind: maxW <= Math.max(1.6, shortSide * 0.0006) ? 'stream' : 'river',
         mouth: last.mouth || { type: 'sea', id: null },
         source: 'gen',
+        routeFinal: true,
         name: null
       });
+      if (fromLake) rivers[rivers.length - 1].headLake = lakeOutlet[chain[0].start];
+      mouths.push(last.next);
       // Какие участки вошли в эту реку: нужен проверке «главная река — один
       // объект» и отладке; в файл не пишется.
       for (const part of chain) part.feature = rivers.length - 1;
@@ -2670,6 +3044,10 @@
     for (const r of reaches) {
       if (!used.has(r)) makeFeature(r);
     }
+    for (let i = 0; i < mouths.length; i++) {
+      const next = mouths[i];
+      if (next && next.feature != null) rivers[i].mouth.parent = next.feature;
+    }
 
     // Дельта: у большой реки, впадающей в море, в сыром климате появляются
     // короткие рукава у устья. Ветки добавляются только там, где конец
@@ -2680,79 +3058,15 @@
       try {
         // Воду для дельты проверяем по пиксельной маске: грубая клетка бывает
         // помечена водой по большинству, а её край — суша.
-        const deltaWaterAt = (px, py) => {
-          const pxp = clamp(Math.round(px), 0, w - 1);
-          const pyp = clamp(Math.round(py), 0, h - 1);
-          return workMask[pyp * w + pxp] < 128;
-        };
-        addDeltaArms(rivers, deltaWaterAt, cell, shortSide);
+        const deltaWaterAt = (px, py) => px >= 0 && px < w && py >= 0 && py < h && pixelWaterAt(px, py) &&
+          pixelWaterAt(Math.round(px), Math.round(py)) && water.label[Math.floor(py / cell) * gw + Math.floor(px / cell)] <= 1;
+        addDeltaArms(rivers, deltaWaterAt, cell, shortSide, channels, roundPoint);
       } catch (err) {
         console.warn('Дельта не построилась:', err);
       }
     }
 
-    // Сварка слияний: приток обязан закончиться ровно на другой реке.
-    // На крупной сетке сглаживание уводит узел на несколько пикселей, и без
-    // этого на карте появляется «река, повисшая в воздухе». Индекс по клеткам
-    // размера радиуса: иначе при 2–3 тыс. рек это O(рек²) и 6400 строится 10 с.
-    for (let pass = 0; pass < 2; pass++) {
-      const g = Math.max(1, cell * 2.5);
-      const grid = new Map();
-      const key = (gx, gy) => gx + ',' + gy;
-      for (const o of rivers) {
-        if (!o.pts || o.pts.length < 2) continue;
-        for (let i = 1; i < o.pts.length; i++) {
-          const a = o.pts[i - 1];
-          const b = o.pts[i];
-          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          const steps = Math.max(1, Math.ceil(len / g));
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const gx = Math.floor((a[0] + (b[0] - a[0]) * t) / g);
-            const gy = Math.floor((a[1] + (b[1] - a[1]) * t) / g);
-            const k = key(gx, gy);
-            let list = grid.get(k);
-            if (!list) grid.set(k, (list = []));
-            list.push({ f: o.id, a, b });
-          }
-        }
-      }
-      for (const r of rivers) {
-        if (!r.pts.length || !r.mouth || r.mouth.type !== 'junction') continue;
-        const p = r.pts[r.pts.length - 1];
-        let best = null;
-        let best2 = (g * 2) * (g * 2);
-        const gx = Math.floor(p[0] / g);
-        const gy = Math.floor(p[1] / g);
-        for (let yy = gy - 3; yy <= gy + 3; yy++) {
-          for (let xx = gx - 3; xx <= gx + 3; xx++) {
-            const list = grid.get(key(xx, yy));
-            if (!list) continue;
-            for (const s of list) {
-              if (s.f === r.id) continue;
-              const a = s.a;
-              const b = s.b;
-              const dx = b[0] - a[0];
-              const dy = b[1] - a[1];
-              const l2 = dx * dx + dy * dy;
-              let t = l2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
-              t = clamp(t, 0, 1);
-              const qx = a[0] + dx * t;
-              const qy = a[1] + dy * t;
-              const d2 = (qx - p[0]) * (qx - p[0]) + (qy - p[1]) * (qy - p[1]);
-              if (d2 < best2) {
-                best2 = d2;
-                best = [qx, qy];
-              }
-            }
-          }
-        }
-        if (best) r.pts[r.pts.length - 1] = [+best[0].toFixed(2), +best[1].toFixed(2)];
-      }
-    }
-
-    // Узлы: общая точка притока и ствола. Строятся после сварки — иначе узел
-    // встал бы на старое место устья.
+    // Узел уже общий в графе. Нужен только его id для редактора и файла.
     for (const r of rivers) dedupeRiver(r);
     for (let i = 0; i < rivers.length; i++) if (rivers[i].id == null) rivers[i].id = i;
     hydro.nodes = buildNodes(rivers, cell);
@@ -2784,7 +3098,7 @@
     };
     // Озеро — это отсутствие суши: приложение заменит маску этой копией, и
     // дальше всё (рендер, кисти, сохранение) работает с одной правдой о воде.
-    if (workMask !== mask) hydro.carvedMask = workMask;
+    if (workMask !== opts.mask) hydro.carvedMask = workMask;
     hydro._elev = elev; // для проверок; в файл не идёт
     hydro._grid = { gw, gh, cell };
     hydro._landArea = landArea;
@@ -2833,7 +3147,7 @@
     const tectonics = tectonicsField(opts, w, h, seed, cell, mask);
     const uplift = tectonics ? tectonics.uplift : null;
     let elev = buildElevation(land, gw, gh, cell, seed, uplift).elev;
-    let filled = priorityFlood(elev, land, gw, gh);
+    let filled = priorityFlood(elev, land, gw, gh, seed);
     const noWater = new Int32Array(n);
     const landArea0 = Math.max(1, landCells * cell * cell);
     for (let pass = 0; pass < 2; pass++) {
@@ -2842,7 +3156,7 @@
         if (!land[i] || inc.area[i] <= 0) continue;
         elev[i] -= 0.05 * Math.sqrt(inc.area[i] / landArea0);
       }
-      filled = priorityFlood(elev, land, gw, gh);
+      filled = priorityFlood(elev, land, gw, gh, seed);
     }
     const water = waterBodies(land, gw, gh, cell);
     const at = (x, y) => {
@@ -2877,69 +3191,62 @@
   function cleanTinyWater(mask, w, h, minPx, minDim) {
     const n = w * h;
     const seen = new Uint8Array(n);
-    const stack = new Int32Array(n);
-    const cells = [];
-    let sp = 0;
-    const push = (i) => {
-      if (mask[i] < 128 && !seen[i]) {
-        seen[i] = 1;
-        stack[sp++] = i;
+    // Обходим горизонтальными полосами. Для открытого моря теперь нет
+    // Int32Array на каждый пиксель карты, а на соседних строках не нужно
+    // добавлять каждый пиксель в стек отдельно.
+    const stack = [];
+    const isNew = (i) => mask[i] < 128 && !seen[i];
+    function pushRun(i, row, rowEnd) {
+      let a = i, b = i + 1;
+      while (a > row && isNew(a - 1)) a--;
+      while (b < rowEnd && isNew(b)) b++;
+      seen.fill(1, a, b);
+      stack.push(a, b);
+      return b;
+    }
+    function scan(lo, hi, row) {
+      for (let i = lo; i < hi;) {
+        i = isNew(i) ? pushRun(i, row, row + w) : i + 1;
       }
-    };
-    for (let x = 0; x < w; x++) {
-      push(x);
-      push((h - 1) * w + x);
     }
-    for (let y = 0; y < h; y++) {
-      push(y * w);
-      push(y * w + w - 1);
+    function flood(runs) {
+      let area = 0;
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      while (stack.length) {
+        const b = stack.pop(), a = stack.pop();
+        const x = a % w, y = Math.floor(a / w);
+        const row = a - x;
+        if (runs) {
+          runs.push(a, b);
+          area += b - a;
+          minX = Math.min(minX, x);
+          maxX = Math.max(maxX, b - row);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y + 1);
+        }
+        if (y > 0) scan(a - w, b - w, row - w);
+        if (y + 1 < h) scan(a + w, b + w, row + w);
+      }
+      return area < minPx || Math.min(maxX - minX, maxY - minY) < minDim;
     }
-    while (sp > 0) {
-      const i = stack[--sp];
-      const x = i % w;
-      const y = (i / w) | 0;
-      if (x > 0) push(i - 1);
-      if (x < w - 1) push(i + 1);
-      if (y > 0) push(i - w);
-      if (y < h - 1) push(i + w);
+    scan(0, w, 0);
+    scan(n - w, n, n - w);
+    for (let row = w; row < n - w; row += w) {
+      if (isNew(row)) pushRun(row, row, row + w);
+      if (isNew(row + w - 1)) pushRun(row + w - 1, row, row + w);
     }
+    flood(null);
 
     let out = mask;
-    for (let i0 = 0; i0 < n; i0++) {
-      if (mask[i0] >= 128 || seen[i0]) continue;
-      cells.length = 0;
-      sp = 0;
-      stack[sp++] = i0;
-      seen[i0] = 1;
-      while (sp > 0) {
-        const i = stack[--sp];
-        cells.push(i);
-        const x = i % w;
-        const y = (i / w) | 0;
-        if (x > 0 && mask[i - 1] < 128 && !seen[i - 1]) { seen[i - 1] = 1; stack[sp++] = i - 1; }
-        if (x < w - 1 && mask[i + 1] < 128 && !seen[i + 1]) { seen[i + 1] = 1; stack[sp++] = i + 1; }
-        if (y > 0 && mask[i - w] < 128 && !seen[i - w]) { seen[i - w] = 1; stack[sp++] = i - w; }
-        if (y < h - 1 && mask[i + w] < 128 && !seen[i + w]) { seen[i + w] = 1; stack[sp++] = i + w; }
-      }
-      if (cells.length >= minPx) {
-        // Длинная водная «нитка» в один-два пикселя — это не озеро, а щель
-        // в береге. Даже при достаточной площади она читается как трещина.
-        let minX = w;
-        let maxX = 0;
-        let minY = h;
-        let maxY = 0;
-        for (const c of cells) {
-          const x = c % w;
-          const y = (c / w) | 0;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-        if (Math.min(maxX - minX + 1, maxY - minY + 1) >= minDim) continue;
-      }
+    const runs = [];
+    for (let i = 0; i < n; i++) {
+      if (!isNew(i)) continue;
+      runs.length = 0;
+      const row = i - i % w;
+      pushRun(i, row, row + w);
+      if (!flood(runs)) continue;
       if (out === mask) out = new Uint8Array(mask);
-      for (const c of cells) out[c] = 255;
+      for (let j = 0; j < runs.length; j += 2) out.fill(255, runs[j], runs[j + 1]);
     }
     return out;
   }

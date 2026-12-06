@@ -323,7 +323,10 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
     if (lakesClimate > lakesPlain) fail(`${c.type}: климат добавил озёр в сухом мире (${lakesPlain} → ${lakesClimate})`);
     if (basinPlain !== 0) fail(`${c.type}: без климата есть пересыхающие реки (${dryPlain})`);
     if (!(basinClimate >= 1)) fail(`${c.type}: в сухом климате нет пересыхающих рек`);
-    if (cl.precipMean < 600 && !(saltCells > 0)) fail(`${c.type}: в сухом мире нет солёных озёр`);
+    const closedSalt = new Set((hydro._lakes || []).filter((l) => l.endorheic).flatMap((l) => l.cells));
+    if (saltCells !== closedSalt.size || (hydro.salt || []).some((cell) => !closedSalt.has(cell))) {
+      fail(`${c.type}: солёные клетки расходятся с балансом бессточных озёр`);
+    }
     for (const sc of (hydro.salt || []).slice(0, 64)) {
       if (!(sc >= 0 && sc < cl.temp.length)) fail(`${c.type}: солёная клетка вне сетки`);
     }

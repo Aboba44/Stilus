@@ -23,8 +23,8 @@ for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'hydro.js']) {
 }
 const { WorldGen, Hydro } = global.window.AF;
 
-const W = 1600;
-const H = 1000;
+const W = 2400;
+const H = 1600;
 const SEED = 20261127;
 
 (async () => {
@@ -34,7 +34,16 @@ const SEED = 20261127;
   }, () => {});
 
   const input = Uint8Array.from(world.mask); // снимок: генератор не должен его менять
-  const hydro = Hydro.build({ mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true });
+  const withoutLakes = Hydro.build({
+    mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45,
+    carveLakes: false, debug: true
+  });
+  // Низкий порог нужен именно проверке: мир с настройками по умолчанию имеет
+  // право не получить новых впадин, а здесь необходим хотя бы один контур.
+  const hydro = Hydro.build({
+    mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45,
+    carveLakes: true, lakeMinShare: 0.00005, debug: true
+  });
   const fails = [];
 
   const carved = hydro.carvedMask;
@@ -60,6 +69,24 @@ const SEED = 20261127;
     // вырезанная граница не должна быть идеально прямой стеной
     const per = shapes.reduce((s, p) => s + p.length, 0);
     if (per < 50) fails.push(`контуры подозрительно короткие: ${per} точек`);
+
+    // Озеро меняет суша/вода, но не должно тайком создавать второй рельеф.
+    // На клетках, оставшихся сушей, высота обязана совпасть побитово со сборкой
+    // без вырезания озёр. Иначе озеро и реки рассчитаны из разных источников.
+    let terrainChanged = 0;
+    let maxTerrainDelta = 0;
+    const land = hydro._dbg && hydro._dbg.land;
+    if (!land) {
+      fails.push('нет debug-сетки суши для проверки единого рельефа');
+    } else {
+      for (let i = 0; i < land.length; i++) {
+        if (!land[i]) continue;
+        const d = Math.abs(hydro._elev[i] - withoutLakes._elev[i]);
+        if (d > 1e-12) terrainChanged++;
+        if (d > maxTerrainDelta) maxTerrainDelta = d;
+      }
+      if (terrainChanged) fails.push(`после вырезания озёр изменена высота ${terrainChanged} сухих клеток (max ${maxTerrainDelta})`);
+    }
   }
 
   // Озёрность на старте: порог впадины. Меньше порог — больше мелких озёр.
@@ -69,7 +96,7 @@ const SEED = 20261127;
   });
   const many = Hydro.build({
     mask: world.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true,
-    lakeMinShare: 0.00005
+    lakeMinShare: 0.00001
   });
   if (!(few.stats.lakesCarved <= hydro.stats.lakesCarved)) {
     fails.push(`высокий порог дал больше озёр: ${few.stats.lakesCarved} > ${hydro.stats.lakesCarved}`);
