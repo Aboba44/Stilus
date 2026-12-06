@@ -19,6 +19,9 @@
   const fail = (msg) => out.fails.push(msg);
 
   document.querySelector('#start-sizes .size-option[data-step="xs"]').click();
+  const seed = document.getElementById('seed-input');
+  seed.value = '20261127';
+  seed.dispatchEvent(new Event('change', { bubbles: true }));
   document.getElementById('start-create').click();
   await wait(250);
   await idle();
@@ -69,9 +72,6 @@
 
   const cx = doc.w / 2;
   const cy = doc.h / 2;
-  const riverPts = [];
-  for (let i = 0; i <= 12; i++) riverPts.push([cx - 180 + i * 30, cy + Math.sin(i / 2) * 24]);
-
   // Точка суши рядом с центром: озеро вырезаем именно в суше, иначе проверка
   // «кисть режет воду» ничего не проверяет.
   let landX = cx;
@@ -87,6 +87,21 @@
       }
     }
   }
+
+  // Проверка выбора должна попадать в уцелевшее русло. В центре случайной
+  // карты бывает море, а ниже сценарий ещё и вырезает озеро у landX/landY.
+  let riverPts;
+  search: for (let y = 100; y < doc.h - 100; y += 12) {
+    for (let x = 110; x < doc.w - 110; x += 12) {
+      if (Math.hypot(x - landX, y - landY) < 260) continue;
+      const pts = Array.from({ length: 13 }, (_, i) => [x + (i - 6) * 12, y + Math.round(Math.sin(i / 2) * 12)]);
+      if (pts.every(([px, py]) => doc.mask[py * doc.w + px] >= 128)) {
+        riverPts = pts;
+        break search;
+      }
+    }
+  }
+  if (!riverPts) return { ok: false, fails: ['не найден сухой участок для ручной реки'] };
 
   // 1. Река
   out.hintRiver = tool('river');

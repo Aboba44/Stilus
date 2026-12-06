@@ -136,6 +136,24 @@
     await wait(120);
     const back = AF.Hydro.validate(doc.hydro);
     if (!back.ok) fail('после отмены нарушения: ' + JSON.stringify(back.counts));
+    const undone = doc.hydro.rivers.filter((r) => kids.some((k) => k.id === r.id));
+    if (undone.some((r) => {
+      const i = kids.findIndex((k) => k.id === r.id);
+      const p = r.pts[r.pts.length - 1];
+      return Math.hypot(p[0] - beforeMouths[i][0], p[1] - beforeMouths[i][1]) > 0.02;
+    })) fail('отмена не вернула исходные устья');
+    window.__stilusAction('redo');
+    await frame();
+    await wait(120);
+    const redone = AF.Hydro.validate(doc.hydro);
+    if (!redone.ok) fail('после повтора нарушения: ' + JSON.stringify(redone.counts));
+    out.redo = redone.ok && doc.hydro.rivers.some((r) => {
+      const i = kids.findIndex((k) => k.id === r.id);
+      if (i < 0) return false;
+      const p = r.pts[r.pts.length - 1];
+      return Math.hypot(p[0] - beforeMouths[i][0], p[1] - beforeMouths[i][1]) > 5;
+    });
+    if (!out.redo) fail('повтор не вернул сдвиг устьев');
   } else {
     fail('сдвиг не попал в историю');
   }

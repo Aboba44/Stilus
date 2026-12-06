@@ -69,6 +69,7 @@ const CHECKS = [
   { name: 'river-handles', file: 'scripts/tests/river-handles.js', args: ['1600', '1000'], tags: ['gen'], note: 'ручки редактора: скелет реки и изгиб участка' },
   { name: 'river-main-stem', file: 'scripts/tests/river-main-stem.js', args: ['1600', '1000'], tags: ['gen'], note: 'главная река — один объект от истока до устья' },
   { name: 'river-nodes', file: 'scripts/tests/river-nodes.js', args: ['1600', '1000'], tags: ['gen'], note: 'система рек: узлы, инварианты, авторемонт' },
+  { name: 'river-erase', file: 'scripts/tests/river-erase.js', tags: ['gen'], note: 'ластик рек: разрезы, ширины и притоки' },
   { name: 'rivers-land', file: 'scripts/tests/rivers-land.js', tags: ['gen'], note: 'реки только на суше' },
   { name: 'lakes-carve', file: 'scripts/tests/lakes-carve.js', tags: ['gen'], note: 'озёра-вырезы: маска меняется, источник цел' },
   { name: 'lakes-shape', file: 'scripts/tests/lakes-shape.js', tags: ['gen'], note: 'озёра: без прямых кромок' },

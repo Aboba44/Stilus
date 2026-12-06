@@ -1895,6 +1895,198 @@
     return { x: pts[n][0], y: pts[n][1], i: n, t: 1 };
   }
 
+  /** Интервал отрезка русла внутри круглой кисти, движущейся от c к d. */
+  function brushInterval(a, b, c, d, radius) {
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    const vv = vx * vx + vy * vy;
+    if (!vv) return null;
+    let low = 1, high = 0;
+    const add = (l, h) => {
+      l = Math.max(0, l);
+      h = Math.min(1, h);
+      if (l < h) { low = Math.min(low, l); high = Math.max(high, h); }
+    };
+    function circle(p) {
+      const x = a[0] - p[0], y = a[1] - p[1];
+      const middle = -(x * vx + y * vy) / vv;
+      const across = x * vy - y * vx;
+      const halfSq = (radius * radius - across * across / vv) / vv;
+      if (halfSq > 0) {
+        const half = Math.sqrt(halfSq);
+        add(middle - half, middle + half);
+      }
+    }
+    circle(c);
+    const dx = d[0] - c[0], dy = d[1] - c[1];
+    const len = Math.hypot(dx, dy);
+    if (len) {
+      circle(d);
+      const ux = dx / len, uy = dy / len;
+      const x = a[0] - c[0], y = a[1] - c[1];
+      let start = 0, end = 1;
+      const clip = (from, speed, min, max) => {
+        if (Math.abs(speed) < 1e-12) return from >= min && from <= max;
+        const p = (min - from) / speed, q = (max - from) / speed;
+        start = Math.max(start, Math.min(p, q));
+        end = Math.min(end, Math.max(p, q));
+        return start < end;
+      };
+      if (clip(x * ux + y * uy, vx * ux + vy * uy, 0, len) &&
+          clip(y * ux - x * uy, vy * ux - vx * uy, -radius, radius)) add(start, end);
+    }
+    return low < high ? [low, high] : null;
+  }
+
+  function riverWidthAt(widths, i, t, count) {
+    if (!Array.isArray(widths)) return widths;
+    if (widths.length === count) return widths[i - 1] + (widths[i] - widths[i - 1]) * t;
+    if (widths.length === 2) return widths[0] + (widths[1] - widths[0]) * ((i - 1 + t) / (count - 1));
+    return widths[0];
+  }
+
+  function riverPaintBounds(river, box) {
+    const width = Array.isArray(river.w) ? river.w.reduce((max, w) => Math.max(max, w), 0) : river.w || 1;
+    const pad = Math.max(32, width * 1.6 + 2);
+    return { x0: box.x0 - pad, y0: box.y0 - pad, x1: box.x1 + pad, y1: box.y1 + pad };
+  }
+
+  /** Разрезает русла по следу кисти и переносит связи на оставшиеся части. */
+  function eraseRivers(hydro, stroke, radius) {
+    if (!hydro?.rivers?.length || !stroke.length || !(radius > 0)) return null;
+    const spans = [];
+    let strokeBox = null;
+    for (let i = 0; i < Math.max(1, stroke.length - 1); i++) {
+      const a = stroke[i], b = stroke[i + 1] || a;
+      const box = { x0: Math.min(a[0], b[0]) - radius, y0: Math.min(a[1], b[1]) - radius,
+        x1: Math.max(a[0], b[0]) + radius, y1: Math.max(a[1], b[1]) + radius };
+      spans.push({ a, b, box });
+      strokeBox = strokeBox ? unionBounds(strokeBox, box) : box;
+    }
+    let rect = null;
+    let lastId = hydro.rivers.reduce((id, r) => Math.max(id, Number(r.id) || 0), 0);
+    const cuts = new Map();
+    const rivers = [];
+    for (const river of hydro.rivers) {
+      const box = riverBounds(river);
+      if (!box || !rectsOverlap(box, strokeBox, 0) || river.pts.length < 2) {
+        rivers.push(river);
+        continue;
+      }
+      const candidates = spans.filter((span) => rectsOverlap(box, span.box, 0));
+      const pieces = [];
+      let part = null, changed = false, acc = 0;
+      for (let i = 1; i < river.pts.length; i++) {
+        const a = river.pts[i - 1], b = river.pts[i];
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        if (!len) continue;
+        const segment = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]),
+          x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
+        const erased = [];
+        for (const span of candidates) {
+          if (!rectsOverlap(segment, span.box, 0)) continue;
+          const range = brushInterval(a, b, span.a, span.b, radius);
+          if (range) erased.push(range);
+        }
+        const keep = (from, to) => {
+          if ((to - from) * len < 1e-6) return;
+          const append = (t) => {
+            part.pts.push([a[0] + dx * t, a[1] + dy * t]);
+            part.w.push(riverWidthAt(river.w, i, t, river.pts.length) ?? 1);
+            if (part.wM) part.wM.push(riverWidthAt(river.wM, i, t, river.pts.length));
+          };
+          if (!part) {
+            part = { start: acc + from * len, end: 0, pts: [], w: [], wM: river.wM?.length ? [] : null };
+            pieces.push(part);
+            append(from);
+          }
+          append(to);
+          part.end = acc + to * len;
+        };
+        let t = 0;
+        erased.sort((a0, b0) => a0[0] - b0[0]);
+        for (const [from, to] of erased) {
+          if (from > t) keep(t, from);
+          part = null;
+          changed = true;
+          t = Math.max(t, to);
+        }
+        if (t < 1) keep(t, 1);
+        acc += len;
+      }
+      if (!changed) { rivers.push(river); continue; }
+      rect = unionBounds(rect, riverPaintBounds(river, box));
+      const kept = pieces.filter((p) => p.end - p.start >= 0.05);
+      for (let i = 0; i < kept.length; i++) {
+        const p = kept[i];
+        const hasMouth = acc - p.end < 1e-6;
+        const dry = river.mouth?.type === 'basin' && (!river.mouth.cut || river.mouth.dry);
+        p.river = { ...river, id: i === kept.length - 1 ? river.id : ++lastId,
+          pts: p.pts, w: p.w, source: 'hand', mouth: hasMouth ? river.mouth : { type: 'basin', cut: true, dry: !!dry } };
+        if (p.wM) p.river.wM = p.wM;
+        if (!hasMouth) delete p.river.jn;
+        if (p.start > 1e-6) {
+          p.river.headCut = true;
+          delete p.river.headLake;
+          delete p.river.deltaParent;
+        }
+        // Удаляем вершины у среза, сохраняя сами концы и координаты слияний.
+        const last = p.pts.pop();
+        const w = p.w.pop();
+        const wM = p.wM?.pop();
+        while (p.pts.length > 1 &&
+          Math.hypot(last[0] - p.pts.at(-1)[0], last[1] - p.pts.at(-1)[1]) < 0.05) {
+          p.pts.pop();
+          p.w.pop();
+          if (p.wM) p.wM.pop();
+        }
+        dedupeRiver(p.river);
+        p.pts.push(last);
+        p.w.push(w);
+        if (p.wM) p.wM.push(wM);
+        if (p.pts.length === 2 && Math.hypot(last[0] - p.pts[0][0], last[1] - p.pts[0][1]) < 0.05) {
+          delete p.river;
+          continue;
+        }
+        rivers.push(p.river);
+      }
+      cuts.set(river.id, { river, kept: kept.filter((p) => p.river), length: acc });
+    }
+    if (!cuts.size) return null;
+
+    function fragmentAt(cut, x, y, fallback) {
+      const f = arcFractionAt(cut.river, x, y) ?? fallback;
+      const at = f * cut.length;
+      return cut.kept.find((p) => at >= p.start - 1e-6 && at <= p.end + 1e-6);
+    }
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i];
+      const cut = r.mouth?.type === 'junction' && cuts.get(r.mouth.parent);
+      const deltaCut = cuts.get(r.deltaParent);
+      if (!cut && !deltaCut) continue;
+      const next = { ...r };
+      if (cut) {
+        const [x, y] = r.pts[r.pts.length - 1];
+        const target = fragmentAt(cut, x, y, r.mouth.at);
+        if (target) {
+          next.mouth = { ...r.mouth, parent: target.river.id, at: arcFractionAt(target.river, x, y) };
+        } else {
+          next.mouth = { type: 'basin', cut: true };
+          delete next.jn;
+        }
+      }
+      if (deltaCut) {
+        const target = fragmentAt(deltaCut, r.pts[0][0], r.pts[0][1], 0);
+        if (target) next.deltaParent = target.river.id;
+        else delete next.deltaParent;
+      }
+      rivers[i] = next;
+      const box = riverBounds(r);
+      if (box) rect = unionBounds(rect, riverPaintBounds(r, box));
+    }
+    return { rivers, rect };
+  }
+
   /** Доля длины реки, ближайшая к точке (для узла). */
   function arcFractionAt(river, x, y) {
     const pts = river && river.pts;
@@ -3464,6 +3656,7 @@
     toJSON,
     fromJSON,
     pruneSubmerged,
+    eraseRivers,
     hasSubmerged,
     pickCell,
     carveMask,

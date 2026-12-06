@@ -341,6 +341,8 @@
     waterWidth: Tools.DEFAULTS.water.width,
     waterSel: null,
     waterDraw: null,
+    riverEraseBrush: { size: 36 },
+    riverErase: null,
     waterDrag: null,
     waterWidthEdit: null,
     waterSnap: Tools.DEFAULTS.water.snap,
@@ -496,9 +498,9 @@
       !!state.countryDrag || !!state.countryStyleEdit || !!state.regionDrag;
     if (!liveScratch) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
-    // кисть видна только у инструментов, которые действительно рисуют маску
     const showBrush = state.pointer.inside && !state.panning && !state.spaceDown &&
-      (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' || state.tool === 'height');
+      (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' ||
+        state.tool === 'height' || state.tool === 'river-erase');
     let ghost = null;
     if (state.tool === 'stamp' && state.selectedAsset && state.selectedAsset.img && state.pointer.inside) {
       const mult = assetSizeMulOf(state.selectedAsset);
@@ -530,9 +532,10 @@
       brush: showBrush ? {
         x: world.x,
         y: world.y,
-        radius: activeBrush().size / 2,
+        radius: state.riverErase ? state.riverErase.radius : activeBrush().size / 2,
         visible: true,
-        mode: state.tool === 'water' || state.tool === 'lake' ? 'water' : 'land'
+        mode: state.tool === 'river-erase' ? 'erase' :
+          state.tool === 'water' || state.tool === 'lake' ? 'water' : 'land'
       } : null
     });
     el.statusCoords.textContent = `${Math.round(world.x)}, ${Math.round(world.y)}`;
@@ -621,6 +624,7 @@
     state.regionDrag = null;
     state.waterSel = null;
     state.waterDraw = null;
+    state.riverErase = null;
     state.waterDrag = null;
     state.waterWidthEdit = null;
     state.waterIssues = null;
@@ -793,7 +797,10 @@
 
     if (entry.type === 'hydro') {
       // Гидросеть маленькая: снимок целиком дешевле, чем журнал операций.
-      doc.setHydro(cloneHydro(reverse ? entry.before : entry.after));
+      const hydro = cloneHydro(reverse ? entry.before : entry.after);
+      // Высота хранится отдельно и меняется через собственный шаг истории.
+      if (hydro && doc.hydro?.elevCoarse) hydro.elevCoarse = doc.hydro.elevCoarse;
+      doc.setHydro(hydro);
       state.waterSel = null;
       state.waterWidthEdit = null;
       state.marshEdit = null;
@@ -1702,26 +1709,97 @@
     drawScene();
   }
 
-  function startWaterDraw(world) {
+  function startWaterDraw(world, pointerId) {
     const doc = state.doc;
     if (!doc) return;
-    state.waterDraw = {
-      kind: 'river',
-      pts: [[world.x, world.y]],
-      before: cloneHydro(doc.hydro)
-    };
+    if (!state.waterDraw) {
+      state.waterDraw = { pts: [], gesture: null, extension: null };
+      state.waterSel = null;
+      state.waterNodeSel = null;
+      refreshWaterIssues();
+      syncWaterPanel();
+    }
+    const draft = state.waterDraw;
+    if (draft.gesture) return;
+    const point = [clamp(world.x, 0, doc.w - 1), clamp(world.y, 0, doc.h - 1)];
+    const last = draft.pts.at(-1);
+    draft.gesture = { pointerId, count: draft.pts.length, start: point, dragged: false };
+    draft.extension = null;
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) >= 0.05) draft.pts.push(point);
+    syncWaterDraftButton();
     drawScene();
   }
 
-  function appendWaterPoint(world) {
+  function appendWaterPoint(world, final = false) {
     const draft = state.waterDraw;
     const doc = state.doc;
-    if (!draft || !doc) return;
+    if (!draft?.gesture || !doc) return;
     const last = draft.pts[draft.pts.length - 1];
     const zoom = state.view ? state.view.zoom : 1;
     const step = Math.max(1.5, 3 / zoom);
-    if (Math.hypot(world.x - last[0], world.y - last[1]) < step) return;
-    draft.pts.push([clamp(world.x, 0, doc.w - 1), clamp(world.y, 0, doc.h - 1)]);
+    const point = [clamp(world.x, 0, doc.w - 1), clamp(world.y, 0, doc.h - 1)];
+    const start = draft.gesture.start;
+    if (!draft.gesture.dragged && Math.hypot(point[0] - start[0], point[1] - start[1]) < step) return;
+    draft.gesture.dragged = true;
+    if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= (final ? 0.05 : step)) draft.pts.push(point);
+  }
+
+  function waterDraftRoute(draft) {
+    const pts = draft.pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+    return state.waterSnap ? extendWaterDownhill(state.doc, pts) : { pts, junction: false };
+  }
+
+  function syncWaterDraftButton() {
+    const draft = state.waterDraw;
+    el.waterFinish.hidden = state.tool !== 'river' || !draft;
+    el.waterFinish.disabled = !draft || !!draft.gesture || draft.pts.length < 2;
+  }
+
+  function refreshWaterDraft() {
+    const draft = state.waterDraw;
+    if (draft && !draft.gesture) {
+      draft.extension = state.waterSnap && draft.pts.length >= 2
+        ? waterDraftRoute(draft).pts.slice(draft.pts.length - 1)
+        : null;
+    }
+    syncWaterDraftButton();
+    drawScene();
+  }
+
+  function endWaterGesture(e) {
+    const draft = state.waterDraw;
+    const gesture = draft?.gesture;
+    if (e.pointerId !== gesture?.pointerId) return;
+    if (e.type === 'pointercancel') {
+      draft.pts.length = gesture.count;
+      if (!draft.pts.length) state.waterDraw = null;
+    } else {
+      appendWaterPoint(worldFromEvent(e), true);
+    }
+    draft.gesture = null;
+    if (e.type !== 'pointercancel' && gesture.count === 0 && gesture.dragged) finishWaterDraw();
+    else refreshWaterDraft();
+  }
+
+  function appendRiverErase(world) {
+    const stroke = state.riverErase;
+    const last = stroke.pts[stroke.pts.length - 1];
+    if (last[0] !== world.x || last[1] !== world.y) stroke.pts.push([world.x, world.y]);
+  }
+
+  function finishRiverErase() {
+    const stroke = state.riverErase;
+    state.riverErase = null;
+    const hydro = state.doc.hydro;
+    const cut = Hydro.eraseRivers(hydro, stroke.pts, stroke.radius);
+    if (cut) {
+      const before = cloneHydro(hydro);
+      hydro.rivers = cut.rivers;
+      updateHydroStats(hydro);
+      // Кисть сохраняет координаты узлов и уже обновила ссылки.
+      commitHydro(before, cut.rect, { repair: false, updateSdf: false });
+    }
+    drawScene();
   }
 
   // ------------------------------------------------------------- болото
@@ -3227,10 +3305,9 @@
     const pts = feature.item.pts;
     if (pts.length <= 2) return;
     const zoom = state.view ? state.view.zoom : 1;
-    let idx = state.waterNodeSel && state.waterNodeSel.id === feature.item.id ? state.waterNodeSel.index : -1;
-    if (idx < 0 || idx >= pts.length) {
+    let idx = -1;
+    if (world) {
       let best = 8 / zoom;
-      idx = -1;
       for (let i = 0; i < pts.length; i++) {
         const d = Math.hypot(pts[i][0] - world.x, pts[i][1] - world.y);
         if (d < best) {
@@ -3238,8 +3315,10 @@
           idx = i;
         }
       }
+    } else if (state.waterNodeSel?.id === feature.item.id) {
+      idx = state.waterNodeSel.index;
     }
-    if (idx < 0) return;
+    if (idx < 0 || idx >= pts.length) return;
     const before = cloneHydro(doc.hydro);
     const rect = hydroBounds(feature);
     const oldLen = pts.length;
@@ -3322,24 +3401,21 @@
 
   function finishWaterDraw() {
     const draft = state.waterDraw;
-    state.waterDraw = null;
     const doc = state.doc;
-    if (!draft || !doc) {
-      drawScene();
-      return;
-    }
-    const pts = draft.pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+    if (!doc || !draft || draft.gesture || draft.pts.length < 2) return;
     // Ручная река не обязана обрываться там, где кончилась рука: доводим
     // русло вниз по рельефу до первой воды или до существующей реки. Это
     // ровно то же поведение, что у генератора, только старт задаёт человек.
-    const ext = state.waterSnap ? extendWaterDownhill(doc, pts) : { pts, junction: false };
-    let outPts = ext.pts;
+    const ext = waterDraftRoute(draft);
+    const outPts = ext.pts;
     let length = 0;
     for (let i = 1; i < outPts.length; i++) length += Math.hypot(outPts[i][0] - outPts[i - 1][0], outPts[i][1] - outPts[i - 1][1]);
     if (outPts.length < 2 || length < 3) {
-      drawScene();
       return;
     }
+    state.waterDraw = null;
+    syncWaterDraftButton();
+    const before = cloneHydro(doc.hydro);
     const lastPt = outPts[outPts.length - 1];
     const hydro = ensureHydro(doc);
     const width = clamp(state.waterWidth, 1, 48);
@@ -3355,7 +3431,7 @@
     };
     hydro.rivers.push(river);
     updateHydroStats(hydro);
-    commitHydro(draft.before, hydroBounds({ kind: 'river', item: river }));
+    commitHydro(before, hydroBounds({ kind: 'river', item: river }));
     state.waterSel = { kind: 'river', id: river.id };
     state.waterNodeSel = null;
     refreshWaterIssues();
@@ -3511,13 +3587,13 @@
     drawScene();
   }
 
-  function commitHydro(before, rect) {
+  function commitHydro(before, rect, { repair = true, updateSdf = true } = {}) {
     const doc = state.doc;
     if (!doc || !doc.hydro) return rect;
     // Система: устья притоков держатся за стволы. Ремонт идёт до снимка
     // «после», чтобы отмена возвращала уже починенное состояние; если ремонт
     // задел соседей, перерисовываем и их.
-    if (AF.Hydro && AF.Hydro.repair) {
+    if (repair && AF.Hydro && AF.Hydro.repair) {
       try {
         const rep = AF.Hydro.repair(doc.hydro, rect ? { rect } : {});
         if (rep && rep.rect) rect = rect ? unionRect(rect, rep.rect) : rep.rect;
@@ -3534,7 +3610,7 @@
     syncMarshPanel();
     if (rect && state.view) {
       state.view.invalidateRect(rect);
-      requestFlush(rect);
+      if (updateSdf) requestFlush(rect);
     }
     return rect;
   }
@@ -3634,8 +3710,13 @@
   /** Что нарисовать поверх карты: черновик жеста и/или выбранная фича. */
   function waterEditState() {
     const out = {};
+    if (state.riverErase) out.erase = state.riverErase;
     if (state.waterDraw && state.waterDraw.pts.length) {
-      out.draft = { kind: state.waterDraw.kind, pts: state.waterDraw.pts, w: state.waterWidth };
+      const { pts, gesture, extension } = state.waterDraw;
+      const cursor = !gesture && state.pointer.inside && !state.panning && !state.spaceDown
+        ? state.view.screenToWorld(state.pointer.x, state.pointer.y)
+        : null;
+      out.draft = { pts, w: state.waterWidth, cursor, extension, showNodes: !gesture || gesture.count > 0 };
     }
     if (state.marshDraw && state.marshDraw.pts.length) {
       const cursor = state.view && state.pointer.inside
@@ -3657,7 +3738,7 @@
         ? state.waterNodeSel.index
         : -1;
     }
-    return out.draft || out.marshDraft || out.selected ? out : null;
+    return out.draft || out.marshDraft || out.selected || out.erase ? out : null;
   }
 
   /**
@@ -3719,6 +3800,7 @@
 
   function syncWaterPanel() {
     if (!el.waterCount) return;
+    syncWaterDraftButton();
     const doc = state.doc;
     const hydro = doc && doc.hydro;
     if (doc && !doc.lakeCount) doc.lakeCount = countLakes(doc);
@@ -3730,8 +3812,10 @@
     const feature = selectedWater();
     if (el.waterSnap) el.waterSnap.checked = !!state.waterSnap;
     if (el.waterPhysics) el.waterPhysics.checked = !!state.waterPhysics;
-    if (el.waterSplit) el.waterSplit.disabled = !feature || feature.kind !== 'river';
+    if (el.waterSplit) el.waterSplit.disabled = feature?.kind !== 'river' || feature.item.pts.length < 3;
     if (el.waterReverse) el.waterReverse.disabled = !feature || feature.kind !== 'river';
+    el.waterRemoveNode.disabled = feature?.kind !== 'river' || feature.item.pts.length < 3 ||
+      state.waterNodeSel?.id !== feature.item.id;
     if (!feature || feature.kind !== 'river') {
       el.waterSelected.textContent = feature ? T('Выбрано болото — правьте в блоке «Болото»') : T('Ничего не выбрано');
       el.waterNameRow.hidden = true;
@@ -3767,7 +3851,7 @@
         T('Берег изменился — реки помечены как устаревшие. «Пересчитать реки» обновит только сгенерированное, ручное останется.');
     } else {
       el.waterNote.textContent =
-        T('Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.');
+        T('Клики задают русло. Enter завершает реку, Backspace убирает точку, Esc отменяет черновик. В режиме «Правка» двойной клик вставляет узел, Alt+клик удаляет.');
     }
     syncMarshPanel();
   }
@@ -3829,6 +3913,7 @@
 
   /** Какая кисть активна: у «Озера» и «Высоты» свои, у остальных — обычная. */
   function activeBrush() {
+    if (state.tool === 'river-erase') return state.riverEraseBrush;
     if (state.tool === 'lake') return state.lakeBrush;
     if (state.tool === 'height') return state.heightBrush;
     return state.brush;
@@ -4396,10 +4481,18 @@
       return;
     }
 
+    if (state.tool === 'river-erase') {
+      if (!state.riverErase && state.doc) {
+        state.riverErase = { pointerId: e.pointerId, radius: state.riverEraseBrush.size / 2, pts: [[world.x, world.y]] };
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        drawScene();
+      }
+      e.preventDefault();
+      return;
+    }
+
     if (state.tool === 'river') {
-      // протяжка задаёт русло; фича появляется на отпускании, чтобы
-      // незаконченный жест не попал в историю и в файл
-      startWaterDraw(world);
+      startWaterDraw(world, e.pointerId);
       try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
       e.preventDefault();
       return;
@@ -4732,9 +4825,16 @@
       return;
     }
 
+    if (state.riverErase) {
+      if (e.pointerId === state.riverErase.pointerId) {
+        appendRiverErase(worldFromEvent(e));
+        drawScene();
+      }
+      return;
+    }
+
     if (state.waterDraw) {
-      const world = worldFromEvent(e);
-      appendWaterPoint(world);
+      if (state.waterDraw.gesture?.pointerId === e.pointerId) appendWaterPoint(worldFromEvent(e));
       drawScene();
       return;
     }
@@ -4804,8 +4904,19 @@
       endWaterDrag();
       return;
     }
-    if (state.waterDraw) {
-      finishWaterDraw();
+    if (state.riverErase) {
+      if (e.pointerId !== state.riverErase.pointerId) return;
+      if (e.type === 'pointercancel') {
+        state.riverErase = null;
+        drawScene();
+      } else {
+        appendRiverErase(worldFromEvent(e));
+        finishRiverErase();
+      }
+      return;
+    }
+    if (state.waterDraw?.gesture) {
+      endWaterGesture(e);
       return;
     }
     if (state.labelHandleDrag) {
@@ -9897,6 +10008,7 @@
     land: 'Кисть суши',
     water: 'Кисть воды',
     river: 'Река',
+    'river-erase': 'Ластик рек',
     lake: 'Озеро',
     height: 'Высота',
     marsh: 'Болото',
@@ -9911,7 +10023,8 @@
   const TOOL_HINTS = {
     land: 'ЛКМ — суша · E — вода · Пробел — сдвиг · Колесо — зум',
     water: 'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг',
-    river: 'ЛКМ — провести русло, конец сам дойдёт до воды · [ ] — ширина · V — выбрать, двойной клик — узел',
+    river: 'Клики — точки · Enter — готово · протяжка — провести сразу · [ ] — ширина',
+    'river-erase': 'ЛКМ — стереть участок русла · [ ] — диаметр · Esc — отменить мазок',
     lake: 'ЛКМ — вырезать воду (озеро) · [ ] — размер · B — суша',
     height: 'ЛКМ — поднять, Alt — опустить · [ ] — размер · климат пересчитывается кнопкой справа',
     marsh: 'Клики/протяжка — контур · замкнуть: у первой точки, двойной клик или Enter · Backspace — убрать точку · V — выбрать, двойной клик по кромке — узел',
@@ -9996,6 +10109,7 @@
     lakeBrush: 'lake-block',
     height: 'height-block',
     water: 'water-block',
+    riverErase: 'river-erase-block',
     marsh: 'marsh-block',
     country: 'country-block',
     region: 'region-block',
@@ -10007,6 +10121,7 @@
     land: ['brush'],
     water: ['brush', 'water'],
     river: ['water'],
+    'river-erase': ['riverErase'],
     lake: ['lakeBrush'],
     height: ['height'],
     marsh: ['marsh'],
@@ -10069,6 +10184,8 @@
     // В проекте-чанках работают только кисти суши/воды и перемещение.
     if (state.chunkProject && !['pan', 'land', 'water', 'lake'].includes(tool)) return;
     if (tool !== 'stamp') state.pendingStamp = null;
+    if (tool !== 'river-erase') state.riverErase = null;
+    if (tool !== 'river') state.waterDraw = null;
     state.tool = tool;
     // панель «Климат» — как редактор плит: уход к инструменту её закрывает
     if (state.climatePanel) closeClimatePanel();
@@ -10095,9 +10212,9 @@
     // в остальных инструментах рамка мешала бы рисовать
     if (tool !== 'select' && tool !== 'text') state.labelSel = null;
     el.toolbarButtons.forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
-    // «Вода» остаётся подсвеченной, когда выбрана река, озеро или болото
+    // «Вода» остаётся подсвеченной у инструментов её вылета.
     if (el.waterTool) {
-      el.waterTool.classList.toggle('active', tool === 'water' || tool === 'river' || tool === 'lake' || tool === 'marsh');
+      el.waterTool.classList.toggle('active', ['water', 'river', 'lake', 'marsh', 'river-erase'].includes(tool));
     }
     if (tool !== 'water' && tool !== 'river' && tool !== 'lake') setWaterFlyout(false);
     // «Суша» подсвечена, когда выбрана кисть высоты из её вылета
@@ -10463,7 +10580,8 @@
           doc.setHydro(hydroData || null);
           // Старая карта без узлов: связи восстанавливаем из геометрии —
           // устья прижимаются к стволам, дальше система следит за ними сама.
-          if (hydroData && Hydro && Hydro.relink && !(hydroData.nodes && hydroData.nodes.length)) {
+          if (hydroData && Hydro && Hydro.relink && !hydroData.nodes.length &&
+            hydroData.rivers.some((river) => river.mouth?.type === 'junction')) {
             try {
               Hydro.relink(doc.hydro);
             } catch (err) {
@@ -10548,6 +10666,7 @@
         state.sel = [];
         state.waterSel = null;
         state.waterDraw = null;
+        state.riverErase = null;
         state.waterDrag = null;
         state.waterWidthEdit = null;
         state.waterIssues = null;
@@ -12065,13 +12184,17 @@
       });
     }
 
+    el.riverEraseSize.addEventListener('input', () => setBrushSize(Number(el.riverEraseSize.value)));
     el.waterWidth.addEventListener('input', () => setWaterWidth(Number(el.waterWidth.value), false));
     el.waterWidth.addEventListener('change', () => setWaterWidth(Number(el.waterWidth.value), true));
+    el.waterFinish.addEventListener('click', finishWaterDraw);
+    el.waterRemoveNode.addEventListener('click', () => deleteWaterNode());
     el.waterName.addEventListener('change', () => renameWater(el.waterName.value));
     el.waterDelete.addEventListener('click', () => deleteWater());
     if (el.waterSnap) {
       el.waterSnap.addEventListener('change', () => {
         state.waterSnap = !!el.waterSnap.checked;
+        if (state.waterDraw) refreshWaterDraft();
         updateHint();
       });
     }
@@ -12534,6 +12657,25 @@
         cancelMarshDraw();
         return;
       }
+      if (e.key === 'Escape' && state.riverErase) {
+        e.preventDefault();
+        state.riverErase = null;
+        drawScene();
+        return;
+      }
+      if (state.waterDraw && ['Escape', 'Enter', 'Backspace'].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === 'Enter') finishWaterDraw();
+        else {
+          if (e.key === 'Escape') state.waterDraw = null;
+          else if (!state.waterDraw.gesture) {
+            state.waterDraw.pts.pop();
+            if (!state.waterDraw.pts.length) state.waterDraw = null;
+          }
+          refreshWaterDraft();
+        }
+        return;
+      }
       if (e.key === 'Enter' && state.marshDraw && state.marshDraw.pts.length >= 3) {
         e.preventDefault();
         finishMarshDraw();
@@ -12731,7 +12873,10 @@
     const next = clamp(Math.round(size / 2) * 2, 10, 700);
     if (next === b.size) return;
     b.size = next;
-    if (state.tool === 'lake') {
+    if (state.tool === 'river-erase') {
+      el.riverEraseSize.value = String(b.size);
+      el.riverEraseSizeVal.textContent = b.size + ' px';
+    } else if (state.tool === 'lake') {
       el.lakeSize.value = String(b.size);
       el.lakeSizeVal.textContent = String(b.size);
     } else {
@@ -13330,6 +13475,10 @@
     el.lakeSoft = $('lake-soft');
     el.lakeSoftVal = $('lake-soft-val');
     el.waterWidth = $('water-width');
+    el.waterFinish = $('water-finish');
+    el.waterRemoveNode = $('water-remove-node');
+    el.riverEraseSize = $('river-erase-size');
+    el.riverEraseSizeVal = $('river-erase-size-val');
     el.waterWidthVal = $('water-width-val');
     el.waterCount = $('water-count');
     el.waterSelected = $('water-selected');

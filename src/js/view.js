@@ -667,7 +667,8 @@
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 0.5, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = state.brush.mode === 'water' ? 'rgba(140, 205, 220, 0.9)' : 'rgba(240, 226, 190, 0.9)';
+        ctx.strokeStyle = state.brush.mode === 'erase' ? 'rgba(255, 154, 135, 0.95)' :
+          state.brush.mode === 'water' ? 'rgba(140, 205, 220, 0.9)' : 'rgba(240, 226, 190, 0.9)';
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.stroke();
@@ -1041,6 +1042,24 @@
         if (close) ctx.closePath();
       };
 
+      if (water.erase) {
+        const { pts, radius } = water.erase;
+        ctx.save();
+        ctx.strokeStyle = ctx.fillStyle = 'rgba(255, 143, 124, 0.28)';
+        ctx.lineWidth = radius * 2;
+        ctx.lineCap = ctx.lineJoin = 'round';
+        if (pts.length > 1) {
+          trace(pts, false);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(pts[0][0], pts[0][1], radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        return;
+      }
+
       if (water.marshDraft) {
         const pts = water.marshDraft.pts;
         ctx.save();
@@ -1093,37 +1112,38 @@
       }
 
       if (water.draft) {
-        const draft = water.draft;
-        const pts = draft.pts;
+        const { pts, w, cursor, extension, showNodes } = water.draft;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         if (pts.length >= 2) {
-          ctx.save();
-          if (draft.kind === 'lake') {
-            ctx.globalAlpha = 0.16;
-            ctx.fillStyle = accent;
-            trace(pts, true);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.lineWidth = Math.max(1.4 / zoom, 0.8);
-            ctx.strokeStyle = accent;
-            ctx.stroke();
-          } else {
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.globalAlpha = 0.55;
-            ctx.strokeStyle = accent;
-            ctx.lineWidth = Math.max(draft.w || 1, 2.5 / zoom);
-            trace(pts, false);
-            ctx.stroke();
-            ctx.globalAlpha = 0.95;
-            ctx.lineWidth = Math.max(1, 0.9 / zoom);
-            ctx.setLineDash([5 / zoom, 4 / zoom]);
-            ctx.strokeStyle = 'rgba(255, 244, 220, 0.95)';
-            trace(pts, false);
-            ctx.stroke();
-            ctx.setLineDash([]);
-          }
-          ctx.restore();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = Math.max(w, 2.5 / zoom);
+          trace(pts, false);
+          ctx.stroke();
         }
+        ctx.setLineDash([5 / zoom, 4 / zoom]);
+        ctx.lineWidth = 1.5 / zoom;
+        if (extension?.length > 1) {
+          ctx.strokeStyle = 'rgba(111, 220, 247, 0.95)';
+          trace(extension, false);
+          ctx.stroke();
+        }
+        if (cursor) {
+          ctx.strokeStyle = 'rgba(255, 244, 220, 0.85)';
+          trace([pts.at(-1), [cursor.x, cursor.y]], false);
+          ctx.stroke();
+        }
+        if (showNodes) {
+          ctx.fillStyle = 'rgba(255, 244, 220, 0.98)';
+          ctx.setLineDash([]);
+          for (const [x, y] of pts) {
+            ctx.beginPath();
+            ctx.arc(x, y, 3 / zoom, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
         return;
       }
 
@@ -1241,9 +1261,17 @@
         const r = Math.max(1.4, 2.4 / zoom);
         for (const i of nodes) {
           const active = water.node === i;
-          ctx.fillStyle = active ? 'rgba(255, 196, 80, 0.98)' : 'rgba(255, 240, 210, 0.95)';
+          const head = sel.kind === 'river' && i === 0;
+          const mouth = sel.kind === 'river' && i === pts.length - 1;
+          const size = Math.max(r, (head || mouth ? (active ? 6 : 4.5) : (active ? 4 : 2.4)) / zoom);
+          ctx.fillStyle = active ? '#ffc450' : head ? '#bce5fa' : mouth ? '#77c9ee' : '#fff0d2';
+          const [x, y] = pts[i];
           ctx.beginPath();
-          ctx.arc(pts[i][0], pts[i][1], active ? r * 1.6 : r, 0, Math.PI * 2);
+          if (mouth) {
+            trace([[x, y - size], [x + size, y], [x, y + size], [x - size, y]], true);
+          } else {
+            ctx.arc(x, y, size, 0, Math.PI * 2);
+          }
           ctx.fill();
           ctx.stroke();
         }

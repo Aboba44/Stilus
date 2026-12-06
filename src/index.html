@@ -132,6 +132,10 @@
               <span data-i18n="Болото">Болото</span>
               <kbd>M</kbd>
             </button>
+            <button class="fly-tool" data-tool="river-erase" title="Стереть участки рек" data-i18n-title="Стереть участки рек">
+              <svg viewBox="0 0 24 24"><path d="m4 13 8.5-8.5a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L11 20H8l-4-4a2.1 2.1 0 0 1 0-3Zm3-3 8 8m-4 2h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span data-i18n="Ластик рек">Ластик рек</span>
+            </button>
           </div>
         </div>
 
@@ -292,6 +296,7 @@
           <input type="checkbox" id="water-snap" checked />
           <span data-i18n="Доводить реку до воды">Доводить реку до воды</span>
         </label>
+        <button class="btn btn-wide" id="water-finish" hidden disabled data-i18n="Завершить реку">Завершить реку</button>
         <label class="check">
           <input type="checkbox" id="water-physics" />
           <span data-i18n="Проверять физику">Проверять физику</span>
@@ -302,11 +307,21 @@
           <input class="text-input" id="water-name" type="text" placeholder="Безымянная" data-i18n-ph="Безымянная" autocomplete="off" spellcheck="false" />
         </label>
         <button class="btn btn-ghost btn-wide" id="water-split" disabled data-i18n="Разделить в узле">Разделить в узле</button>
+        <button class="btn btn-ghost btn-wide" id="water-remove-node" disabled data-i18n="Удалить узел">Удалить узел</button>
         <button class="btn btn-ghost btn-wide" id="water-reverse" disabled data-i18n="Развернуть">Развернуть</button>
         <p class="panel-note" id="water-physics-note" hidden></p>
         <button class="btn btn-ghost btn-wide" data-action="delete-water" id="water-delete" disabled data-i18n="Удалить выбранное">Удалить выбранное</button>
         <button class="btn btn-ghost btn-wide" data-action="rebuild-hydro" title="Пересчитать реки и озёра по текущему берегу" data-i18n-title="Пересчитать реки и озёра по текущему берегу" data-i18n="↻ Пересчитать реки">↻ Пересчитать реки</button>
-        <p class="panel-note" id="water-note" data-i18n="Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.">Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.</p>
+        <p class="panel-note" id="water-note" data-i18n="Клики задают русло. Enter завершает реку, Backspace убирает точку, Esc отменяет черновик. В режиме «Правка» двойной клик вставляет узел, Alt+клик удаляет.">Клики задают русло. Enter завершает реку, Backspace убирает точку, Esc отменяет черновик. В режиме «Правка» двойной клик вставляет узел, Alt+клик удаляет.</p>
+      </section>
+
+      <section class="panel-block" id="river-erase-block" hidden>
+        <h3 data-i18n="Ластик рек">Ластик рек</h3>
+        <label class="field">
+          <span data-i18n-label="Диаметр">Диаметр <b id="river-erase-size-val">36 px</b></span>
+          <input type="range" id="river-erase-size" min="10" max="700" step="2" value="36" />
+        </label>
+        <p class="panel-note" data-i18n="Проведите по реке, чтобы вырезать участок. Оставшиеся части русла сохранятся.">Проведите по реке, чтобы вырезать участок. Оставшиеся части русла сохранятся.</p>
       </section>
 
       <section class="panel-block" id="marsh-block" hidden>

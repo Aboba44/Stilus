@@ -156,12 +156,19 @@
   'Название': 'Name',
   'Безымянная': 'Unnamed',
   'Разделить в узле': 'Split at the node',
+  'Удалить узел': 'Delete node',
+  'Завершить реку': 'Finish river',
+  'Ластик рек': 'River eraser',
+  'Стереть участки рек': 'Erase river sections',
+  'Диаметр': 'Diameter',
+  'Проведите по реке, чтобы вырезать участок. Оставшиеся части русла сохранятся.':
+    'Drag across a river to cut out a section. The remaining parts stay on the map.',
   'Развернуть': 'Reverse',
   'Удалить выбранное': 'Delete selection',
   '↻ Пересчитать реки': '↻ Recalculate rivers',
   'Пересчитать реки и озёра по текущему берегу': 'Recalculate rivers and lakes for the current coast',
-  'Конец реки сам доходит до воды по уклону. Двойной клик — вставить узел, Alt+клик — удалить. Озеро — это вырезанная вода: кисть «Озеро» убирает сушу.':
-    'The river end finds water by slope on its own. Double-click inserts a node, Alt+click deletes one. A lake is carved water: the Lake brush removes land.',
+  'Клики задают русло. Enter завершает реку, Backspace убирает точку, Esc отменяет черновик. В режиме «Правка» двойной клик вставляет узел, Alt+клик удаляет.':
+    'Click to plot the channel. Enter finishes the river, Backspace removes a point, Esc cancels. In Edit mode, double-click inserts a node and Alt+click deletes one.',
 
   // ------------------------------------------------------------------ болота
   'Плотность': 'Density',
@@ -693,8 +700,10 @@
     'LMB — land · E — water · Space — pan · wheel — zoom',
   'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг':
     'LMB — water removes land · B — land · Space — pan',
-  'ЛКМ — провести русло, конец сам дойдёт до воды · [ ] — ширина · V — выбрать, двойной клик — узел':
-    'LMB — draw a channel, the end finds water itself · [ ] — width · V selects, double-click adds a node',
+  'Клики — точки · Enter — готово · протяжка — провести сразу · [ ] — ширина':
+    'Click — add a point · Enter — finish · drag — draw in one stroke · [ ] — width',
+  'ЛКМ — стереть участок русла · [ ] — диаметр · Esc — отменить мазок':
+    'LMB — erase a river section · [ ] — diameter · Esc — cancel the stroke',
   'ЛКМ — вырезать воду (озеро) · [ ] — размер · B — суша':
     'LMB — cut water (lake) · [ ] — size · B — land',
   'Клики/протяжка — контур · замкнуть: у первой точки, двойной клик или Enter · Backspace — убрать точку · V — выбрать, двойной клик по кромке — узел':
