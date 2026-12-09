@@ -149,10 +149,19 @@
           <span data-i18n="Лассо">Лассо</span>
         </button>
 
-        <button class="tool" data-tool="stamp" title="Штамп символа (S)" data-i18n-title="Штамп символа (S)">
-          <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
-          <span data-i18n="Символ">Символ</span>
-        </button>
+        <div class="tool-group">
+          <button class="tool tool-parent" aria-controls="stamp-flyout" aria-expanded="false" data-tool="stamp" title="Штамп символа (S)" data-i18n-title="Штамп символа (S)">
+            <svg viewBox="0 0 24 24"><path d="M12 3.2 14.1 9.4 20.6 9.4 15.4 13.3 17.4 19.6 12 15.7 6.6 19.6 8.6 13.3 3.4 9.4 9.9 9.4z"/></svg>
+            <span data-i18n="Символы">Символы</span>
+            <span class="tool-caret" aria-hidden="true"></span>
+          </button>
+          <div class="tools-flyout" id="stamp-flyout">
+            <button class="fly-tool" data-tool="city" title="Предпросмотр города" data-i18n-title="Предпросмотр города">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 20h18M4 20V10l4-4 4 4v10m0-8 4-5 4 5v8M7 20v-5h2v5m6-5h2"/></svg>
+              <span data-i18n="Город">Город</span>
+            </button>
+          </div>
+        </div>
         <button class="tool" data-tool="select" title="Правка символов и надписей (V)" data-i18n-title="Правка символов и надписей (V)">
           <svg viewBox="0 0 24 24"><path d="M5.4 2.8 5.4 18.4 9.5 14.4 12.1 20.4 14.8 19.2 12.2 13.3 17.8 13.3z"/></svg>
           <span data-i18n="Правка">Правка</span>
@@ -168,6 +177,60 @@
       </div>
 
       <aside class="panel">
+      <section class="panel-block" id="city-selection-block" hidden>
+        <button class="btn btn-accent" id="city-edit-open" data-i18n="Редактировать город">Редактировать город</button>
+      </section>
+      <section class="panel-block" id="city-block" hidden>
+        <h3 data-i18n="Предпросмотр города">Предпросмотр города</h3>
+        <p class="panel-note" id="city-help" aria-live="polite" data-i18n="Щёлкните по суше, чтобы разместить город.">Щёлкните по суше, чтобы разместить город.</p>
+        <canvas id="city-preview" width="201" height="201" hidden data-i18n-aria="План города" aria-label="План города"></canvas>
+        <label class="field"><span data-i18n="Форма роста">Форма роста</span>
+          <select class="select-input" id="city-form">
+            <option value="market" data-i18n="Вокруг площади">Вокруг площади</option>
+            <option value="road" data-i18n="Вдоль тракта">Вдоль тракта</option>
+            <option value="grid" data-i18n="Прямоугольная сетка">Прямоугольная сетка</option>
+            <option value="radial" data-i18n="Радиально-кольцевая">Радиально-кольцевая</option>
+            <option value="old-town" data-i18n="Старогородская">Старогородская</option>
+            <option value="coastal" data-i18n="Прибрежная">Прибрежная</option>
+            <option value="terraced" data-i18n="Террасная">Террасная</option>
+            <option value="multi-centre" data-i18n="Многоцентровая">Многоцентровая</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="Характер города">Характер города</span>
+          <select class="select-input" id="city-character">
+            <option value="auto" data-i18n="Авто">Авто</option>
+            <option value="trade" data-i18n="Торговый">Торговый</option>
+            <option value="craft" data-i18n="Ремесленный">Ремесленный</option>
+            <option value="port" data-i18n="Портовый">Портовый</option>
+            <option value="fortified" data-i18n="Укреплённый">Укреплённый</option>
+          </select>
+        </label>
+        <label class="field" id="city-wall-field" hidden><span data-i18n="Укрепления">Укрепления</span>
+          <select class="select-input" id="city-wall-material">
+            <option value="wood" data-i18n="Деревянный частокол">Деревянный частокол</option>
+            <option value="stone" data-i18n="Каменная стена">Каменная стена</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="Размер участка, пиксели карты">Размер участка, пиксели карты</span>
+          <select class="select-input" id="city-size"><option>32</option><option selected>64</option><option>128</option></select>
+        </label>
+        <div class="field"><label for="city-seed">Seed</label>
+          <div class="chunk-seed"><input class="num-input" id="city-seed" type="number" min="0" max="4294967295" step="1" value="1">
+            <button class="icon-btn" id="city-seed-roll" title="Случайный seed" data-i18n-title="Случайный seed">⚂</button>
+          </div>
+        </div>
+        <label class="field">
+          <span data-i18n-label="Поворот города">Поворот города <b id="city-rotation-val">0°</b></span>
+          <input id="city-rotation" type="range" min="-180" max="180" step="5" value="0">
+        </label>
+        <label class="field">
+          <span data-i18n-label="Плотность застройки">Плотность застройки <b id="city-density-val">70%</b></span>
+          <input id="city-density" type="range" min="0" max="100" step="1" value="70">
+        </label>
+        <button class="btn btn-accent" id="city-place" disabled data-i18n="Поставить город">Поставить город</button>
+        <button class="btn" id="city-blank" disabled data-i18n="Нарисовать город">Нарисовать город</button>
+        <p class="panel-note" data-i18n="Поставленные города сохраняются с картой. Выбрать город можно в «Правке».">Поставленные города сохраняются с картой. Выбрать город можно в «Правке».</p>
+      </section>
       <section class="panel-block" id="plate-block" hidden>
         <h3>
           <span data-i18n="Плиты">Плиты</span>
@@ -607,7 +670,7 @@
     <span id="status-dirty" class="saved" data-i18n="Сохранено">Сохранено</span>
   </footer>
 
-  <div class="browser" id="symbols-browser" hidden>
+  <dialog class="browser" id="symbols-browser" hidden data-i18n-aria="Библиотека символов" aria-label="Библиотека символов">
     <div class="browser-card" role="dialog" aria-modal="true" aria-label="Библиотека символов" data-i18n-aria="Библиотека символов">
       <header class="browser-head">
         <div class="browser-title">
@@ -635,7 +698,7 @@
         <span id="browser-shown"></span>
       </footer>
     </div>
-  </div>
+  </dialog>
 
   <div class="customize" id="customize-modal" hidden>
     <div class="cust-card" role="dialog" aria-modal="true" aria-label="Оформление" data-i18n-aria="Оформление">
@@ -909,6 +972,60 @@
     </div>
   </div>
 
+  <dialog class="world-sketch-dialog" id="city-editor" aria-labelledby="city-editor-title">
+    <div class="city-editor-body">
+      <h2 id="city-editor-title" data-i18n="Редактировать город">Редактировать город</h2>
+      <div class="city-editor-actions city-work-tools">
+        <select id="city-work-tool" aria-label="Инструмент города" data-i18n-aria="Инструмент города">
+          <option value="select" data-i18n="Объекты">Объекты</option>
+          <option value="place" data-i18n="Расстановка">Расстановка</option>
+          <option value="network" data-i18n="Улицы и площади">Улицы и площади</option>
+          <option value="region" data-i18n="Застройка района">Застройка района</option>
+        </select>
+        <span id="city-object-tools">
+          <select id="city-palette" aria-label="Объект города" data-i18n-aria="Объект города"></select>
+          <select id="city-parts" aria-label="Часть участка" data-i18n-aria="Часть участка"><option value="both" data-i18n="Дом с двором">Дом с двором</option><option value="house" data-i18n="Только дом">Только дом</option><option value="yard" data-i18n="Только двор">Только двор</option></select>
+          <label>° <input type="number" id="city-angle" value="15" aria-label="Угол" data-i18n-aria="Угол"></label>
+          <button class="btn" id="city-spin" data-i18n="Повернуть">Повернуть</button>
+          <label>× <input type="number" id="city-factor" value="1.2" min="0.1" max="10" step="0.1" aria-label="Масштаб" data-i18n-aria="Масштаб"></label>
+          <button class="btn" id="city-resize" data-i18n="Масштабировать">Масштабировать</button>
+          <button class="btn" id="city-copy" data-i18n="Дублировать">Дублировать</button>
+        </span>
+        <span id="city-network-tools" hidden>
+          <select id="city-line-tool" aria-label="Правка сети" data-i18n-aria="Правка сети"><option value="edit" data-i18n="Узлы и вершины">Узлы и вершины</option><option value="road" data-i18n="Начертить улицу">Начертить улицу</option><option value="plaza" data-i18n="Очертить площадь">Очертить площадь</option></select>
+          <label><span data-i18n="Ширина">Ширина</span> <input id="city-road-width" type="number" min="2" max="60" value="6"></label>
+          <label><input id="city-road-curve" type="checkbox"> <span data-i18n="Сгладить">Сгладить</span></label>
+          <button class="btn" id="city-line-done" data-i18n="Завершить линию">Завершить линию</button>
+          <button class="btn" id="city-line-delete" data-i18n="Удалить">Удалить</button>
+        </span>
+        <span id="city-region-tools" hidden>
+          <select id="city-area-shape" aria-label="Область" data-i18n-aria="Область"><option value="box" data-i18n="Рамка">Рамка</option><option value="lasso" data-i18n="Лассо">Лассо</option></select>
+          <select id="city-fill-kind" aria-label="Заполнение" data-i18n-aria="Заполнение"><option value="fill" data-i18n="Заполнить свободное">Заполнить свободное</option><option value="rebuild" data-i18n="Перестроить район">Перестроить район</option></select>
+          <label>% <input id="city-fill-density" type="number" value="80" min="0" max="100" aria-label="Плотность" data-i18n-aria="Плотность"></label>
+          <label><span data-i18n="Вариант">Вариант</span> <input id="city-fill-seed" type="number" value="1" step="1"></label>
+          <button class="btn" id="city-fill-preview" data-i18n="Предпросмотр">Предпросмотр</button>
+          <button class="btn" id="city-fill-apply" data-i18n="Применить">Применить</button>
+        </span>
+        <button class="btn" id="city-undo" aria-label="Отменить" data-i18n-aria="Отменить">↶</button>
+        <button class="btn" id="city-redo" aria-label="Повторить" data-i18n-aria="Повторить">↷</button>
+      </div>
+      <div class="city-editor-actions">
+        <button class="btn" id="city-edit-select" aria-pressed="true" data-i18n="Выбрать объекты">Выбрать объекты</button>
+        <button class="btn" id="city-edit-add" aria-pressed="false" data-i18n="Дом у улицы">Дом у улицы</button>
+        <button class="btn" id="city-edit-turn" disabled data-i18n="Развернуть участок">Развернуть участок</button>
+        <button class="btn" id="city-edit-symbol" disabled data-i18n="Заменить на символ">Заменить на символ</button>
+        <button class="btn" id="city-edit-default" hidden data-i18n="Вернуть силуэт">Вернуть силуэт</button>
+        <button class="btn" id="city-edit-remove" disabled data-i18n="Убрать выбранное">Убрать выбранное</button>
+      </div>
+      <canvas id="city-edit-map" tabindex="0" data-i18n-aria="План города" aria-label="План города"></canvas>
+      <p class="panel-note" id="city-edit-hint" aria-live="polite"></p>
+      <div class="city-editor-actions city-editor-footer">
+        <button class="btn" id="city-edit-cancel" data-i18n="Отмена">Отмена</button>
+        <button class="btn btn-accent" id="city-edit-done" data-i18n="Готово">Готово</button>
+      </div>
+    </div>
+  </dialog>
+
   <div class="exit-dialog" id="exit-dialog" hidden>
     <div class="exit-card" role="alertdialog" aria-modal="true" aria-labelledby="exit-title" aria-describedby="exit-sub">
       <header class="exit-head">
@@ -946,6 +1063,14 @@
   <script src="js/hydro.js"></script>
   <script src="js/mountains.js"></script>
   <script src="js/countries.js"></script>
+  <script src="js/city-details.js"></script>
+  <script src="js/city-walls.js"></script>
+  <script src="js/city-riverbank.js"></script>
+  <script src="js/city-preview.js"></script>
+  <script src="js/city-network.js"></script>
+  <script src="js/city-district.js"></script>
+  <script src="js/city-workshop.js"></script>
+  <script src="js/city-editor.js"></script>
   <script src="js/region.js"></script>
   <script src="js/coastsnap.js"></script>
   <script src="js/worlddoc.js"></script>

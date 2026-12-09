@@ -58,6 +58,7 @@ const CHECKS = [
   { name: 'coast-artifacts', file: 'scripts/tests/coast-artifacts.js', tags: ['gen'], note: 'берег: квадратная вода и прямые стены' },
   { name: 'coastsnap', file: 'scripts/tests/coastsnap.js', tags: ['fast', 'gen'], note: 'обхват берега страной' },
   { name: 'regions', file: 'scripts/tests/region.js', tags: ['fast'], note: 'выделение области и перенос суши' },
+  { name: 'city-preview', file: 'scripts/tests/city-preview.js', tags: ['fast', 'gen'], note: 'формы города, рельеф и водные преграды' },
 
   // ------------------------------------------------------------------ гидросеть
   { name: 'hydro-test', file: 'scripts/hydro-test.js', tags: ['gen'], note: 'реки, озёра, шов воды' },

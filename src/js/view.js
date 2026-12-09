@@ -523,6 +523,12 @@
       ctx.imageSmoothingEnabled = zoom < 3;
       this.#drawMap(ctx, doc, zoom);
 
+      for (const city of doc.cities || []) {
+        if (Math.abs(city.x - this.cx) > (vw / zoom + city.size) / 2 ||
+            Math.abs(city.y - this.cy) > (vh / zoom + city.size) / 2) continue;
+        window.AF.CityPreview.drawPlan(ctx, city.plan, city.x, city.y, city.size, state.citySel === city.id ? 4 / zoom : 0, state.cityImage);
+      }
+
       if (state.grid) this.#drawGrid(ctx, doc);
       if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
 
@@ -614,6 +620,19 @@
         ctx.strokeStyle = 'rgba(240, 200, 120, 0.95)';
         ctx.stroke();
         ctx.setLineDash([]);
+      }
+
+      if (state.citySite) {
+        const { x, y, size } = state.citySite;
+        ctx.save();
+        window.AF.CityPreview.drawPlan(ctx, state.citySite.plan, x, y, size);
+        ctx.lineWidth = 2.5 / zoom;
+        ctx.strokeStyle = '#443b30';
+        ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+        ctx.lineWidth = 1 / zoom;
+        ctx.strokeStyle = '#ffdd98';
+        ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+        ctx.restore();
       }
 
       // призрак штампа под курсором

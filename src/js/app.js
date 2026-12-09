@@ -315,6 +315,8 @@
     dirty: false,
     docName: 'Новая карта',
     pointer: { x: 0, y: 0, inside: false },
+    citySite: null,
+    citySel: null,
     drawing: false,
     drawingMode: 'land',
     panning: false,
@@ -400,6 +402,7 @@
   // ---------------------------------------------------------------- утилиты
 
   function setDirty(dirty) {
+    if (dirty && (state.citySite || pendingCity)) clearCityPreview();
     const changed = state.dirty !== dirty;
     state.dirty = dirty;
     el.statusDirty.textContent = dirty ? T('Не сохранено') : T('Сохранено');
@@ -529,6 +532,9 @@
         : null,
       water: waterEditState(),
       countries: countryEditState(),
+      citySite: state.tool === 'city' && !state.plateEdit && !state.climatePanel ? state.citySite : null,
+      citySel: state.tool === 'select' && !state.plateEdit && !state.climatePanel ? state.citySel : null,
+      cityImage: cityAssetImage,
       brush: showBrush ? {
         x: world.x,
         y: world.y,
@@ -611,6 +617,8 @@
     doc.setTextures(state.textures);
     doc.setCountries([]);
     state.doc = doc;
+    clearCityPreview();
+    state.citySel = null;
     state.hasMap = true;
     state.empty = skipWorld;
     resetVisibility();
@@ -736,6 +744,14 @@
   async function applyEntry(entry, reverse) {
     const doc = state.doc;
     if (!doc) return;
+
+    if (entry.type === 'city') {
+      applyCityChange(entry, reverse);
+      syncPanelModes();
+      updateHint();
+      drawScene();
+      return;
+    }
 
     if (entry.type === 'mask') {
       const data = reverse ? entry.before : entry.after;
@@ -3904,6 +3920,121 @@
     return state.view.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
   }
 
+  function cityHelp(key) {
+    const help = $('city-help');
+    help.dataset.i18n = key;
+    help.textContent = T(key);
+  }
+
+  let cityDraft = null;
+  let pendingCity = null;
+
+  function syncCityWallMaterial() {
+    const plan = state.citySite?.plan;
+    $('city-wall-field').hidden = $('city-character').value !== 'fortified' && !plan?.walls;
+    if (plan?.walls) plan.walls.material = $('city-wall-material').value;
+  }
+
+  function clearCityPreview() {
+    pendingCity?.worker.terminate();
+    pendingCity = null;
+    cityDraft = null;
+    state.citySite = null;
+    syncCityWallMaterial();
+    $('city-place').disabled = $('city-blank').disabled = true;
+    $('city-preview').hidden = true;
+    cityHelp('Щёлкните по суше, чтобы разместить город.');
+  }
+
+  function previewCity(center) {
+    const doc = state.doc;
+    if (!center || !doc?.mask) return;
+    clearCityPreview();
+    const size = Number($('city-size').value);
+    const seedField = $('city-seed');
+    const seed = clamp(Math.round(Number(seedField.value) || 0), 0, 4294967295);
+    seedField.value = String(seed);
+    const { CityPreview } = window.AF;
+    const site = CityPreview.sampleSite(doc, center, size);
+    if (!site.land[site.centerIndex]) {
+      cityHelp('Для центра города выберите точку на суше.');
+      drawScene();
+      return;
+    }
+    const form = $('city-form').value;
+    const character = $('city-character').value;
+    const rotation = Number($('city-rotation').value);
+    const finish = ({ plan, lots }) => {
+      pendingCity?.worker.terminate();
+      pendingCity = null;
+      cityDraft = { site, lots };
+      state.citySite = { x: center.x, y: center.y, size, form, seed, rotation, plan };
+      syncCityWallMaterial();
+      const canvas = $('city-preview');
+      refreshCityHouses();
+      $('city-place').disabled = $('city-blank').disabled = false;
+      canvas.hidden = false;
+      cityHelp('Щелчок по карте переносит город. Esc очищает предпросмотр.');
+      drawScene();
+    };
+    if (size === 128 && typeof Worker === 'function') {
+      try {
+        const worker = new Worker('js/city-worker.js');
+        pendingCity = { x: center.x, y: center.y, worker };
+        worker.onmessage = ({ data }) => { if (pendingCity?.worker === worker) finish(data); };
+        worker.onerror = () => {
+          if (pendingCity?.worker === worker) finish(CityPreview.buildDistricts(site, form, seed, rotation, character));
+        };
+        worker.postMessage({ site, form, seed, rotation, character });
+        cityHelp('Строим кварталы…');
+        drawScene();
+        return;
+      } catch { pendingCity?.worker.terminate(); pendingCity = null; }
+    }
+    finish(CityPreview.buildDistricts(site, form, seed, rotation, character));
+  }
+
+  function refreshCityHouses() {
+    const density = Number($('city-density').value);
+    $('city-density-val').textContent = density + '%';
+    if (!cityDraft || !state.citySite) return;
+    state.citySite.density = density;
+    state.citySite.plan.houses = window.AF.CityPreview.housesAt(cityDraft.lots, density);
+    state.citySite.plan.yards = window.AF.CityPreview.housesAt(cityDraft.lots, density, 'yard');
+    window.AF.CityPreview.draw($('city-preview'), cityDraft.site, state.citySite.plan);
+  }
+
+  function placeCity() {
+    if (!state.citySite || state.tool !== 'city' || state.chunkProject || !state.hasMap ||
+        state.plateEdit || state.climatePanel) return;
+    commitCityChange({ ...state.citySite, id: crypto.randomUUID() }, state.doc.cities.length, true);
+    clearCityPreview();
+    cityHelp('Город поставлен. Щёлкните по суше для следующего города.');
+    drawScene();
+  }
+
+  // Запись хранит только изменённый город и его место в порядке отрисовки.
+  function applyCityChange(entry, reverse) {
+    const cities = state.doc.cities;
+    if (entry.previous) cities[entry.index] = reverse ? entry.previous : entry.city;
+    else if (entry.add !== reverse) cities.splice(entry.index, 0, entry.city);
+    else {
+      cities.splice(entry.index, 1);
+      if (state.citySel === entry.city.id) state.citySel = null;
+    }
+    if (entry.city.plan.houseAssets || entry.previous?.plan.houseAssets) pinMapAssets();
+  }
+
+  function commitCityChange(city, index, add, previous) {
+    const entry = { type: 'city', city, index, add, previous };
+    applyCityChange(entry, false);
+    state.undo.push(entry);
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+    setDirty(true);
+    updateMeta();
+  }
+
   function trackPointer(e) {
     const rect = el.canvas.getBoundingClientRect();
     state.pointer.x = e.clientX - rect.left;
@@ -4432,6 +4563,12 @@
       }
     }
 
+    if (state.tool === 'city') {
+      if (!state.climatePanel) previewCity(world);
+      e.preventDefault();
+      return;
+    }
+
     if (state.tool === 'lasso') {
       // клик внутри готового выделения тянет материк, клик снаружи начинает
       // новое лассо: иначе готовое выделение нечем ни сдвинуть, ни перерисовать
@@ -4562,6 +4699,10 @@
     }
 
     if (state.tool === 'select') {
+      if (state.citySel) {
+        state.citySel = null;
+        syncPanelModes();
+      }
       const hit = waterHitAt(world);
       // Уже выбранная вода хватается первой: за неё тянут узлы/фичу целиком.
       const held = hit && state.waterSel && hit.kind === state.waterSel.kind && hit.id === state.waterSel.id;
@@ -4608,6 +4749,24 @@
         return;
       }
       const index = held ? -1 : stampIndexAt(world);
+      const city = index < 0 && !held && state.doc.cities?.findLast(c => window.AF.CityPreview.contains(c, world));
+      if (city) {
+        state.citySel = city.id;
+        state.sel = [];
+        state.labelSel = null;
+        state.waterSel = null;
+        state.waterNodeSel = null;
+        state.countrySel = null;
+        state.countryNodeSel = null;
+        syncWaterPanel();
+        syncLabelPanel();
+        syncCountryPanel();
+        syncPanelModes();
+        updateHint();
+        drawScene();
+        e.preventDefault();
+        return;
+      }
       if (index < 0 && hit) {
         selectWater(hit);
         state.labelSel = null;
@@ -5708,6 +5867,58 @@
   let assetHoverRel = '';
   let assetScrollRaf = 0;
   let assetReloadTimer = 0;
+  let cityPicker = null, cityArtFrame = 0;
+  const cityArtRequests = new WeakMap();
+
+  function cityAssetRels() {
+    return (state.doc?.cities || []).flatMap(c => c.plan.houseAssets?.filter(Boolean) || []);
+  }
+
+  function mapAssetRels() {
+    return new Set([...state.stamps.map(s => s.rel), ...cityAssetRels()]);
+  }
+
+  function pinMapAssets() {
+    if (!assetImages) return;
+    assetImages.unpinAll();
+    assetImages.pin(Array.from(mapAssetRels(), rel => assetByRel(rel)?.rel || rel));
+  }
+
+  function loadCityImage(item) {
+    const cached = assetImages.peek(item.rel);
+    if (cached) return Promise.resolve(cached);
+    let pending = cityArtRequests.get(item);
+    if (!pending) {
+      pending = assetImages.get(item.rel).catch(() => null).then(entry => {
+        if (entry) {
+          cityArtRequests.delete(item);
+          if (!cityArtFrame) cityArtFrame = requestAnimationFrame(() => {
+            cityArtFrame = 0;
+            drawScene();
+            $('city-editor').dispatchEvent(new Event('city-art-ready'));
+          });
+        }
+        return entry;
+      });
+      cityArtRequests.set(item, pending);
+    }
+    return pending;
+  }
+
+  function cityAssetImage(rel) {
+    const item = assetByRel(rel);
+    if (!item) return null;
+    const img = assetImages.peek(item.rel)?.img;
+    if (!img) loadCityImage(item);
+    return img;
+  }
+
+  function chooseCitySymbol(rel) {
+    return new Promise(resolve => {
+      cityPicker = { rel, resolve };
+      openBrowser();
+    });
+  }
 
   function scheduleAssetReload() {
     if (state.assetAutoRefresh === false) return;
@@ -5830,7 +6041,7 @@
   function filteredAssets() {
     const q = state.assetQuery.trim().toLowerCase();
     const group = state.assetGroup;
-    const usedRels = new Set(state.stamps.map((s) => s.rel));
+    const usedRels = mapAssetRels();
     const missingRels = new Set(state.stamps.filter((s) => s.missing || !s.img).map((s) => s.rel));
     const list = state.assets.filter((item) => {
       if (group === 'recent') {
@@ -5957,6 +6168,18 @@
 
   function selectAsset(item, closeBrowserAfter) {
     if (!item) return;
+    if (cityPicker) {
+      const selection = cityPicker;
+      selection.pending = item;
+      loadCityImage(item).then(entry => {
+        if (selection !== cityPicker || selection.pending !== item) return;
+        if (entry) assetImages.pin([item.rel]);
+        cityPicker = null;
+        closeBrowser();
+        selection.resolve({ ok: !!entry, rel: item.rel });
+      });
+      return;
+    }
     state.pendingStamp = null;
     state.selectedAsset = item;
     setTool('stamp');
@@ -6051,7 +6274,7 @@
     if (favs) box.appendChild(make('fav', '★', favs));
     const recent = (state.assetRecent || []).filter((rel) => assetByRel(rel)).length;
     if (recent) box.appendChild(make('recent', T('Недавние'), recent));
-    const used = new Set(state.stamps.map((s) => s.rel));
+    const used = mapAssetRels();
     if (used.size) box.appendChild(make('map', T('В карте'), used.size));
     const hidden = state.assets.reduce((n, item) => n + (isHiddenAsset(item) ? 1 : 0), 0);
     if (hidden) box.appendChild(make('hidden', T('Скрытые'), hidden));
@@ -6093,6 +6316,10 @@
       loadAssetInfo().then(() => refreshAssetUI()).catch(() => {});
     }
     if (state.selectedAsset) ensureAssetImage(state.selectedAsset);
+    if (cityAssetRels().length || $('city-editor').open) {
+      drawScene();
+      $('city-editor').dispatchEvent(new Event('city-art-ready'));
+    }
   }
 
   function assetTile(item) {
@@ -6175,7 +6402,7 @@
       ? T('показаны все {n}', { n: state.assets.length })
       : T('показано {shown} из {total}', { shown: list.length, total: state.assets.length });
 
-    const selected = state.selectedAsset;
+    const selected = cityPicker ? assetByRel(cityPicker.rel) : state.selectedAsset;
     el.browserCurrent.textContent = T('Выбрано:') + ' ';
     if (selected) {
       const name = document.createElement('b');
@@ -6204,7 +6431,7 @@
     nav('fav', T('★ Избранное'), favoriteCount());
     const recent = (state.assetRecent || []).filter((rel) => assetByRel(rel)).length;
     if (recent) nav('recent', T('Недавние'), recent);
-    const used = new Set(state.stamps.map((s) => s.rel));
+    const used = mapAssetRels();
     if (used.size) nav('map', T('В карте'), used.size);
     const hidden = state.assets.reduce((n, item) => n + (isHiddenAsset(item) ? 1 : 0), 0);
     if (hidden) nav('hidden', T('Скрытые'), hidden);
@@ -6254,7 +6481,7 @@
     const tile = document.createElement('button');
     tile.type = 'button';
     tile.dataset.rel = item.rel;
-    tile.className = 'sprite-tile' + (state.selectedAsset === item ? ' active' : '');
+    tile.className = 'sprite-tile' + ((cityPicker ? assetByRel(cityPicker.rel) : state.selectedAsset) === item ? ' active' : '');
     tile.title = `${item.group ? `${groupLabel(topGroup(item))} / ` : ''}${item.name} — клик, чтобы выбрать`;
 
     const thumb = document.createElement('span');
@@ -6353,7 +6580,7 @@
   }
 
   function scrollBrowserToSelected() {
-    const selected = state.selectedAsset;
+    const selected = cityPicker ? assetByRel(cityPicker.rel) : state.selectedAsset;
     if (!selected) return;
     const list = filteredAssets();
     const index = list.indexOf(selected);
@@ -6376,12 +6603,14 @@
     if (state.visibilityOpen) closeVisibilityPanel();
     // если выбранный символ скрыт фильтром группы — показываем весь набор,
     // чтобы окно открылось на том, чем пользователь рисует; поиск не трогаем
-    const selected = state.selectedAsset;
+    const selected = cityPicker ? assetByRel(cityPicker.rel) : state.selectedAsset;
     if (selected && !filteredAssets().includes(selected) && !state.assetQuery.trim()) {
       state.assetGroup = 'all';
     }
     state.browserOpen = true;
     el.symbolsBrowser.hidden = false;
+    if (cityPicker) el.symbolsBrowser.showModal();
+    else el.symbolsBrowser.show();
     el.browserSearch.value = state.assetQuery;
     refreshAssetUI();
     // Окно виртуализировано: узла выбранного символа может ещё не быть,
@@ -6396,7 +6625,12 @@
   function closeBrowser() {
     if (!state.browserOpen) return;
     state.browserOpen = false;
+    el.symbolsBrowser.close();
     el.symbolsBrowser.hidden = true;
+    if (cityPicker) {
+      cityPicker.resolve(null);
+      cityPicker = null;
+    }
   }
 
   async function toggleFavorite(item) {
@@ -6766,6 +7000,7 @@
   }
 
   function openAssetMenu(item, x, y) {
+    if (cityPicker) return;
     closeAssetMenu();
     const menu = document.createElement('div');
     menu.className = 'asset-menu';
@@ -6921,6 +7156,17 @@
       s.rel = nextRel;
       s.name = nextName;
     }
+    // Переименование файла относится и к городам в истории этой карты.
+    const plans = new Set((state.doc?.cities || []).map(city => city.plan));
+    for (const entry of [...state.undo, ...state.redo]) {
+      if (entry.type !== 'city') continue;
+      plans.add(entry.city.plan);
+      if (entry.previous) plans.add(entry.previous.plan);
+    }
+    for (const plan of plans) {
+      if (plan.houseAssets?.includes(item.rel)) plan.houseAssets = plan.houseAssets.map(rel => rel === item.rel ? nextRel : rel);
+    }
+    pinMapAssets();
     await loadFavorites();
     await loadAssets();
     const found = assetByRel(nextRel);
@@ -6929,7 +7175,7 @@
   }
 
   async function deleteAssetUI(item) {
-    const used = state.stamps.filter((s) => s.rel === item.rel).length;
+    const used = state.stamps.filter(s => s.rel === item.rel).length + cityAssetRels().filter(rel => rel === item.rel).length;
     const message = used
       ? T('Удалить «{name}» в корзину? В этой карте он стоит {n} раз(а) и станет пропавшим.', { name: item.name, n: used })
       : T('Удалить «{name}» в корзину?', { name: item.name });
@@ -10016,6 +10262,7 @@
     lasso: 'Лассо',
     stamp: 'Символ',
     text: 'Надпись',
+    city: 'Город',
     select: 'Правка',
     pan: 'Перемещение'
   };
@@ -10030,6 +10277,7 @@
     marsh: 'Клики/протяжка — контур · замкнуть: у первой точки, двойной клик или Enter · Backspace — убрать точку · V — выбрать, двойной клик по кромке — узел',
     country: 'Зажмите и ведите по кромке — страна замкнётся у начала · клики тоже работают · берег обхватывается сам · толщина/шероховатость/сглаживание справа · V у кромки — выбрать и тянуть',
     text: 'ЛКМ — поставить надпись · текст справа · V — двигать · Del — удалить',
+    city: 'Щёлкните по суше, чтобы разместить город.',
     pan: 'ЛКМ — сдвиг · Колесо — зум · 0 — вписать карту'
   };
 
@@ -10083,6 +10331,8 @@
           : water.kind === 'marsh'
             ? T('{name} · тяните целиком или за узел · плотность справа · Del удалить · Esc снять', { name })
             : T('{name} · тяните целиком · Del удалить · Esc снять', { name });
+      } else if (state.citySel) {
+        hint = T('Город выбран · Del — удалить · Esc — снять выбор');
       } else if (!items.length) {
         hint = country
           ? T('{name} · тяните целиком или за узел · цвет и толщина справа · Del удалить · Esc снять', {
@@ -10112,6 +10362,8 @@
     riverErase: 'river-erase-block',
     marsh: 'marsh-block',
     country: 'country-block',
+    city: 'city-block',
+    citySelection: 'city-selection-block',
     region: 'region-block',
     labels: 'label-block',
     layers: 'layers-block',
@@ -10126,6 +10378,7 @@
     height: ['height'],
     marsh: ['marsh'],
     country: ['country'],
+    city: ['city'],
     lasso: ['region'],
     stamp: ['assets', 'layers'],
     text: ['labels', 'layers'],
@@ -10140,6 +10393,7 @@
       ? ['plates']
       : (state.climatePanel ? ['climate'] : (PANEL_BY_TOOL[state.tool] || [])));
     if (!state.plateEdit && state.tool === 'select') {
+      if (state.citySel && !state.climatePanel) keys.add('citySelection');
       if (state.waterSel) keys.add(state.waterSel.kind === 'marsh' ? 'marsh' : 'water');
       if (state.countrySel) keys.add('country');
       if (state.labelSel) keys.add('labels');
@@ -10159,6 +10413,7 @@
     if (!state.toolsOpen) {
       setWaterFlyout(false);
       setLandFlyout(false);
+      setStampFlyout(false);
     }
   }
 
@@ -10180,12 +10435,24 @@
     if (group) group.classList.toggle('flyout-open', state.landFlyoutOpen);
   }
 
+  function setStampFlyout(open) {
+    setToolbarFlyout(el.stampTool, el.stampFlyout, open);
+  }
+
+  function setToolbarFlyout(button, flyout, open) {
+    flyout.classList.toggle('open', open);
+    button.setAttribute('aria-expanded', String(open));
+    button.closest('.tool-group').classList.toggle('flyout-open', open);
+  }
+
   function setTool(tool) {
     // В проекте-чанках работают только кисти суши/воды и перемещение.
     if (state.chunkProject && !['pan', 'land', 'water', 'lake'].includes(tool)) return;
     if (tool !== 'stamp') state.pendingStamp = null;
     if (tool !== 'river-erase') state.riverErase = null;
     if (tool !== 'river') state.waterDraw = null;
+    if (state.tool === 'city' && tool !== 'city') clearCityPreview();
+    if (tool !== 'select') state.citySel = null;
     state.tool = tool;
     // панель «Климат» — как редактор плит: уход к инструменту её закрывает
     if (state.climatePanel) closeClimatePanel();
@@ -10212,6 +10479,8 @@
     // в остальных инструментах рамка мешала бы рисовать
     if (tool !== 'select' && tool !== 'text') state.labelSel = null;
     el.toolbarButtons.forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+    el.stampTool.classList.toggle('active', ['stamp', 'city'].includes(tool));
+    setStampFlyout(false);
     // «Вода» остаётся подсвеченной у инструментов её вылета.
     if (el.waterTool) {
       el.waterTool.classList.toggle('active', ['water', 'river', 'lake', 'marsh', 'river-erase'].includes(tool));
@@ -10228,6 +10497,7 @@
     el.stage.classList.toggle('marsh-tool', tool === 'marsh');
     el.stage.classList.toggle('country-tool', tool === 'country');
     el.stage.classList.toggle('lasso-tool', tool === 'lasso');
+    el.stage.classList.toggle('city-tool', tool === 'city');
     el.statusTool.textContent = T(TOOL_NAMES[tool] || tool);
     if (tool !== 'select') {
       state.waterSel = null;
@@ -10319,6 +10589,7 @@
       mountains: doc.mountains && Mountains ? Mountains.toJSON(doc.mountains) : null,
       // Страны — такие же данные: контуры в мировых координатах.
       countries: Countries ? Countries.toJSON(doc.countries) : null,
+      cities: doc.cities || [],
       stamps: state.stamps.map((s) => ({
         name: s.name,
         rel: s.rel,
@@ -10651,8 +10922,11 @@
         doc.setMountains(Mountains ? Mountains.fromJSON(data.mountains) : null);
         // Старые карты приходят без стран: пустой список, ничего не досчитываем.
         doc.setCountries(Countries ? Countries.fromJSON(data.countries) : []);
+        if (!isProject) doc.cities = window.AF.CityPreview.readCities(data.cities);
 
         state.doc = doc;
+        clearCityPreview();
+        state.citySel = null;
         state.hasMap = true;
         state.chunkProject = isProject ? { path: res.path, name: res.name } : null;
         resetVisibility();
@@ -10735,13 +11009,12 @@
           return found ? found.rel : String(rel || '').replace(/\\/g, '/');
         };
         const stampRels = Array.from(new Set(stampData.map((s) => canonical(s.rel)).filter(Boolean)));
+        const cityRels = cityAssetRels().map(rel => assetByRel(rel)?.rel).filter(Boolean);
+        assetImages?.unpinAll();
+        assetImages?.pin([...stampRels, ...cityRels]);
         if (assetThumbs) assetThumbs.pause();
-        const loadedStamps = await ensureAssetImages(stampRels);
+        const loadedStamps = await ensureAssetImages([...stampRels, ...cityRels]);
         if (assetThumbs) assetThumbs.resume();
-        if (assetImages) {
-          assetImages.unpinAll();
-          assetImages.pin(stampRels);
-        }
         const missingStamps = [];
         for (const s of stampData) {
           const rel = canonical(s.rel);
@@ -10821,8 +11094,10 @@
   }
 
   /** Двойной клик по .wmap в проводнике: файл прислал main-процесс. */
-  function openMapFromShell(res) {
+  async function openMapFromShell(res) {
     if (!res || !res.ok) return;
+    const editor = $('city-editor');
+    if (editor.open) await new Promise(resolve => editor.addEventListener('close', resolve, { once: true }));
     if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
       return;
     }
@@ -10840,8 +11115,8 @@
     busy(T('Готовим PNG ({mp} Мп)…', { mp: megapixels.toFixed(1) }));
     await new Promise((r) => setTimeout(r, 20));
     // Полные картинки символов могли ещё не загрузиться: библиотека ленивая.
-    const exportRels = Array.from(new Set(state.stamps.map((s) => s.rel).filter(Boolean)));
-    const exportMissing = state.stamps.filter((s) => !s.img).length;
+    const houseRels = cityAssetRels();
+    const exportRels = [...state.stamps.map(s => s.rel), ...houseRels.map(rel => assetByRel(rel)?.rel)].filter(Boolean);
     if (exportRels.length) {
       if (assetThumbs) assetThumbs.pause();
       const loaded = await ensureAssetImages(exportRels);
@@ -10855,9 +11130,14 @@
         }
       }
     }
+    const exportMissing = state.stamps.filter(s => !s.img).length +
+      houseRels.filter(rel => !assetImages?.peek(assetByRel(rel)?.rel)).length;
     // рендерим полную карту полосами: одним куском это сотни мегабайт
     const out = doc.renderAllToCanvas();
     const ctx = out.getContext('2d');
+    for (const city of doc.cities || []) {
+      window.AF.CityPreview.drawPlan(ctx, city.plan, city.x, city.y, city.size, 0, cityAssetImage);
+    }
     // Слои и надписи — в том же порядке, что и на экране: скрытые слои
     // не попадают в PNG, прозрачность слоя умножается на прозрачность объекта.
     const layers = state.mapLayers.length
@@ -12062,9 +12342,62 @@
 
   /** Шапка, панель инструментов, кнопки действий и окна. */
   function bindToolbar() {
+    const openCityEditor = window.AF.CityEditor.bind((original, plan) => {
+      const index = state.doc.cities.indexOf(original);
+      if (index >= 0) commitCityChange({ ...original, plan }, index, false, original);
+      else if (original.plan.manual && state.tool === 'city' && state.citySite) {
+        commitCityChange({ ...original, plan }, state.doc.cities.length, true);
+        clearCityPreview();
+      }
+      drawScene();
+    }, chooseCitySymbol, cityAssetImage);
+    $('city-editor').addEventListener('close', pinMapAssets);
+    $('city-edit-open').onclick = () => {
+      const city = state.doc?.cities?.find(c => c.id === state.citySel);
+      if (city && state.tool === 'select') openCityEditor(state.doc, city);
+    };
+    $('city-place').addEventListener('click', placeCity);
+    $('city-blank').onclick = () => {
+      const site = state.citySite;
+      if (site && state.tool === 'city' && !state.chunkProject) openCityEditor(state.doc, {
+        ...site, id: crypto.randomUUID(), plan: { extent: site.plan.extent, manual: true,
+          footprint: [], blocks: [], square: [], houses: [], yards: [], objects: [] }
+      });
+    };
+    $('city-character').addEventListener('change', () => {
+      if (!state.citySite) syncCityWallMaterial();
+    });
+    $('city-wall-material').addEventListener('change', () => {
+      syncCityWallMaterial();
+      if (!cityDraft || !state.citySite?.plan.walls) return;
+      window.AF.CityPreview.draw($('city-preview'), cityDraft.site, state.citySite.plan);
+      drawScene();
+    });
+    $('city-density').addEventListener('input', () => {
+      refreshCityHouses();
+      if (state.citySite) drawScene();
+    });
+    $('city-rotation').addEventListener('input', () => {
+      $('city-rotation-val').textContent = $('city-rotation').value + '°';
+    });
+    for (const id of ['city-form', 'city-character', 'city-size', 'city-seed', 'city-rotation']) {
+      $(id).addEventListener('change', () => previewCity(state.citySite || pendingCity));
+    }
+    $('city-seed-roll').onclick = () => {
+      $('city-seed').value = String(randomSeed());
+      previewCity(state.citySite || pendingCity);
+    };
     el.toolbarButtons = Array.from(document.querySelectorAll('[data-tool]'));
     el.toolbarButtons.forEach((b) => b.addEventListener('click', () => {
       const tool = b.dataset.tool;
+      if (tool === 'stamp') {
+        const open = !el.stampFlyout.classList.contains('open');
+        if (!state.chunkProject) setTool('stamp');
+        setWaterFlyout(false);
+        setLandFlyout(false);
+        setStampFlyout(open);
+        return;
+      }
       // «Вода» и «Суша» — родители вылетов: повторный клик сворачивает вылет
       if (tool === 'water') {
         const close = state.tool === 'water' && state.waterFlyoutOpen;
@@ -12085,8 +12418,9 @@
 
     // Клик мимо «Воды»/«Суши» и их вылетов убирает вылет, но не сам ящик.
     document.addEventListener('pointerdown', (e) => {
-      if (!state.waterFlyoutOpen && !state.landFlyoutOpen) return;
+      if (!state.waterFlyoutOpen && !state.landFlyoutOpen && !el.stampFlyout.classList.contains('open')) return;
       if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle')) return;
+      setStampFlyout(false);
       setWaterFlyout(false);
       setLandFlyout(false);
     });
@@ -12453,6 +12787,7 @@
       refreshAssetUI();
     });
     el.browserClose.addEventListener('click', () => closeBrowser());
+    el.symbolsBrowser.addEventListener('cancel', e => { e.preventDefault(); closeBrowser(); });
     el.symbolsBrowser.addEventListener('click', (e) => {
       if (e.target === el.symbolsBrowser) closeBrowser();
     });
@@ -12535,6 +12870,7 @@
   /** Горячие клавиши (keydown/keyup). */
   function bindHotkeys() {
     window.addEventListener('keydown', (e) => {
+      if ($('city-editor').open) return;
       // окно выхода — модальное: Esc оставляет карту открытой, остальные
       // горячие клавиши под ним не работают
       if (state.exitPromptOpen) {
@@ -12565,6 +12901,12 @@
         return;
       }
       // вылет «Река/Озеро» закрывается Esc, не мешая остальным горячим клавишам
+      if (el.stampFlyout.classList.contains('open') && e.key === 'Escape') {
+        e.preventDefault();
+        setStampFlyout(false);
+        el.stampTool.focus();
+        return;
+      }
       if (state.waterFlyoutOpen && e.key === 'Escape') {
         e.preventDefault();
         setWaterFlyout(false);
@@ -12644,6 +12986,13 @@
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
+      if (e.key === 'Escape' && state.tool === 'city') {
+        e.preventDefault();
+        clearCityPreview();
+        drawScene();
+        return;
+      }
+
       if (e.code === 'Space' && !e.repeat) {
         state.spaceDown = true;
         el.stage.classList.add('pan-tool');
@@ -12722,6 +13071,17 @@
       if (e.key === 'Escape' && state.labelSel) {
         e.preventDefault();
         selectLabel(null);
+        return;
+      }
+
+      if (state.tool === 'select' && state.citySel && ['Escape', 'Delete', 'Backspace'].includes(e.key)) {
+        e.preventDefault();
+        const index = state.doc.cities.findIndex(city => city.id === state.citySel);
+        if (index >= 0 && e.key !== 'Escape') commitCityChange(state.doc.cities[index], index, false);
+        state.citySel = null;
+        syncPanelModes();
+        updateHint();
+        drawScene();
         return;
       }
 
@@ -12857,7 +13217,8 @@
     window.api.onMenu((action) => {
       // main перехватил закрытие окна с несохранённой картой
       if (action === 'exit-request') {
-        openExitPrompt();
+        if ($('city-editor').open) $('city-editor').addEventListener('close', openExitPrompt, { once: true });
+        else openExitPrompt();
         return;
       }
       handleAction(action);
@@ -13350,6 +13711,7 @@
   }
 
   function handleAction(action) {
+    if ($('city-editor').open) return;
     switch (action) {
       case 'new': showStart(); break;
       case 'rebuild-hydro': rebuildHydro(); break;
@@ -13438,6 +13800,8 @@
     el.toolsDrawer = $('tools-drawer');
     el.waterTool = $('water-tool');
     el.waterFlyout = $('water-flyout');
+    el.stampFlyout = $('stamp-flyout');
+    el.stampTool = el.stampFlyout.previousElementSibling;
     el.landTool = $('land-tool');
     el.landFlyout = $('land-flyout');
     el.metaSize = $('meta-size');

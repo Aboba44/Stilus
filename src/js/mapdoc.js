@@ -274,6 +274,7 @@
 
   class MapDoc {
     constructor(width, height, palette) {
+      this.cities = [];
       this.w = width;
       this.h = height;
       this.mask = new Uint8Array(width * height);
