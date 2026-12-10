@@ -1,0 +1,30 @@
+(async () => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  window.__stilusAction('project-create-large');
+  const size = document.getElementById('chunk-world-size');
+  const type = document.getElementById('chunk-world-type');
+  size.value = '8192'; size.dispatchEvent(new Event('input', { bubbles: true }));
+  const aspect = document.getElementById('chunk-world-aspect'); aspect.value = '1.7777777778'; aspect.dispatchEvent(new Event('input', { bubbles: true }));
+  type.value = 'ocean'; type.dispatchEvent(new Event('change', { bubbles: true }));
+  document.getElementById('chunk-world-seed').value = '24680';
+  document.getElementById('chunk-world-seed').dispatchEvent(new Event('input', { bubbles: true }));
+  const mainSize = document.querySelector('[data-chunk-param="mainSize"]');
+  mainSize.value = '170'; mainSize.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('chunk-preview-build').click();
+  for (let i = 0; i < 600 && document.getElementById('chunk-wizard-create').disabled; i++) await wait(100);
+  if (document.getElementById('chunk-wizard-create').disabled) throw new Error('Превью не готово');
+  document.getElementById('chunk-wizard-create').click();
+  for (let i = 0; i < 600 && !window.__stilus.chunkProject; i++) await wait(200);
+  if (!window.__stilus.chunkProject) throw new Error('Проект из мастера не создался');
+  while (document.getElementById('busy').classList.contains('show')) await wait(100);
+  const doc = window.__stilus.doc;
+  if (!doc || doc.w !== 8192 || doc.h !== 4608 || doc.mask) throw new Error(`Неверный ChunkDoc ${doc && doc.w}×${doc && doc.h}`);
+  if (!doc.world || doc.world.params.worldType !== 'ocean' || doc.world.seed !== 24680) throw new Error('Параметры мастера не попали в проект');
+  if (Math.abs(doc.world.params.profile.mainSize - 1.7) > 0.001) throw new Error('Расширенный параметр не сохранился');
+  const coarse = window.__stilus.chunkPreview.world;
+  if (!doc.world.plates?.length || !doc.world.plates.some(p => p.x > doc.w / 2)) throw new Error('Плиты в координатах миниатюры');
+  if (coarse && !doc.world.plates.every((p, i) => Math.abs(p.x / doc.w - coarse.plates[i].x / coarse.w) < 1e-8)) throw new Error('Масштаб плит');
+  window.__stilusAction('edit-plates');
+  if (!window.__stilus.geoLayer?.data.zones.length || !document.getElementById('tectonics-edit').hidden) throw new Error('Обзор плит в новом проекте');
+  return { ok: true, w: doc.w, h: doc.h, seed: doc.world.seed, type: doc.world.params.worldType, chunks: doc.chunkCount };
+})()

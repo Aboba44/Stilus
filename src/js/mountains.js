@@ -155,7 +155,7 @@
     const seed = (opts.seed | 0) || 1;
     const tectonicOn = opts.tectonics === 1 || opts.tectonics === true;
     const out = { version: 1, cell: 1, chains: 0, triangles: [], stats: null };
-    if (!tectonicOn) return out; // старые карты остаются без гор
+    if (!tectonicOn && !opts.reliefOnly) return out; // старые карты остаются без гор
     const terrain = opts.terrain || (AF.Hydro && AF.Hydro.terrain
       ? AF.Hydro.terrain({
           mask: opts.mask,
@@ -164,6 +164,7 @@
           seed,
           cell: opts.cell,
           tectonics: 1,
+          tectonicVersion: opts.tectonicVersion,
           plates: opts.plates,
           hotspots: opts.hotspots
         })
@@ -179,8 +180,9 @@
     // Поле тектоники: у Hydro.terrain оно уже посчитано; иначе — своё, по тем
     // же плитам и seed (результат детерминирован и совпадает с реками).
     let tectonic = opts.tectonicData || terrain.tectonics;
-    if (!tectonic && AF.Tectonics && AF.Tectonics.build) {
+    if (!tectonic && tectonicOn && AF.Tectonics && AF.Tectonics.build) {
       tectonic = AF.Tectonics.build({
+        tectonicVersion: opts.tectonicVersion,
         plates: opts.plates,
         hotspots: opts.hotspots,
         mask: opts.mask,
@@ -191,11 +193,11 @@
       });
     }
     const belts = tectonic && Array.isArray(tectonic.belts) ? tectonic.belts : [];
-    if (!belts.length) {
+    if (!belts.length && !opts.reliefOnly) {
       out.stats = { chains: 0, triangles: 0, length: 0, belts: 0, buildMs: Math.round(now() - t0) };
       return out;
     }
-    const uplift = tectonic.uplift || null;
+    const uplift = tectonic?.uplift || null;
 
     const shortSide = Math.min(w, h);
     // Размер знака привязан к короткой стороне: на 1600 это ~21 px, на 24 Мп
@@ -244,7 +246,7 @@
 
     let maxAmp = 1e-6;
     for (const b of belts) if (b.amp > maxAmp) maxAmp = b.amp;
-    const maxUplift = Math.max(1e-6, (tectonic.stats && tectonic.stats.upliftMax) || maxAmp);
+    const maxUplift = Math.max(1e-6, tectonic?.stats?.upliftMax || maxAmp);
 
     const chains = [];
     const triangles = [];
@@ -359,9 +361,11 @@
           if (keep > 0.35 + 0.65 * t) continue;
           const jx = (hash2(gx, gy, seed + 733) - 0.5) * stepPx * 0.9;
           const jy = (hash2(gx, gy, seed + 977) - 0.5) * stepPx * 0.9;
-          const x = gx * cell + cell * 0.5 + jx;
-          const y = gy * cell + cell * 0.5 + jy;
+          const x = +(gx * cell + cell * 0.5 + jx).toFixed(1);
+          const y = +(gy * cell + cell * 0.5 + jy).toFixed(1);
           if (x < margin || y < margin || x > w - margin || y > h - margin) continue;
+          const placed = Math.floor(y / cell) * gw + Math.floor(x / cell);
+          if (!land[placed] || dist[placed] < seaGap) continue;
           if (nearRiver(x, y)) continue;
           let clash = false;
           for (let k = 0; k < takenX.length; k++) {
@@ -484,5 +488,52 @@
     };
   }
 
-  AF.Mountains = { build, toJSON, fromJSON };
+  // Склоны вытянуты вдоль соседних вершин одного пояса. В перекрытии
+  // остаётся более высокая поверхность, образующая седловину между пиками.
+  function shadePeak(peak, prev, next, layer, width, height, x0, y0, stride) {
+    const a = prev || peak, b = next || peak;
+    const angle = prev || next ? Math.atan2(b.y - a.y, b.x - a.x) : peak.rot || 0;
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    const length = Math.max(peak.w * 0.9, Math.min(peak.w * 1.8,
+      Math.max(Math.hypot(a.x - peak.x, a.y - peak.y), Math.hypot(b.x - peak.x, b.y - peak.y)) * 1.05));
+    const breadth = peak.h * 0.50;
+    const extent = Math.max(length, breadth) * 1.35;
+    const left = Math.max(0, Math.ceil((peak.x - extent - x0) / stride));
+    const right = Math.min(width, Math.floor((peak.x + extent - x0) / stride) + 1);
+    const top = Math.max(0, Math.ceil((peak.y - extent - y0) / stride));
+    const bottom = Math.min(height, Math.floor((peak.y + extent - y0) / stride) + 1);
+    if (left >= right || top >= bottom) return null;
+    const phase = peak.x * 0.13 + peak.y * 0.29;
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const dx = x0 + x * stride - peak.x, dy = y0 + y * stride - peak.y;
+        const along = (dx * ux + dy * uy) / length;
+        const across = (dy * ux - dx * uy) / breadth;
+        const crest = 0.16 * Math.sin(5 * along + phase) * (1 - Math.min(1, Math.abs(along)));
+        const side = across - crest;
+        const flank = Math.abs(side);
+        const fold = along * 9 + 4 * flank + phase + (side > 0 ? 2.4 : 0);
+        const spur = Math.cos(fold);
+        const relief = 1 - Math.abs(along) ** 1.35 - flank / (0.91 + 0.19 * spur);
+        if (relief <= 0) continue;
+        const i = (y * width + x) * 4;
+        const opacity = Math.round(244 * Math.sqrt(relief));
+        if (opacity <= layer[i + 3]) continue;
+        // Нормаль склона в мировых координатах, свет с северо-запада.
+        const crossSlope = side / Math.sqrt(side * side + 0.008);
+        const alongSlope = along * breadth / length;
+        const light = -(alongSlope * (ux + uy) + crossSlope * (ux - uy)) * 0.68;
+        const crestLight = 24 * Math.max(0, 1 - 10 * Math.abs(side)) * relief;
+        const face = Math.atan(3 * Math.sin(fold)) * Math.min(1, 5 * flank);
+        const tone = 110 + 51 * light + 7 * spur + 18 * face + 29 * relief + crestLight;
+        layer[i] = tone + 16;
+        layer[i + 1] = tone + 6;
+        layer[i + 2] = tone - 9;
+        layer[i + 3] = opacity;
+      }
+    }
+    return [left, top, right, bottom];
+  }
+
+  AF.Mountains = { build, toJSON, fromJSON, shadePeak };
 })();

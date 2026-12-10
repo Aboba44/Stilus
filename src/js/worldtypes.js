@@ -18,12 +18,13 @@
 
   const MAX = 20;
   const NAME_MAX = 40;
+  const SILHOUETTES = new Set(['equal', 'islands', 'fragmented']);
 
   /** Пределы ползунков стартового экрана. */
   const RANGES = {
     land: [8, 60],
     clusters: [1, 5],
-    continents: [2, 8],
+    continents: [1, 40],
     massDecay: [30, 120],
     mainSize: [30, 300],
     islandGain: [0, 300],
@@ -57,7 +58,7 @@
     climateHeat: [-10, 10],
     climateWet: [40, 180],
     climateBand: [40, 220],
-    widthKm: [4000, 80000]
+    widthKm: [1000, 1000000]
   });
 
   const GEN_DEFAULTS = {
@@ -104,6 +105,14 @@
     return out;
   }
 
+  function totalContinents(params) {
+    if (params.continents == null || !Number.isFinite(Number(params.continents))) return null;
+    const count = Math.round(Number(params.continents));
+    if (params.continentsMode === 'total') return clamp(count, ...RANGES.continents);
+    const clusters = clamp(Math.round(Number(params.clusters) || 3), ...RANGES.clusters);
+    return clamp(count, 1, 8) * clusters;
+  }
+
   function idTaken(id, used) {
     if (!id || used.has(id) || id === 'custom') return true;
     return false;
@@ -121,17 +130,22 @@
       const name = cleanName(raw.name);
       if (!name || idTaken(id, used)) continue;
       used.add(id);
-      out.push({ id, name, values: cleanValues(raw.values) });
+      const values = cleanValues(raw.values);
+      values.continents = totalContinents({ ...raw.values, continentsMode: raw.continentsMode }) ?? values.continents;
+      const silhouette = SILHOUETTES.has(raw.silhouette) ? raw.silhouette : undefined;
+      out.push({ id, name, values, continentsMode: 'total', ...(silhouette ? { silhouette } : {}) });
     }
     return out;
   }
 
   /** Снимок текущих ползунков как свой тип. `id` придумывает вызывающий. */
-  function snapshot(gen, name, id) {
+  function snapshot(gen, name, id, silhouette) {
     return {
       id: String(id == null ? '' : id).slice(0, 64),
       name: cleanName(name),
-      values: cleanValues(gen)
+      values: cleanValues(gen),
+      continentsMode: 'total',
+      ...(SILHOUETTES.has(silhouette) ? { silhouette } : {})
     };
   }
 
@@ -142,6 +156,7 @@
     FIELDS,
     GEN_RANGES,
     GEN_DEFAULTS,
+    totalContinents,
     cleanName,
     cleanList,
     snapshot

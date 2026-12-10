@@ -158,6 +158,20 @@
       return this._bytes;
     }
 
+    /** Освободить только чистые данные чтения; правленые чанки не трогаются. */
+    clearCache() {
+      this._cache.clear();
+      this._bytes = 0;
+      this._scratch = null;
+    }
+
+    /** Временно ограничить кэш, например при последовательном экспорте. */
+    setCacheBudget(bytes) {
+      this.budget = Math.max(this.chunk * this.chunk, Math.round(Number(bytes) || 0));
+      this.#evict();
+      return this.budget;
+    }
+
     /** Сколько всего чанков в сетке мира. */
     get chunkCount() {
       return this.cols * this.rows;
@@ -475,14 +489,16 @@
     }
 
     /** Значение маски в мировом пикселе (для проверок и отладки). */
-    sample(x, y) {
+    sample(x, y, level = 0) {
+      level = Math.max(0, Math.min(this.levels - 1, Math.floor(level)));
       const px = Math.max(0, Math.min(this.w - 1, Math.round(x)));
       const py = Math.max(0, Math.min(this.h - 1, Math.round(y)));
       const cx = Math.floor(px / this.chunk);
       const cy = Math.floor(py / this.chunk);
-      const src = this.#read(cx, cy, 0);
+      const src = this.#read(cx, cy, level);
       if (!src) return 0;
-      return src[(py - cy * this.chunk) * this.chunk + (px - cx * this.chunk)];
+      const scale = 2 ** level, dim = this.chunk / scale;
+      return src[Math.floor((py - cy * this.chunk) / scale) * dim + Math.floor((px - cx * this.chunk) / scale)];
     }
 
     /** У куска SDF пересобирается на регион; отдельного поля нет. */

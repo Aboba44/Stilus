@@ -4,8 +4,10 @@
  * Stilus — связка интерфейса, инструментов, истории и файлов.
  */
 (() => {
-  const { MapDoc, MapView, PRESETS, WorldGen, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys, Tools, Region } = window.AF;
+  const { MapDoc, MapView, PRESETS, WorldGen, WorldSketch, WorldTypes, Appearance, Hydro, Mountains, Countries, CoastSnap, Hotkeys, Tools, Region, Autosave } = window.AF;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const Forests = window.AF.Forests;
+  let forestEditor = null;
 
   /**
    * Перевод строки. Ключ — русский текст (см. `src/locales/en.js`), поэтому
@@ -58,15 +60,6 @@
     { id: 'xl', name: 'Огромная', mp: 24 },
     { id: 'xxl', name: 'Гигантская', mp: 36 },
     { id: 'xxxl', name: 'Колоссальная', mp: 48 }
-  ];
-
-  /** Прежние пять размеров — как привычный ярлык, а не единственный выбор. */
-  const LEGACY_SIZES = [
-    { w: 1600, h: 1200, name: '1600 × 1200', note: '4:3 · быстрая' },
-    { w: 2400, h: 1600, name: '2400 × 1600', note: '3:2 · баланс' },
-    { w: 3200, h: 2400, name: '3200 × 2400', note: '4:3 · для печати' },
-    { w: 4096, h: 2731, name: '4096 × 2731', note: '3:2 · детальный мир' },
-    { w: 6000, h: 4000, name: '6000 × 4000', note: '3:2 · 24 Мп' }
   ];
 
   // Пределы этой версии, а не «природы»: карта целиком живёт в памяти
@@ -185,6 +178,20 @@
     // Открытый проект-чанки: { path, name } или null. Пока он открыт, бета
     // работает только на просмотр — инструменты правки выключены.
     chunkProject: null,
+    projectRegions: [],
+    projectRegionActive: null,
+    projectWorldCamera: null,
+    projectRegionSaveTimer: 0,
+    chunkCreate: { active: false, canceling: false, startedAt: 0, timer: 0, done: 0, total: 0, stored: 0 },
+    chunkPreview: { key: '', world: null, building: false, modified: false },
+    worldSketch: { source: null, seed: 0, preview: null, worker: null, applying: false, origins: [] },
+    tectonicsOverview: false,
+    geoLayer: null,
+    geoPoint: null,
+    geoSelection: null,
+    geoNearby: [],
+    geoForm: null,
+    geoEditing: null,
     view: null,
     tool: 'land',
     brush: Object.assign({}, Tools.DEFAULTS.brush),
@@ -216,8 +223,14 @@
     // окно «сохранить перед выходом»: main присылает запрос вместо нативного
     // message box, решение принимает эта разметка
     exitPromptOpen: false,
+    // автосохранение: таймер, время последней копии и время последнего
+    // действия человека (по нему решается, что он отошёл и можно писать)
+    autosave: { timer: 0, lastAt: 0, lastActivity: 0 },
+    // окно «есть несохранённая работа, восстановить?» и её описание из main
+    recovery: { open: false, meta: null },
     // выдвижной ящик инструментов у правой панели и вылет «Река/Озеро»
     toolsOpen: false,
+    systemsOpen: false,
     waterFlyoutOpen: false,
     landFlyoutOpen: false,
     textureCache: new Map(),
@@ -315,6 +328,8 @@
     dirty: false,
     docName: 'Новая карта',
     pointer: { x: 0, y: 0, inside: false },
+    // Линейка — временный экранный жест, в карту и историю не записывается.
+    ruler: null,
     citySite: null,
     citySel: null,
     drawing: false,
@@ -402,6 +417,7 @@
   // ---------------------------------------------------------------- утилиты
 
   function setDirty(dirty) {
+    if (dirty) Forests.invalidateWater();
     if (dirty && (state.citySite || pendingCity)) clearCityPreview();
     const changed = state.dirty !== dirty;
     state.dirty = dirty;
@@ -423,14 +439,61 @@
     el.busy.classList.remove('show');
   }
 
+  let worldProgressStarted = 0;
+  let worldProgressTimer = null;
+
+  function worldTypeLabel(id) {
+    const builtin = WorldTypes[id];
+    if (builtin) return T(builtin.label);
+    const custom = state.worldTypes.find((type) => type.id === id);
+    return custom ? custom.name : T('Сгенерированный мир');
+  }
+
+  function updateWorldProgress(stage, ratio) {
+    if (!el.worldProgress || el.worldProgress.hidden) return;
+    const value = clamp(Number(ratio) || 0, 0, 1);
+    el.worldProgressStage.textContent = stage || T('Строим общую форму мира…');
+    el.worldProgressBar.style.width = Math.round(value * 100) + '%';
+    el.worldProgressPercent.textContent = Math.round(value * 100) + '%';
+  }
+
+  function updateWorldProgressTime() {
+    if (!worldProgressStarted || !el.worldProgress || el.worldProgress.hidden) return;
+    const sec = Math.max(0, Math.floor((Date.now() - worldProgressStarted) / 1000));
+    el.worldProgressTime.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  }
+
+  function showWorldProgress(options = {}) {
+    if (!el.worldProgress || !state.doc) return;
+    worldProgressStarted = Date.now();
+    clearInterval(worldProgressTimer);
+    el.worldProgressTitle.textContent = options.title || T('Создаём карту');
+    el.worldProgressSize.textContent = `${state.doc.w} × ${state.doc.h}`;
+    el.worldProgressType.textContent = worldTypeLabel(options.worldType || state.gen.type);
+    el.worldProgressSeed.textContent = String(options.seed ?? state.seed ?? '—');
+    el.worldProgressTime.textContent = '0:00';
+    el.worldProgress.hidden = false;
+    updateWorldProgress(options.stage || T('Строим общую форму мира…'), 0);
+    worldProgressTimer = setInterval(updateWorldProgressTime, 250);
+  }
+
+  function hideWorldProgress() {
+    clearInterval(worldProgressTimer);
+    worldProgressTimer = null;
+    worldProgressStarted = 0;
+    if (el.worldProgress) el.worldProgress.hidden = true;
+  }
+
   function updateMeta() {
     const doc = state.doc;
     if (!doc) return;
     el.metaSize.textContent = `${doc.w} × ${doc.h}`;
     const world = doc.world;
+    if (el.sketchPlates) el.sketchPlates.hidden = !world?.params?.sketch || !!world.plates?.length;
     const type = world && world.params && WorldTypes[world.params.worldType];
-    el.metaWorld.textContent = world ? (type ? T(type.label) : T('сгенерирован')) : T('вручную');
-    el.metaSeed.textContent = world && world.seed != null ? String(world.seed) : '—';
+    el.metaWorld.textContent = world?.params?.sketch ? T('из наброска') :
+      world?.params?.manual ? T('вручную') : world ? (type ? T(type.label) : T('сгенерирован')) : T('вручную');
+    el.metaSeed.textContent = world && !world.params?.manual && world.seed != null ? String(world.seed) : '—';
     el.metaStamps.textContent = String(state.stamps.length);
     if (el.metaLabels) el.metaLabels.textContent = String(state.labels.length);
     if (el.labelCount) el.labelCount.textContent = state.labels.length ? String(state.labels.length) : '—';
@@ -501,7 +564,8 @@
       !!state.countryDrag || !!state.countryStyleEdit || !!state.regionDrag;
     if (!liveScratch) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
-    const showBrush = state.pointer.inside && !state.panning && !state.spaceDown &&
+    if (state.climatePanel) updateBiomeTip(world);
+    const showBrush = !state.tectonicsOverview && !state.plateEdit && state.pointer.inside && !state.panning && !state.spaceDown &&
       (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' ||
         state.tool === 'height' || state.tool === 'river-erase');
     let ghost = null;
@@ -517,8 +581,11 @@
       };
     }
     state.view.draw(state.doc, {
+      forestLayer: forestEditor?.drawLayer,
+      forestOverlay: forestEditor?.overlay,
       grid: state.grid,
-      showPlates: state.showPlates,
+      showPlates: state.showPlates || (!!state.chunkProject && state.tectonicsOverview),
+      geology: state.tectonicsOverview || state.plateEdit ? geologyOverlay() : null,
       stamps: state.stamps,
       labels: state.labels,
       layers: state.mapLayers,
@@ -530,12 +597,17 @@
       region: state.region || state.regionDraw
         ? { pts: state.region ? state.region.pts : state.regionDraw, draw: !!state.regionDraw }
         : null,
+      workRegion: activeProjectRegion(),
       water: waterEditState(),
       countries: countryEditState(),
+      ruler: rulerViewState(),
       citySite: state.tool === 'city' && !state.plateEdit && !state.climatePanel ? state.citySite : null,
       citySel: state.tool === 'select' && !state.plateEdit && !state.climatePanel ? state.citySel : null,
       cityImage: cityAssetImage,
-      brush: showBrush ? {
+      brush: state.climatePanel && $('biome-edit').open ? (
+        state.pointer.inside && !state.panning && $('biome-mode').value !== 'pick'
+          ? { x: world.x, y: world.y, radius: Number($('biome-diameter').value) / 2, visible: true, mode: 'land' }
+          : null) : showBrush ? {
         x: world.x,
         y: world.y,
         radius: state.riverErase ? state.riverErase.radius : activeBrush().size / 2,
@@ -593,18 +665,109 @@
   function leaveChunkProject() {
     if (!state.chunkProject) return;
     state.chunkProject = null;
+    state.projectRegions = [];
+    state.projectRegionActive = null;
+    state.projectWorldCamera = null;
+    if (el.projectRegions) el.projectRegions.hidden = true;
     document.body.classList.remove('chunk-view');
     // main закрывает проект отдельно: при переходе «проект → другой проект»
     // нельзя гасить уже новый путь (см. openChunkProject).
     if (state.tool === 'pan') setTool('land');
   }
 
+  function normalizeProjectRegions(raw, doc) {
+    if (!Array.isArray(raw)) return [];
+    const ids = new Set();
+    return raw.slice(0, 200).map((r, i) => {
+      if (!r || typeof r !== 'object') return null;
+      let id = String(r.id || `region-${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      if (!id || ids.has(id)) id = `region-${i + 1}`;
+      ids.add(id);
+      const x0 = clamp(Math.round(Number(r.x0) || 0), 0, doc.w - 1);
+      const y0 = clamp(Math.round(Number(r.y0) || 0), 0, doc.h - 1);
+      const x1 = clamp(Math.round(Number(r.x1) || doc.w), x0 + 1, doc.w);
+      const y1 = clamp(Math.round(Number(r.y1) || doc.h), y0 + 1, doc.h);
+      const camera = r.camera || {};
+      return { id, name: String(r.name || T('Регион {n}', { n: i + 1 })).trim().slice(0, 80), x0, y0, x1, y1,
+        camera: { cx: clamp(Number(camera.cx) || (x0 + x1) / 2, x0, x1),
+          cy: clamp(Number(camera.cy) || (y0 + y1) / 2, y0, y1), zoom: clamp(Number(camera.zoom) || 1, 0.02, 12) } };
+    }).filter(Boolean);
+  }
+
+  async function saveProjectRegions() {
+    const res = await window.api.updateProjectMeta({ regions: state.projectRegions });
+    if (!res || !res.ok) alert(T('Не удалось сохранить регионы:') + ' ' + ((res && res.error) || ''));
+    return !!(res && res.ok);
+  }
+
+  function currentCamera() { return { cx: state.view.cx, cy: state.view.cy, zoom: state.view.zoom }; }
+
+  function activeProjectRegion() { return state.projectRegions.find(r => r.id === state.projectRegionActive) || null; }
+
+  function rememberProjectRegionCamera() {
+    const region = activeProjectRegion(); if (!region) return;
+    region.camera = currentCamera();
+    clearTimeout(state.projectRegionSaveTimer);
+    state.projectRegionSaveTimer = setTimeout(() => saveProjectRegions(), 500);
+  }
+
+  function renderProjectRegions() {
+    if (!el.projectRegions) return;
+    el.projectRegions.hidden = !state.chunkProject;
+    el.projectRegionExit.hidden = !state.projectRegionActive;
+    el.projectRegionList.textContent = '';
+    if (!state.projectRegions.length) {
+      const empty = document.createElement('div'); empty.className = 'country-list-empty'; empty.textContent = T('Регионов пока нет');
+      el.projectRegionList.appendChild(empty); return;
+    }
+    for (const region of state.projectRegions) {
+      const row = document.createElement('div'); row.className = 'project-region-row' + (region.id === state.projectRegionActive ? ' active' : '');
+      const name = document.createElement('input'); name.className = 'project-region-name'; name.value = region.name;
+      name.addEventListener('change', async () => { region.name = name.value.trim().slice(0, 80) || T('Без имени'); await saveProjectRegions(); renderProjectRegions(); });
+      const go = document.createElement('button'); go.className = 'btn btn-ghost project-region-go'; go.textContent = '›'; go.title = T('Открыть регион');
+      go.addEventListener('click', () => enterProjectRegion(region.id));
+      const del = document.createElement('button'); del.className = 'btn btn-ghost project-region-delete'; del.textContent = '×'; del.title = T('Удалить');
+      del.addEventListener('click', async () => { if (!await appConfirm(T('Удалить регион «{name}»?', { name: region.name }))) return;
+        if (state.projectRegionActive === region.id) exitProjectRegion(); state.projectRegions = state.projectRegions.filter(r => r.id !== region.id);
+        await saveProjectRegions(); renderProjectRegions(); drawScene(); });
+      row.append(name, go, del); el.projectRegionList.appendChild(row);
+    }
+  }
+
+  async function addProjectRegion() {
+    if (!state.chunkProject || !state.doc) return;
+    const rect = state.view.visibleWorldRect(state.doc);
+    if (rect.x1 - rect.x0 < 2 || rect.y1 - rect.y0 < 2) return;
+    const n = state.projectRegions.length + 1;
+    state.projectRegions.push({ id: `region-${Date.now().toString(36)}-${n}`, name: T('Регион {n}', { n }), ...rect, camera: currentCamera() });
+    if (await saveProjectRegions()) { renderProjectRegions(); drawScene(); }
+  }
+
+  function enterProjectRegion(id) {
+    const region = state.projectRegions.find(r => r.id === id); if (!region) return;
+    if (state.projectRegionActive) {
+      const old = state.projectRegions.find(r => r.id === state.projectRegionActive); if (old) old.camera = currentCamera();
+    } else state.projectWorldCamera = currentCamera();
+    state.projectRegionActive = id;
+    state.view.cx = region.camera.cx; state.view.cy = region.camera.cy; state.view.zoom = region.camera.zoom;
+    saveProjectRegions(); renderProjectRegions(); updateZoomLabel(); drawScene();
+  }
+
+  function exitProjectRegion() {
+    const region = state.projectRegions.find(r => r.id === state.projectRegionActive); if (region) region.camera = currentCamera();
+    state.projectRegionActive = null;
+    if (state.projectWorldCamera) { Object.assign(state.view, state.projectWorldCamera); state.projectWorldCamera = null; }
+    saveProjectRegions(); renderProjectRegions(); updateZoomLabel(); drawScene();
+  }
+
   async function newMap(w, h, palette, opts = {}) {
+    if (state.tectonicsOverview) closeTectonicsOverview();
+    state.recovery.token = null;
     leaveChunkProject();
     state.missingAssets = [];
     state.pendingStamp = null;
     if (assetImages) assetImages.unpinAll();
-    if (window.api.closeProject) window.api.closeProject();
+    await window.api.adopt(null);
     const skipWorld = !!opts.skipWorld;
     busy(skipWorld ? T('Готовим чистый лист…') : T('Создаём карту…'));
     el.docName.textContent = T('Новая карта');
@@ -613,6 +776,10 @@
     await new Promise((r) => setTimeout(r, 20));
 
     const doc = new MapDoc(w, h, palette || state.palette);
+    doc.volcanoImage = cityAssetImage;
+    if (skipWorld) {
+      doc.world = { seed: null, params: { manual: true, widthKm: state.gen.widthKm }, plates: null, hotspots: null, river: null };
+    }
     doc.setStyle(state.mapStyle);
     doc.setTextures(state.textures);
     doc.setCountries([]);
@@ -744,6 +911,42 @@
   async function applyEntry(entry, reverse) {
     const doc = state.doc;
     if (!doc) return;
+    if (entry.type === 'custom-biome') {
+      applyCustomBiome(doc, entry.id, reverse ? entry.before : entry.after);
+      return;
+    }
+    if (entry.type === 'biome-paint') {
+      for (const [key, old] of entry.before) {
+        const value = reverse ? old : entry.value;
+        if (value === undefined) doc.biomePaint.delete(key);
+        else doc.biomePaint.set(key, value);
+      }
+      state.view.resetTiles();
+      drawScene();
+      return;
+    }
+    if (entry.type === 'geologic-event') {
+      doc.geologicEvents = reverse ? entry.before : entry.after;
+      state.view.resetTiles();
+      if (state.tectonicsOverview) resetGeoInteraction();
+      drawScene();
+      return;
+    }
+    if (entry.type === 'volcano-asset') {
+      applyVolcanoAsset(doc, entry.source, reverse ? entry.before : entry.after);
+      return;
+    }
+
+    if (entry.type === 'forest') {
+      const value = reverse ? entry.before : entry.after;
+      const old = reverse ? entry.after : entry.before;
+      doc.forests ||= [];
+      const index = old ? doc.forests.findIndex(f => f.id === old.id) : -1;
+      if (index >= 0) doc.forests.splice(index, 1);
+      if (value) doc.forests.splice(Math.min(entry.index, doc.forests.length), 0, value);
+      forestEditor?.cancel();
+      pinMapAssets(); drawScene(); return;
+    }
 
     if (entry.type === 'city') {
       applyCityChange(entry, reverse);
@@ -941,6 +1144,8 @@
       state.mapLayers = snap.layers.map((l) => ({ ...l }));
       state.stamps = snap.stamps.map((s) => ({ ...s }));
       state.labels = snap.labels.map((l) => ({ ...l }));
+      if (snap.forests) doc.forests = Forests.readAll(snap.forests);
+      forestEditor?.cancel();
       if (!layerById(state.mapLayerSel)) state.mapLayerSel = state.mapLayers[0].id;
       if (!state.labels.some((l) => l.id === state.labelSel)) state.labelSel = null;
       pruneSelection();
@@ -970,12 +1175,16 @@
     const params = genParams();
 
     busy(T('Генерируем мир… 0%'));
+    showWorldProgress({ seed, worldType: params.worldType, title: T('Создаём карту') });
     try {
       // Растровые реки генератора больше не нужны: вода считается отдельно и
       // становится данными (см. hydro.js). Заодно мир создаётся быстрее.
       const world = await WorldGen.generate(
         { w: doc.w, h: doc.h, seed, ...params, rivers: 0 },
-        (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
+        (stage, ratio) => {
+          setBusyText(`${stage}… ${Math.round(ratio * 100)}%`);
+          updateWorldProgress(stage + '…', ratio * 0.9);
+        }
       );
       // Климат — параметр карты, а не формата файла: слой включён галочкой на
       // стартовом экране, у новых карт по умолчанию. Старые `.wmap` без поля
@@ -991,21 +1200,28 @@
       }
       // Озёрность — параметр гидросети, а не климата: порог впадины.
       world.params.lakes = clamp(Math.round(state.gen.lakes), 0, 100);
-      world.params.widthKm = clamp(Math.round(state.gen.widthKm), 1000, 200000);
+      world.params.widthKm = clamp(Math.round(state.gen.widthKm), 1000, 1000000);
       doc.applyWorld(world);
       if (world.params) world.params.rivers = params.rivers;
+      updateWorldProgress(T('Реки и озёра…'), 0.92);
+      await new Promise((resolve) => setTimeout(resolve, 20));
       buildWorldHydro(doc, world.mask, seed, params.rivers);
+      updateWorldProgress(T('Горы…'), 0.97);
+      await new Promise((resolve) => setTimeout(resolve, 20));
       buildWorldMountains(doc);
+      updateWorldProgress(T('Подготавливаем отображение…'), 0.99);
       doc.rebuildSdfAll();
       syncMountainsToggle();
       syncClimatePanel();
       state.view.resetTiles();
       updateMeta();
       drawScene();
+      updateWorldProgress(T('Карта готова'), 1);
     } catch (err) {
       console.error(err);
       alert(T('Генерация не удалась:') + ' ' + err.message);
     } finally {
+      hideWorldProgress();
       idle();
       state.generating = false;
     }
@@ -1022,6 +1238,11 @@
     return params && Number(params.tectonics) === 1 ? 1 : 0;
   }
 
+  // У листа свой seed фактуры; ось рифта должна совпадать с геометрией плит мира.
+  function terrainSeed(doc) {
+    return doc.world?.params?.tectonicVersion >= 3 ? doc.world.seed ?? doc.seed : doc.seed;
+  }
+
   /** Параметры климата карты или null, если климат не включён. */
   function worldClimate(doc) {
     const params = doc && doc.world && doc.world.params;
@@ -1029,15 +1250,10 @@
     return c && typeof c === 'object' ? c : null;
   }
 
-  /**
-   * Озёрность 0–100 → порог площади впадины. 50 — прежние 0.0005;
-   * 0 — только очень крупные озёра (0.005), 100 — много мелких (0.00005).
-   * Старые карты без `params.lakes` получают прежнее поведение.
-   */
+  // У карт, сохранённых до появления ползунка, остаётся исходный порог впадины.
   function lakeMinShareFrom(value) {
     const t = Number(value);
-    if (!Number.isFinite(t)) return undefined;
-    return 0.0005 * Math.pow(10, (50 - clamp(t, 0, 100)) / 50);
+    return value != null && Number.isFinite(t) ? Hydro.lakeMinShareFrom(t) : 0.0005;
   }
 
   function worldLakeMinShare(doc) {
@@ -1052,7 +1268,7 @@
   function worldWidthKm(doc) {
     const params = doc && doc.world && doc.world.params;
     const v = Number(params && params.widthKm);
-    return Number.isFinite(v) && v > 0 ? clamp(v, 1000, 200000) : 40000;
+    return Number.isFinite(v) && v > 0 ? clamp(v, 1000, 1000000) : 40000;
   }
 
   /**
@@ -1086,6 +1302,7 @@
           widthKm: worldWidthKm(doc),
           carveLakes: false,
           tectonics: worldTectonics(doc),
+          tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
           plates: doc.world && doc.world.plates,
           hotspots: doc.world && doc.world.hotspots,
           climate: climateParams
@@ -1116,6 +1333,7 @@
         carveLakes: true,
         cleanSourceLakes: true,
         tectonics: worldTectonics(doc),
+        tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         climate: worldClimate(doc),
@@ -1160,9 +1378,10 @@
       const built = Mountains.build({
         w: doc.w,
         h: doc.h,
-        seed: doc.seed,
+        seed: terrainSeed(doc),
         terrain,
         tectonics: 1,
+        tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         rivers: doc.hydro && doc.hydro.rivers
@@ -1256,7 +1475,32 @@
     return cp;
   }
 
+  function updateBiomeTip(world) {
+    const tip = el.biomeTip;
+    const doc = state.doc;
+    const cl = doc.climate;
+    const { x, y, inside } = state.pointer;
+    if (!inside || !cl || state.panning || state.equatorDrag ||
+        world.x < 0 || world.y < 0 || world.x >= doc.w || world.y >= doc.h) {
+      tip.hidden = true;
+      return;
+    }
+    const water = doc.mask[Math.floor(world.y) * doc.w + Math.floor(world.x)] < 128;
+    const biome = water ? -1 : doc.atlasBiomeAt(world.x, world.y);
+    const label = water ? 'Вода' : biome >= 0 ? cl.biomeLabels[biome] : 'Биом не определён';
+    const name = doc.customBiomes.get(biome)?.name ?? T(label);
+    if (tip.textContent !== name) tip.textContent = name;
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(x + 14, el.canvas.clientWidth - tip.offsetWidth)) + 'px';
+    tip.style.top = (y + 16 + tip.offsetHeight > el.canvas.clientHeight
+      ? Math.max(0, y - tip.offsetHeight - 8) : y + 16) + 'px';
+  }
+
   function syncClimatePanel() {
+    if (!state.climatePanel) {
+      el.biomeTip.hidden = true;
+      $('biome-form').hidden = true;
+    }
     const doc = state.doc;
     const cp = worldClimate(doc);
     const has = !!cp;
@@ -1266,6 +1510,7 @@
     }
     if (!el.climateBlock) return;
     el.climateBlock.hidden = !(has && state.climatePanel);
+    if (has && state.climatePanel) syncBiomeChoices();
     if (!has) return;
     const eq = Math.round(clamp(cp.equator == null ? 0.5 : Number(cp.equator), 0.15, 0.85) * 100);
     const bnd = Math.round(clamp(cp.band == null ? 1 : Number(cp.band), 0.4, 2.5) * 100);
@@ -1300,6 +1545,7 @@
       return;
     }
     if (state.plateEdit) closePlateEditor();
+    if (state.tectonicsOverview) closeTectonicsOverview();
     state.climatePanel = true;
     // Экватор — диагностическая линия, по умолчанию выключена. Пока открыта
     // панель климата, она нужна: по ней тянут мышью.
@@ -1320,6 +1566,8 @@
 
   function closeClimatePanel() {
     if (!state.climatePanel) return;
+    finishBiomeStroke();
+    $('biome-edit').open = false;
     state.climatePanel = false;
     if (el.climateToggle) {
       el.climateToggle.classList.remove('active');
@@ -1329,8 +1577,110 @@
     syncClimatePanel();
   }
 
+  let biomeStroke = null;
+
+  function finishBiomeStroke() {
+    if (!biomeStroke) return;
+    const { before, value, doc } = biomeStroke;
+    biomeStroke = null;
+    if (before.size && doc === state.doc) {
+      pushUndo({ type: 'biome-paint', before, value });
+      setDirty(true);
+      updateMeta();
+    }
+  }
+
+  function paintBiomeSegment(point) {
+    const stroke = biomeStroke;
+    const doc = stroke.doc;
+    const cell = doc.biomePaintCell, columns = Math.ceil(doc.w / cell);
+    const start = stroke.last, r = stroke.radius;
+    const dx = point.x - start.x, dy = point.y - start.y;
+    const distance = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(distance / (r / 2)));
+    for (let s = 1; s <= steps; s++) {
+      const x = start.x + dx * s / steps, y = start.y + dy * s / steps;
+      for (let j = Math.max(0, Math.floor((y-r)/cell)); j < Math.ceil(doc.h/cell) && j*cell <= y+r; j++) {
+        const wy = Math.min(doc.h-1, j*cell + cell/2);
+        for (let i = Math.max(0, Math.floor((x-r)/cell)); i < columns && i*cell <= x+r; i++) {
+          const wx = Math.min(doc.w-1, i*cell + cell/2);
+          if ((wx-x)**2 + (wy-y)**2 > r*r || doc.mask[wy*doc.w+wx] < 128) continue;
+          const key = j*columns+i, old = doc.biomePaint.get(key);
+          if (old === stroke.value) continue;
+          if (!stroke.before.has(key)) stroke.before.set(key, old);
+          if (stroke.value === undefined) doc.biomePaint.delete(key);
+          else doc.biomePaint.set(key, stroke.value);
+        }
+      }
+    }
+    state.view.invalidateRect({ x0: Math.min(start.x,point.x)-r-cell, y0: Math.min(start.y,point.y)-r-cell,
+      x1: Math.max(start.x,point.x)+r+cell, y1: Math.max(start.y,point.y)+r+cell });
+    stroke.last = point;
+    drawScene();
+  }
+
+  function syncBiomeChoices(selected = Number($('biome-choice').value)) {
+    const choice = $('biome-choice');
+    choice.replaceChildren();
+    window.AF.Climate.BIOME_LABELS.forEach((name, id) => choice.add(new Option(T(name), id)));
+    for (const [id, biome] of state.doc.customBiomes) choice.add(new Option(biome.name, id));
+    choice.value = String(selected);
+    if (choice.selectedIndex < 0) choice.selectedIndex = 0;
+    $('biome-properties').hidden = !state.doc.customBiomes.has(Number(choice.value));
+  }
+
+  function applyCustomBiome(doc, id, biome) {
+    if (biome) doc.customBiomes.set(id, biome);
+    else doc.customBiomes.delete(id);
+    doc.buildClimateColors();
+    syncBiomeChoices(id);
+    $('biome-form').hidden = true;
+    state.view.resetTiles();
+    drawScene();
+  }
+
   function bindClimatePanel() {
     if (!el.climateBlock) return;
+    const choice = $('biome-choice');
+    const form = $('biome-form');
+    choice.onchange = () => {
+      $('biome-mode').value = 'paint';
+      $('biome-properties').hidden = !state.doc.customBiomes.has(Number(choice.value));
+      form.hidden = true;
+    };
+    function editBiome(create) {
+      const id = Number(choice.value);
+      const source = state.doc.customBiomes.get(id);
+      form.dataset.id = create ? '' : String(id);
+      $('biome-name').value = create ? '' : source.name;
+      $('biome-color').value = source?.color ?? ('#' + state.doc.biomeTints()[id]
+        .map(v => v.toString(16).padStart(2, '0')).join(''));
+      $('biome-description').value = source?.description ?? '';
+      form.hidden = false;
+      $('biome-name').focus();
+    }
+    $('biome-create').onclick = () => editBiome(true);
+    $('biome-properties').onclick = () => editBiome(false);
+    $('biome-cancel').onclick = () => { form.hidden = true; };
+    $('biome-apply').onclick = () => {
+      const doc = state.doc, input = $('biome-name');
+      const name = input.value.trim();
+      if (!name) { input.value = ''; input.reportValidity(); return; }
+      let id = Number(form.dataset.id);
+      if (!id) {
+        id = 65536;
+        while (doc.customBiomes.has(id)) id++;
+      }
+      const before = doc.customBiomes.get(id);
+      const after = { name, color: $('biome-color').value, description: $('biome-description').value.trim() };
+      applyCustomBiome(doc, id, after);
+      $('biome-mode').value = 'paint';
+      pushUndo({ type: 'custom-biome', id, before, after });
+      setDirty(true);
+      updateMeta();
+    };
+    $('biome-diameter').oninput = e => { $('biome-size').textContent = e.target.value + ' пикс.'; drawScene(); };
+    $('biome-edit').ontoggle = () => { finishBiomeStroke(); drawScene(); };
     // Тяжёлое изменение (экватор, тепло, влажность) — по отпусканию ползунка:
     // пересборка климата стоит 0.1–0.4 с, на каждый пиксель драга это много.
     const heavy = () => {
@@ -1390,10 +1740,11 @@
         mask: doc.mask,
         w: doc.w,
         h: doc.h,
-        seed: doc.seed,
+        seed: terrainSeed(doc),
         rivers: density,
         widthKm: worldWidthKm(doc),
         tectonics: worldTectonics(doc),
+        tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         climate: worldClimate(doc),
@@ -2070,6 +2421,8 @@
 
   /** Выбор страны: только панель и оверлей, данные не меняются. */
   function selectCountry(id) {
+    if (state.countryDraw?.provinceOf != null) cancelCountryDraw();
+    if (state.countrySel !== id) state.provinceIndex = -1;
     state.countrySel = id == null ? null : id;
     state.countryNodeSel = null;
     syncCountryPanel();
@@ -2438,7 +2791,7 @@
     const last = draft.pts[draft.pts.length - 1];
     const zoom = state.view ? state.view.zoom : 1;
     const step = Math.max(1.5, 2.5 / zoom);
-    if (Math.hypot(world.x - last[0], world.y - last[1]) < step) return;
+    if (last && Math.hypot(world.x - last[0], world.y - last[1]) < step) return;
     draft.pts.push([clamp(world.x, 0, doc.w - 1), clamp(world.y, 0, doc.h - 1)]);
     drawScene();
   }
@@ -2462,6 +2815,26 @@
       return;
     }
     let pts = draft.pts;
+    if (draft.provinceOf != null) {
+      const country = selectedCountry();
+      if (!country || country.id !== draft.provinceOf) return;
+      pts = Countries.simplifyClosed(pts, 0.5);
+      if (pts.length > 3 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1) pts.pop();
+      pts = pts.map(([x, y]) => [+x.toFixed(1), +y.toFixed(1)]);
+      if (!Countries.fitsProvince(country, pts)) {
+        state.countryDraw = draft;
+        el.provinceHint.textContent = T('Контур должен лежать внутри страны, без пересечений. Backspace убирает последнюю точку.');
+      } else {
+        const provinces = country.provinces ||= [];
+        state.provinceIndex = provinces.length;
+        provinces.push({ name: '', pts });
+        country.source = 'hand';
+        commitCountries(draft.before, countryBoundsOf(country));
+        el.provinceName.focus();
+      }
+      drawScene();
+      return;
+    }
     if (pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 6) {
       pts = pts.slice(0, -1);
     }
@@ -2529,6 +2902,7 @@
     if (!state.countryDraw) return false;
     state.countryDraw = null;
     state.countryDrawing = false;
+    syncCountryPanel();
     drawScene();
     return true;
   }
@@ -2609,6 +2983,7 @@
       startX: world.x,
       startY: world.y,
       parts0: (country.parts || []).map((pts) => pts.map((p) => [p[0], p[1]])),
+      provinces0: (country.provinces || []).map(p => p.pts.map(point => point.slice())),
       before: cloneCountries(countryList(doc)),
       moved: false,
       rect: countryBoundsOf(country)
@@ -2648,6 +3023,9 @@
       }
       dx = clamp(dx, -minX, doc.w - 1 - maxX);
       dy = clamp(dy, -minY, doc.h - 1 - maxY);
+      drag.provinces0.forEach((pts, i) => {
+        country.provinces[i].pts = pts.map(([x, y]) => [+(x + dx).toFixed(1), +(y + dy).toFixed(1)]);
+      });
       for (let pi = 0; pi < drag.parts0.length; pi++) {
         const part = drag.parts0[pi];
         for (let i = 0; i < part.length; i++) {
@@ -2800,6 +3178,8 @@
     el.countryCount.textContent = `${list.length} ${plural(list.length, 'страна', 'страны', 'стран')}`;
     const country = selectedCountry();
     const has = !!country;
+    el.countryBlock.classList.toggle('has-country', has);
+    syncProvincePanel(country);
     if (el.countryDelete) el.countryDelete.disabled = !has;
     if (el.countryName) {
       el.countryName.disabled = !has;
@@ -2862,12 +3242,50 @@
     const country = selectedCountry();
     if (country) {
       out.selected = { parts: country.parts, color: country.color, node: state.countryNodeSel };
+      out.province = country.provinces?.[state.provinceIndex]?.pts;
     }
     return out.draft || out.selected ? out : null;
   }
 
   /** Панель «Страны»: имя, цвет, толщина, пунктир, удаление. */
+  function syncProvincePanel(country) {
+    const provinces = country?.provinces || [];
+    const selected = provinces[state.provinceIndex];
+    const drawing = state.countryDraw?.provinceOf != null;
+    el.provinceList.replaceChildren(...provinces.map((p, i) =>
+      new Option(p.name || T('Провинция {n}', { n: i + 1 }), String(i))));
+    el.provinceList.selectedIndex = selected ? state.provinceIndex : -1;
+    el.provinceList.hidden = !provinces.length;
+    el.provinceList.disabled = drawing;
+    el.provinceCreate.disabled = drawing;
+    el.provinceNameField.hidden = !selected || drawing;
+    if (document.activeElement !== el.provinceName) el.provinceName.value = selected?.name || '';
+    el.provinceHint.textContent = drawing ? T('Обведите провинцию внутри страны. Enter — замкнуть, Esc — отменить.') : '';
+  }
+
   function bindCountryPanel() {
+    el.provinceCreate.onclick = () => {
+      const country = selectedCountry();
+      if (!country) return;
+      setTool('country');
+      selectCountry(country.id);
+      state.countryDraw = { provinceOf: country.id, pts: [], before: cloneCountries(countryList(state.doc)) };
+      syncCountryPanel();
+      drawScene();
+    };
+    el.provinceList.onchange = () => {
+      state.provinceIndex = el.provinceList.selectedIndex;
+      syncCountryPanel();
+      drawScene();
+    };
+    el.provinceName.onchange = () => {
+      const province = selectedCountry()?.provinces?.[state.provinceIndex];
+      const name = el.provinceName.value.trim();
+      if (!province || name === province.name) return;
+      const before = cloneCountries(countryList(state.doc));
+      province.name = name;
+      commitCountries(before, null);
+    };
     if (el.countryName) {
       el.countryName.addEventListener('change', () => setCountryName(el.countryName.value));
     }
@@ -2969,8 +3387,9 @@
           mask: doc.mask,
           w: doc.w,
           h: doc.h,
-          seed: doc.seed,
+          seed: terrainSeed(doc),
           tectonics: worldTectonics(doc),
+          tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
           plates: doc.world && doc.world.plates,
           hotspots: doc.world && doc.world.hotspots
         });
@@ -3882,8 +4301,10 @@
     return {
       landShare: state.gen.land / 100,
       worldType: state.gen.type,
-      clusters: state.gen.clusters,
+      clusters: Math.min(state.gen.clusters, state.gen.continents),
       continents: state.gen.continents,
+      continentsMode: 'total',
+      silhouette: selectedWorldSilhouette(),
       plates: state.gen.plates,
       islands: state.layers.islands ? state.gen.islands / 100 : 0,
       islandFragment: state.gen.islandFragment / 100,
@@ -3918,6 +4339,11 @@
   function worldFromEvent(e) {
     const rect = el.canvas.getBoundingClientRect();
     return state.view.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+  }
+
+  function rulerDistanceKm(a, b, doc = state.doc) {
+    if (!a || !b || !doc) return 0;
+    return Math.hypot(b.x - a.x, b.y - a.y) * worldWidthKm(doc) / Math.max(1, doc.w);
   }
 
   function cityHelp(key) {
@@ -4033,6 +4459,18 @@
     state.redo.length = 0;
     setDirty(true);
     updateMeta();
+  }
+
+  function formatDistance(km) {
+    if (km < 1) return `${Math.round(km * 1000).toLocaleString('ru-RU')} ${T('м')}`;
+    const digits = km < 100 ? 1 : 0;
+    return `${km.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${T('км')}`;
+  }
+
+  function rulerViewState() {
+    const r = state.ruler;
+    if (!r || !r.a || !r.b) return null;
+    return { a: r.a, b: r.b, label: formatDistance(rulerDistanceKm(r.a, r.b)), done: !!r.done };
   }
 
   function trackPointer(e) {
@@ -4208,6 +4646,11 @@
   }
 
   function startPaint(world, mode, pressure) {
+    const work = activeProjectRegion();
+    if (work) {
+      const radius = Math.min(activeBrush().size / 2, (work.x1 - work.x0) / 2, (work.y1 - work.y0) / 2);
+      world = { x: clamp(world.x, work.x0 + radius, work.x1 - radius), y: clamp(world.y, work.y0 + radius, work.y1 - radius) };
+    }
     state.drawing = true;
     state.drawingMode = mode;
     state.strokeBefore = state.doc.beginStroke ? state.doc.beginStroke() : state.doc.mask.slice();
@@ -4218,6 +4661,11 @@
 
   function paintTo(world, pressure) {
     const opts = brushOpts(state.drawingMode);
+    const work = activeProjectRegion();
+    if (work) {
+      const radius = Math.min(opts.size / 2, (work.x1 - work.x0) / 2, (work.y1 - work.y0) / 2);
+      world = { x: clamp(world.x, work.x0 + radius, work.x1 - radius), y: clamp(world.y, work.y0 + radius, work.y1 - radius) };
+    }
     opts.pressure = pressure == null ? 1 : pressure;
     const from = state.lastWorld || world;
     const rect = state.doc.paintSegment(from.x, from.y, world.x, world.y, opts);
@@ -4248,12 +4696,14 @@
     const has = !!state.region;
     el.regionInfo.textContent = has
       ? T('Выделено {p}% листа', { p: regionPercent().toFixed(1) })
-      : T('Обведите материк по кромке — суша внутри выделится');
+      : T('Обведите область карты');
+    if (el.regionLand) el.regionLand.disabled = !has;
     if (el.regionWater) el.regionWater.disabled = !has;
     if (el.regionClear) el.regionClear.disabled = !has;
   }
 
   function bindRegionPanel() {
+    if (el.regionLand) el.regionLand.addEventListener('click', () => fillRegionWithLand());
     if (el.regionWater) el.regionWater.addEventListener('click', () => fillRegionWithWater());
     if (el.regionClear) el.regionClear.addEventListener('click', () => cancelRegion());
   }
@@ -4499,13 +4949,78 @@
     drawScene();
   }
 
+  /** Заполнить лассо сушей, сохранив мягкий край контура и одну отмену. */
+  function fillRegionWithLand() {
+    const doc = state.doc;
+    const region = state.region;
+    if (!doc || !region || !Region) return;
+    const rect = Region.bboxOf(region.pts, doc.w, doc.h);
+    if (!rect) return;
+    const cov = Region.coverage(region.pts, rect);
+    const before = extractRect(doc.mask, rect, doc.w);
+    const rw = rect.x1 - rect.x0;
+    let changed = false;
+    for (let y = rect.y0; y < rect.y1; y++) {
+      const row = y * doc.w + rect.x0;
+      const src = (y - rect.y0) * rw;
+      for (let x = 0; x < rw; x++) {
+        const value = cov[src + x];
+        if (value > doc.mask[row + x]) {
+          doc.mask[row + x] = value;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return;
+    const after = extractRect(doc.mask, rect, doc.w);
+    state.undo.push({ type: 'mask', rect, before, after });
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo.length = 0;
+    state.regionSel = Region.pieceOf(doc.mask, doc.w, doc.h, region.pts);
+    markHydroStale();
+    if (state.view) state.view.clearScratch();
+    requestFlush(rect);
+    setDirty(true);
+    syncRegionPanel();
+    updateMeta();
+    updateHint();
+    drawScene();
+  }
+
   // --------------------------------------------------------------- события
 
   function onPointerDown(e) {
     trackPointer(e);
+    if (state.climatePanel && $('biome-edit').open && e.button === 0 && !state.spaceDown) {
+      if (biomeStroke) return;
+      const point = worldFromEvent(e), doc = state.doc, mode = $('biome-mode').value;
+      if (point.x < 0 || point.y < 0 || point.x >= doc.w || point.y >= doc.h) return;
+      if (mode === 'pick') {
+        const id = doc.atlasBiomeAt(point.x, point.y);
+        if (id >= 0 && doc.mask[Math.floor(point.y)*doc.w+Math.floor(point.x)] >= 128) {
+          $('biome-choice').value = String(id);
+          $('biome-choice').onchange();
+          $('biome-mode').value = 'paint';
+        }
+      } else {
+        biomeStroke = { doc, pointer: e.pointerId, last: point, before: new Map(),
+          value: mode === 'restore' ? undefined : Number($('biome-choice').value),
+          radius: Number($('biome-diameter').value)/2 };
+        try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        paintBiomeSegment(point);
+      }
+      e.preventDefault();
+      return;
+    }
+    if (state.tectonicsOverview && e.button === 0 && !state.spaceDown) {
+      if (state.geoForm === 'new' && $('geo-history').open) pickGeologicPoint(worldFromEvent(e));
+      else inspectGeology(worldFromEvent(e));
+      e.preventDefault();
+      return;
+    }
     // В проекте-чанках доступны только кисти суши/воды и перемещение.
     const canPaint = state.tool === 'land' || state.tool === 'water' || state.tool === 'lake';
-    if (state.chunkProject && e.button === 0 && !canPaint && state.tool !== 'pan' && !state.spaceDown) return;
+    if (state.chunkProject && e.button === 0 && !canPaint && !['pan', 'forest'].includes(state.tool) && !state.spaceDown) return;
     if (e.button === 1 || (e.button === 2 && state.controls && state.controls.rightPan) ||
       state.tool === 'pan' || state.spaceDown) {
       state.panning = true;
@@ -4521,6 +5036,15 @@
 
     const world = worldFromEvent(e);
     const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.08, 1) : 1;
+
+    if (state.tool === 'ruler') {
+      if (!state.ruler || state.ruler.done) state.ruler = { a: world, b: world, done: false };
+      else state.ruler = { ...state.ruler, b: world, done: true };
+      updateHint();
+      drawScene();
+      e.preventDefault();
+      return;
+    }
 
     // Редактор плит перехватывает левую кнопку: клик по ядру — выбор и
     // перетаскивание, по концу стрелки — скорость. Пустой клик снимает выбор,
@@ -4563,6 +5087,11 @@
       }
     }
 
+    if (state.tool === 'forest' && !state.plateEdit && !state.climatePanel) {
+      forestEditor.down(world);
+      try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+      e.preventDefault(); return;
+    }
     if (state.tool === 'city') {
       if (!state.climatePanel) previewCity(world);
       e.preventDefault();
@@ -4594,13 +5123,20 @@
       // выбирает её и тянет: иначе готовую границу нечем поправить.
       if (state.countryDraw) {
         if (countryNearFirst(world)) finishCountryDraw();
-        else appendCountryPoint(world);
+        else {
+          appendCountryPoint(world);
+          state.countryDrawing = true;
+        }
       } else {
         const hit = countryHitAt(world);
         if (hit) {
           selectCountry(hit.country.id);
+          state.provinceIndex = (hit.country.provinces || []).findIndex(p =>
+            Countries.pointIn({ parts: [p.pts] }, world.x, world.y));
+          syncProvincePanel(hit.country);
           beginCountryDrag(world, hit);
         } else {
+          if (state.countrySel != null) selectCountry(null);
           startCountryDraw(world);
         }
       }
@@ -4749,6 +5285,11 @@
         return;
       }
       const index = held ? -1 : stampIndexAt(world);
+      const forest = index < 0 && !held && !hit && forestEditor?.hit(world);
+      if (forest) {
+        setTool('forest'); forestEditor.open(forest);
+        e.preventDefault(); return;
+      }
       const city = index < 0 && !held && state.doc.cities?.findLast(c => window.AF.CityPreview.contains(c, world));
       if (city) {
         state.citySel = city.id;
@@ -4862,12 +5403,27 @@
 
   function onPointerMove(e) {
     trackPointer(e);
+    if (biomeStroke && biomeStroke.pointer === e.pointerId) {
+      paintBiomeSegment(worldFromEvent(e));
+      return;
+    }
+
+    if (!state.panning && forestEditor?.drawing) {
+      forestEditor.move(worldFromEvent(e)); e.preventDefault(); return;
+    }
 
     if (state.panning) {
       const dx = e.clientX - state.panStart.x;
       const dy = e.clientY - state.panStart.y;
       state.panStart = { x: e.clientX, y: e.clientY };
       state.view.panBy(dx, dy);
+      drawScene();
+      return;
+    }
+
+    if (state.tool === 'ruler' && state.ruler && !state.ruler.done) {
+      state.ruler.b = worldFromEvent(e);
+      updateHint();
       drawScene();
       return;
     }
@@ -5013,6 +5569,14 @@
   }
 
   function onPointerUp(e) {
+    if (biomeStroke && biomeStroke.pointer === e.pointerId) {
+      if (e.type === 'pointerup') paintBiomeSegment(worldFromEvent(e));
+      finishBiomeStroke();
+      return;
+    }
+    if (!state.panning && forestEditor?.drawing) {
+      forestEditor.up(worldFromEvent(e)); e.preventDefault(); return;
+    }
     if (state.equatorDrag) {
       state.equatorDrag = false;
       readClimateSliders();
@@ -5024,6 +5588,7 @@
     if (state.panning) {
       state.panning = false;
       el.stage.classList.remove('panning');
+      rememberProjectRegionCamera();
       drawScene();
       return;
     }
@@ -5155,11 +5720,13 @@
     if (!e.shiftKey) {
       const factor = C ? C.zoomFactor(e.deltaY, controls) : Math.exp(-e.deltaY * 0.0016);
       state.view.zoomAt(state.pointer.x, state.pointer.y, factor);
+      rememberProjectRegionCamera();
       drawScene();
       updateZoomLabel();
       return;
     }
     state.view.panBy(-e.deltaX, -e.deltaY);
+    rememberProjectRegionCamera();
     drawScene();
   }
 
@@ -5875,7 +6442,15 @@
   }
 
   function mapAssetRels() {
-    return new Set([...state.stamps.map(s => s.rel), ...cityAssetRels()]);
+    return new Set([...state.stamps.map(s => s.rel), ...cityAssetRels(), ...forestAssetRels(), ...volcanoAssetRels()]);
+  }
+
+  function volcanoAssetRels() {
+    return Object.values(state.doc?.volcanoAssets || {});
+  }
+
+  function forestAssetRels() {
+    return [...new Set((state.doc?.forests || []).flatMap(f => f.species.map(s => s.rel)))];
   }
 
   function pinMapAssets() {
@@ -5892,6 +6467,7 @@
       pending = assetImages.get(item.rel).catch(() => null).then(entry => {
         if (entry) {
           cityArtRequests.delete(item);
+          if (volcanoAssetRels().some(rel => assetByRel(rel)?.rel === item.rel)) state.view?.resetTiles();
           if (!cityArtFrame) cityArtFrame = requestAnimationFrame(() => {
             cityArtFrame = 0;
             drawScene();
@@ -6168,6 +6744,11 @@
 
   function selectAsset(item, closeBrowserAfter) {
     if (!item) return;
+    if (state.tool === 'forest' && !cityPicker) {
+      ensureAssetImage(item).then(() => { if (state.tool === 'forest') forestEditor.addAsset(item); drawScene(); });
+      if (closeBrowserAfter) closeBrowser();
+      return;
+    }
     if (cityPicker) {
       const selection = cityPicker;
       selection.pending = item;
@@ -6316,6 +6897,10 @@
       loadAssetInfo().then(() => refreshAssetUI()).catch(() => {});
     }
     if (state.selectedAsset) ensureAssetImage(state.selectedAsset);
+    if (volcanoAssetRels().length) {
+      state.view?.resetTiles();
+      drawScene();
+    }
     if (cityAssetRels().length || $('city-editor').open) {
       drawScene();
       $('city-editor').dispatchEvent(new Event('city-art-ready'));
@@ -7166,6 +7751,20 @@
     for (const plan of plans) {
       if (plan.houseAssets?.includes(item.rel)) plan.houseAssets = plan.houseAssets.map(rel => rel === item.rel ? nextRel : rel);
     }
+    const forests = new Set(state.doc?.forests || []);
+    for (const entry of [...state.undo, ...state.redo]) if (entry.type === 'forest') {
+      if (entry.before) forests.add(entry.before);
+      if (entry.after) forests.add(entry.after);
+    }
+    for (const forest of forests) forest.species = forest.species.map(s => s.rel === item.rel ? { ...s, rel: nextRel } : s);
+    forestEditor?.renameRel(item.rel, nextRel);
+    for (const [source, rel] of Object.entries(state.doc?.volcanoAssets || {})) {
+      if (rel === item.rel) state.doc.volcanoAssets[source] = nextRel;
+    }
+    for (const entry of [...state.undo, ...state.redo]) if (entry.type === 'volcano-asset') {
+      if (entry.before === item.rel) entry.before = nextRel;
+      if (entry.after === item.rel) entry.after = nextRel;
+    }
     pinMapAssets();
     await loadFavorites();
     await loadAssets();
@@ -7175,11 +7774,13 @@
   }
 
   async function deleteAssetUI(item) {
-    const used = state.stamps.filter(s => s.rel === item.rel).length + cityAssetRels().filter(rel => rel === item.rel).length;
+    const used = state.stamps.filter(s => s.rel === item.rel).length + cityAssetRels().filter(rel => rel === item.rel).length +
+      (state.doc?.forests || []).filter(f => f.species.some(s => s.rel === item.rel)).length +
+      volcanoAssetRels().filter(rel => rel === item.rel).length;
     const message = used
       ? T('Удалить «{name}» в корзину? В этой карте он стоит {n} раз(а) и станет пропавшим.', { name: item.name, n: used })
       : T('Удалить «{name}» в корзину?', { name: item.name });
-    if (!confirm(message)) return;
+    if (!await appConfirm(message)) return;
     const res = await window.api.deleteAsset(item.rel);
     if (!res || !res.ok) {
       alert((res && res.error) || T('Не удалось удалить символ'));
@@ -7450,7 +8051,7 @@
 
   async function deleteLibraryTexture(item) {
     if (!item) return;
-    if (!window.confirm(T('Удалить «{name}» из библиотеки? Текущая карта сохранит свою копию текстуры.', { name: item.name }))) return;
+    if (!await appConfirm(T('Удалить «{name}» из библиотеки? Текущая карта сохранит свою копию текстуры.', { name: item.name }))) return;
     try {
       await window.api.deleteTexture(item.id);
       if (state.textures.land && state.textures.land.libraryId === item.id) state.textures.land.libraryId = null;
@@ -8697,6 +9298,7 @@
     const simple = state.ui.mode === 'simple';
     document.body.classList.toggle('simple-mode', simple);
     if (!simple) return;
+    if (state.systemsOpen) setToolsOpen(null);
     // если человек был в «продвинутом» редакторе — выходим в обычную кисть
     if (state.plateEdit) closePlateEditor();
     if (state.climatePanel) closeClimatePanel();
@@ -9115,7 +9717,7 @@
 
   async function resetAllPrefsFromUi() {
     if (!window.AF.Prefs) return;
-    if (!window.confirm(T('Вернуть к умолчаниям все настройки программы? Карты, шрифты, текстуры и библиотека символов не пострадают.'))) return;
+    if (!await appConfirm(T('Вернуть к умолчаниям все настройки программы? Карты, шрифты, текстуры и библиотека символов не пострадают.'))) return;
     const res = await window.AF.Prefs.resetAll();
     if (!res.ok) {
       prefsStatus(T('Не удалось сбросить: {error}', { error: res.error || '?' }));
@@ -9137,7 +9739,7 @@
 
   async function importPrefsFromUi() {
     if (!window.AF.Prefs) return;
-    if (!window.confirm(T('Заменить настройки программы файлом? Текущие сначала сохранятся в резервную копию.'))) return;
+    if (!await appConfirm(T('Заменить настройки программы файлом? Текущие сначала сохранятся в резервную копию.'))) return;
     const res = await window.AF.Prefs.importFile();
     if (!res.ok) {
       if (!res.canceled) prefsStatus(T('Импорт не удался: {error}', { error: res.error || '?' }));
@@ -9583,12 +10185,22 @@
     // Экватор — подсказка редактора мира (пунктир на карте).
     push('base', 'equator', T('Экватор'), hasClimate && v.equator !== false, { disabled: !hasClimate });
 
+    const hasPlates = !!(state.doc?.world?.plates?.length);
+    if (hasPlates && !state.chunkProject) {
+      push('base', 'volcanoes', T('Вулканический рельеф'), v.volcanoes !== false);
+      push('base', 'submarineVolcanoes', T('Подводные вулканы'), v.submarineVolcanoes === true);
+    }
+    push('plates', '', T('Границы плит'), hasPlates && state.showPlates, { disabled: !hasPlates });
+
     const m = state.doc && state.doc.mountains;
     const hasMountains = !!(m && m.triangles && m.triangles.length);
     push('mountains', '', T('Горы (значки)'), hasMountains && m.visible !== false, {
       disabled: !hasMountains,
       count: hasMountains ? m.triangles.length : ''
     });
+    if (hasMountains && !state.chunkProject) {
+      push('base', 'reliefMountains', T('Рельефные горы'), v.reliefMountains === true, { sub: true, disabled: m.visible === false });
+    }
 
     push('symbols', '', T('Символы'), v.symbols, { count: state.stamps.length || '' });
     if (v.symbols) {
@@ -9654,6 +10266,8 @@
       applyBaseVisibility();
     } else if (kind === 'mountains') {
       toggleMountains();
+    } else if (kind === 'plates') {
+      togglePlates();
     } else if (kind === 'symbols') {
       v.symbols = !v.symbols;
       applySymbolVisibility();
@@ -9677,6 +10291,7 @@
       state.doc.setVisibility(state.visibility);
       if (state.doc.mountains) state.doc.mountains.visible = true;
     }
+    if (state.doc?.world?.plates?.length) state.showPlates = true;
     syncMountainsToggle();
     if (state.view) {
       state.view.resetTiles();
@@ -10208,6 +10823,64 @@
 
   // ------------------------------------------------------ выход из программы
 
+  // Все обычные сообщения renderer проходят через одно окно в теме Stilus.
+  // Очередь важна: несколько ошибок загрузки могут прийти почти одновременно.
+  const messageQueue = [];
+  let messageActive = null;
+  const nativeConfirm = window.confirm;
+
+  function messageLooksDangerous(text) {
+    return /удал|потер|нельзя отменить|необрат|вернуть к умолчаниям|заменить настройки/i.test(String(text));
+  }
+
+  function showNextMessage() {
+    if (messageActive || !messageQueue.length || !el.messageDialog) return;
+    messageActive = messageQueue.shift();
+    const item = messageActive;
+    const danger = item.danger ?? messageLooksDangerous(item.text);
+    el.messageTitle.textContent = item.title || T(item.confirm ? 'Подтвердите действие' : (/не удалось|ошиб/i.test(item.text) ? 'Ошибка' : 'Сообщение'));
+    el.messageText.textContent = String(item.text || '');
+    el.messageIcon.classList.toggle('danger', !!danger);
+    el.messageCancel.hidden = !item.confirm;
+    const deleteAction = /^\s*удал/i.test(String(item.text));
+    el.messageOk.textContent = item.okLabel || T(item.confirm ? (deleteAction ? 'Удалить' : 'Продолжить') : 'Понятно');
+    el.messageOk.classList.toggle('btn-accent', !danger);
+    el.messageOk.classList.toggle('btn-danger', !!danger);
+    el.messageDialog.hidden = false;
+    el.messageOk.focus();
+  }
+
+  function closeMessageDialog(result) {
+    if (!messageActive) return;
+    const item = messageActive;
+    messageActive = null;
+    el.messageDialog.hidden = true;
+    item.resolve(!!result);
+    showNextMessage();
+  }
+
+  function appMessage(text, options = {}) {
+    return new Promise((resolve) => {
+      messageQueue.push({ text, ...options, resolve });
+      showNextMessage();
+    });
+  }
+
+  function appAlert(text, options = {}) {
+    return appMessage(text, { ...options, confirm: false });
+  }
+
+  function appConfirm(text, options = {}) {
+    // Старые Electron-сценарии подменяют window.confirm, чтобы автоматически
+    // принимать решения. В приложении остаётся нативная функция и сюда не зовётся.
+    if (window.confirm !== nativeConfirm) return Promise.resolve(!!window.confirm(text));
+    return appMessage(text, { ...options, confirm: true });
+  }
+
+  // Существующие информационные ветки остаются простыми, но больше не зовут
+  // белое браузерное окно. Подтверждения ниже переведены на await отдельно.
+  window.alert = (text) => { appAlert(text); };
+
   function openExitPrompt() {
     if (state.exitPromptOpen) return;
     if (state.settingsOpen) closeSettings();
@@ -10251,6 +10924,8 @@
   }
 
   const TOOL_NAMES = {
+    none: 'Выберите инструмент',
+    forest: 'Лес',
     land: 'Кисть суши',
     water: 'Кисть воды',
     river: 'Река',
@@ -10262,12 +10937,15 @@
     lasso: 'Лассо',
     stamp: 'Символ',
     text: 'Надпись',
+    ruler: 'Линейка',
     city: 'Город',
     select: 'Правка',
     pan: 'Перемещение'
   };
   // подсказка живёт в статусбаре: одно место вместо плашки поверх карты
   const TOOL_HINTS = {
+    none: 'Выберите инструмент',
+    forest: 'Обведите участок или щёлкните по существующему лесу.',
     land: 'ЛКМ — суша · E — вода · Пробел — сдвиг · Колесо — зум',
     water: 'ЛКМ — вода убирает сушу · B — суша · Пробел — сдвиг',
     river: 'Клики — точки · Enter — готово · протяжка — провести сразу · [ ] — ширина',
@@ -10277,6 +10955,7 @@
     marsh: 'Клики/протяжка — контур · замкнуть: у первой точки, двойной клик или Enter · Backspace — убрать точку · V — выбрать, двойной клик по кромке — узел',
     country: 'Зажмите и ведите по кромке — страна замкнётся у начала · клики тоже работают · берег обхватывается сам · толщина/шероховатость/сглаживание справа · V у кромки — выбрать и тянуть',
     text: 'ЛКМ — поставить надпись · текст справа · V — двигать · Del — удалить',
+    ruler: 'Первый клик — начало · второй — конец · Esc — очистить',
     city: 'Щёлкните по суше, чтобы разместить город.',
     pan: 'ЛКМ — сдвиг · Колесо — зум · 0 — вписать карту'
   };
@@ -10284,10 +10963,12 @@
   function updateHint() {
     let hint;
     const plates = state.doc && state.doc.world && state.doc.world.plates;
-    if (state.chunkProject) {
+    if (state.chunkProject && state.tool !== 'forest') {
       hint = T('Проект-чанки (бета): ЛКМ — кисть · Пробел — сдвиг · колесо — зум · Ctrl+S — сохранить');
     } else if (state.plateEdit) {
       hint = T('Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит');
+    } else if (state.tectonicsOverview) {
+      hint = T('Обзор тектоники');
     } else if (state.showPlates && plates && plates.length) {
       hint = T('Плиты: {n} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка', { n: plates.length });
     } else if (state.tool === 'lasso') {
@@ -10300,6 +10981,11 @@
       } else {
         hint = T('Обведите материк лассо: зажмите ЛКМ и ведите по кромке, отпустите — замкнётся');
       }
+    } else if (state.tool === 'ruler' && state.ruler) {
+      hint = T('{distance} · {action}', {
+        distance: formatDistance(rulerDistanceKm(state.ruler.a, state.ruler.b)),
+        action: state.ruler.done ? T('клик — новое измерение · Esc — очистить') : T('второй клик — зафиксировать · Esc — очистить')
+      });
     } else if (state.tool === 'stamp') {
       hint = !state.selectedAsset
         ? T('Выберите символ в панели справа')
@@ -10363,6 +11049,7 @@
     marsh: 'marsh-block',
     country: 'country-block',
     city: 'city-block',
+    forest: 'forest-block',
     citySelection: 'city-selection-block',
     region: 'region-block',
     labels: 'label-block',
@@ -10379,6 +11066,7 @@
     marsh: ['marsh'],
     country: ['country'],
     city: ['city'],
+    forest: ['forest', 'assets', 'layers'],
     lasso: ['region'],
     stamp: ['assets', 'layers'],
     text: ['labels', 'layers'],
@@ -10389,7 +11077,7 @@
   function syncPanelModes() {
     // В редакторе плит правая панель показывает только плиты: иначе
     // кисти, вода и символы отвлекают от того, что сейчас меняется.
-    const keys = new Set(state.plateEdit
+    const keys = new Set((state.plateEdit || state.tectonicsOverview)
       ? ['plates']
       : (state.climatePanel ? ['climate'] : (PANEL_BY_TOOL[state.tool] || [])));
     if (!state.plateEdit && state.tool === 'select') {
@@ -10404,20 +11092,49 @@
     }
   }
 
-  function setToolsOpen(open) {
-    state.toolsOpen = !!open;
+  function positionToolsDrawer() {
+    if (!state.toolsOpen && !state.systemsOpen) return;
+    const drawer = state.systemsOpen ? el.systemsDrawer : el.toolsDrawer;
+    const toggle = state.systemsOpen ? el.systemsToggle : el.toolsToggle;
+    const workspace = drawer.parentElement;
+    const bounds = workspace.getBoundingClientRect();
+    const scale = bounds.width / workspace.offsetWidth || 1;
+    const panelScale = Number(getComputedStyle(workspace).getPropertyValue('--panel-scale')) || 1;
+    const buttonLeft = (toggle.getBoundingClientRect().left - bounds.left) / scale;
+    const maxLeft = workspace.clientWidth - drawer.offsetWidth * panelScale - 8;
+    drawer.style.setProperty('--tools-left', `${Math.max(8, Math.min(buttonLeft, maxLeft)) / panelScale}px`);
+  }
+
+  function resizePanels() {
+    const scale = Math.max(0.8, Math.min(1.6, window.innerWidth / 1366));
+    document.querySelector('.workspace').style.setProperty('--panel-scale', String(scale));
+    positionToolsDrawer();
+  }
+
+  function setToolsOpen(panel) {
+    state.toolsOpen = panel === 'map';
+    state.systemsOpen = panel === 'systems';
     el.side.classList.toggle('tools-open', state.toolsOpen);
-    el.toolsToggle.setAttribute('aria-expanded', String(state.toolsOpen));
-    el.toolsDrawer.setAttribute('aria-hidden', String(!state.toolsOpen));
-    el.toolsToggle.title = state.toolsOpen ? T('Скрыть инструменты') : T('Инструменты');
+    for (const [toggle, drawer, open] of [
+      [el.toolsToggle, el.toolsDrawer, state.toolsOpen],
+      [el.systemsToggle, el.systemsDrawer, state.systemsOpen]
+    ]) {
+      drawer.classList.toggle('open', open);
+      drawer.inert = !open;
+      drawer.setAttribute('aria-hidden', String(!open));
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+    positionToolsDrawer();
     if (!state.toolsOpen) {
       setWaterFlyout(false);
       setLandFlyout(false);
       setStampFlyout(false);
+      setUtilityFlyout(false);
     }
   }
 
   function setWaterFlyout(open) {
+    if (open) closeOtherToolFlyouts('water');
     state.waterFlyoutOpen = !!open;
     el.waterFlyout.classList.toggle('open', state.waterFlyoutOpen);
     el.waterTool.setAttribute('aria-expanded', String(state.waterFlyoutOpen));
@@ -10427,6 +11144,7 @@
 
   /** Вылет «Суши»: внутри кисть высоты — как у «Воды» река/озеро/болото. */
   function setLandFlyout(open) {
+    if (open) closeOtherToolFlyouts('land');
     state.landFlyoutOpen = !!open;
     if (!el.landFlyout || !el.landTool) return;
     el.landFlyout.classList.toggle('open', state.landFlyoutOpen);
@@ -10436,7 +11154,33 @@
   }
 
   function setStampFlyout(open) {
+    if (open) closeOtherToolFlyouts('stamp');
     setToolbarFlyout(el.stampTool, el.stampFlyout, open);
+  }
+
+  function setUtilityFlyout(open) {
+    if (open) closeOtherToolFlyouts('utility');
+    setToolbarFlyout(el.utilityTool, el.utilityFlyout, open);
+  }
+
+  /** В ящике одновременно открыт только один список инструментов. */
+  function closeOtherToolFlyouts(except) {
+    if (except !== 'water') setWaterFlyout(false);
+    if (except !== 'land') setLandFlyout(false);
+    if (except !== 'stamp') setStampFlyout(false);
+    if (except !== 'utility') setUtilityFlyout(false);
+  }
+
+  /** Группа — не инструмент: перед выбором подпункта активный инструмент снимается. */
+  function toggleToolGroup(kind) {
+    const flyout = kind === 'water' ? el.waterFlyout : kind === 'land' ? el.landFlyout :
+      kind === 'stamp' ? el.stampFlyout : el.utilityFlyout;
+    const open = !flyout.classList.contains('open');
+    if (open && !state.chunkProject) setTool('none');
+    if (kind === 'water') setWaterFlyout(open);
+    else if (kind === 'land') setLandFlyout(open);
+    else if (kind === 'stamp') setStampFlyout(open);
+    else setUtilityFlyout(open);
   }
 
   function setToolbarFlyout(button, flyout, open) {
@@ -10447,15 +11191,19 @@
 
   function setTool(tool) {
     // В проекте-чанках работают только кисти суши/воды и перемещение.
-    if (state.chunkProject && !['pan', 'land', 'water', 'lake'].includes(tool)) return;
+    if (state.chunkProject && !['pan', 'land', 'water', 'lake', 'forest'].includes(tool)) return;
+    if (state.tool === 'forest' && tool !== 'forest') forestEditor?.cancel();
     if (tool !== 'stamp') state.pendingStamp = null;
     if (tool !== 'river-erase') state.riverErase = null;
     if (tool !== 'river') state.waterDraw = null;
+    if (tool !== 'ruler') state.ruler = null;
     if (state.tool === 'city' && tool !== 'city') clearCityPreview();
     if (tool !== 'select') state.citySel = null;
     state.tool = tool;
+    if (tool === 'forest') forestEditor?.sync();
     // панель «Климат» — как редактор плит: уход к инструменту её закрывает
     if (state.climatePanel) closeClimatePanel();
+    if (state.tectonicsOverview) closeTectonicsOverview();
     state.marquee = null;
     pruneSelection();
     // незаконченное лассо и само выделение не переживают смену инструмента
@@ -10479,7 +11227,9 @@
     // в остальных инструментах рамка мешала бы рисовать
     if (tool !== 'select' && tool !== 'text') state.labelSel = null;
     el.toolbarButtons.forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
-    el.stampTool.classList.toggle('active', ['stamp', 'city'].includes(tool));
+    el.stampTool.classList.toggle('active', ['stamp', 'forest', 'city'].includes(tool));
+    el.utilityTool.classList.toggle('active', ['pan', 'lasso', 'ruler'].includes(tool));
+    setUtilityFlyout(false);
     setStampFlyout(false);
     // «Вода» остаётся подсвеченной у инструментов её вылета.
     if (el.waterTool) {
@@ -10497,6 +11247,7 @@
     el.stage.classList.toggle('marsh-tool', tool === 'marsh');
     el.stage.classList.toggle('country-tool', tool === 'country');
     el.stage.classList.toggle('lasso-tool', tool === 'lasso');
+    el.stage.classList.toggle('ruler-tool', tool === 'ruler');
     el.stage.classList.toggle('city-tool', tool === 'city');
     el.statusTool.textContent = T(TOOL_NAMES[tool] || tool);
     if (tool !== 'select') {
@@ -10549,8 +11300,7 @@
   }
 
   /** Всё, что уходит в `.wmap` и в index.json проекта, без записи на диск. */
-  async function buildMapPayload() {
-    const doc = state.doc;
+  async function buildMapPayload(doc = state.doc, includeObjects = true) {
     const maskB64 = await window.api.deflate(doc.mask);
     return {
       app: 'stilus',
@@ -10571,6 +11321,8 @@
         }
       },
       mask: maskB64,
+      biomePaint: doc.biomePaint?.size ? Array.from(doc.biomePaint) : undefined,
+      customBiomes: doc.customBiomes?.size ? Array.from(doc.customBiomes) : undefined,
       world: doc.world
         ? {
             seed: doc.world.seed,
@@ -10588,9 +11340,12 @@
       // Горы — тоже данные: старые карты приходят без них и остаются пустыми.
       mountains: doc.mountains && Mountains ? Mountains.toJSON(doc.mountains) : null,
       // Страны — такие же данные: контуры в мировых координатах.
-      countries: Countries ? Countries.toJSON(doc.countries) : null,
-      cities: doc.cities || [],
-      stamps: state.stamps.map((s) => ({
+      countries: includeObjects && Countries ? Countries.toJSON(doc.countries) : null,
+      cities: includeObjects ? doc.cities || [] : [],
+      geologicEvents: includeObjects ? doc.geologicEvents || [] : [],
+      volcanoAssets: includeObjects && Object.keys(doc.volcanoAssets || {}).length ? doc.volcanoAssets : undefined,
+      forests: includeObjects ? Forests.readAll(doc.forests) : [],
+      stamps: (includeObjects ? state.stamps : []).map((s) => ({
         name: s.name,
         rel: s.rel,
         w: s.w || (s.img && s.img.width) || 0,
@@ -10603,14 +11358,14 @@
       })),
       // Слои: порядок в массиве — стопка снизу вверх. Надписи лежат в слоях
       // рядом с символами и переживают сохранение вместе с картой.
-      layers: state.mapLayers.map((l) => ({
+      layers: (includeObjects ? state.mapLayers : []).map((l) => ({
         id: l.id,
         name: l.name,
         visible: l.visible !== false,
         locked: l.locked === true,
         opacity: clamp(Number(l.opacity == null ? 1 : l.opacity), 0, 1)
       })),
-      labels: state.labels.map((l) => ({
+      labels: (includeObjects ? state.labels : []).map((l) => ({
         id: l.id,
         text: l.text,
         x: l.x,
@@ -10629,20 +11384,47 @@
     };
   }
 
+  /** Текст ошибки без обёртки Electron: «Error invoking remote method 'x': Error: …». */
+  function errText(err) {
+    const raw = (err && (err.message || String(err))) || '';
+    return raw
+      .replace(/^Error invoking remote method '[^']*':\s*/, '')
+      .replace(/^Error:\s*/, '');
+  }
+
   async function saveMap(saveAs) {
     const doc = state.doc;
     if (!doc) return false;
     if (state.chunkProject) return saveChunkProject();
     busy(T('Сохраняем…'));
-    const payload = await buildMapPayload();
-    const res = await window.api.saveMap({ json: JSON.stringify(payload), saveAs });
-    idle();
-    if (!res.ok) return false;
-    state.docName = res.name;
-    state.docNameAuto = false;
-    el.docName.textContent = res.name;
-    setDirty(false);
-    return true;
+    try {
+      const payload = await buildMapPayload();
+      const sketch = doc.world?.params?.sketch === true;
+      const res = await window.api.saveMap({ json: JSON.stringify(payload), saveAs, sketch, recoveryToken: state.recovery.token });
+      if (!res || !res.ok) {
+        // Отмена диалога выбора файла — не ошибка и не повод для сообщения.
+        if (res && res.canceled) return false;
+        if (res?.exists) {
+          alert(T('Выберите имя нового файла.'));
+          return false;
+        }
+        alert(T('Не удалось сохранить карту:') + ' ' + ((res && res.error) || ''));
+        return false;
+      }
+      state.docName = res.name;
+      state.recovery.token = null;
+      state.docNameAuto = false;
+      el.docName.textContent = res.name;
+      setDirty(false);
+      return true;
+    } catch (err) {
+      // Раньше сбой здесь оставлял «Сохраняем…» навсегда и молчал: сюда
+      // попадают нехватка памяти на строку JSON, сбой сжатия, обрыв IPC.
+      alert(T('Не удалось сохранить карту:') + ' ' + errText(err));
+      return false;
+    } finally {
+      idle();
+    }
   }
 
   /**
@@ -10653,12 +11435,10 @@
     const doc = state.doc;
     if (!doc || !doc.dirtyChunks) return false;
     const chunks = doc.dirtyChunks();
-    if (!chunks.length) {
-      setDirty(false);
-      return true;
-    }
     busy(T('Сохраняем чанки…'));
     try {
+      const meta = await window.api.updateProjectMeta({ forests: Forests.readAll(doc.forests), layers: state.mapLayers });
+      if (!meta?.ok) throw new Error(meta?.error || T('Не удалось сохранить леса'));
       const res = await window.api.saveChunks(chunks);
       idle();
       if (!res || !res.ok) {
@@ -10701,8 +11481,437 @@
     }
   }
 
+  function chunkWizardPreset(id) {
+    return WorldTypes[id] || WorldTypes.clusters || Object.values(WorldTypes)[0];
+  }
+
+  function chunkWorldDimensions() {
+    const w = Number(el.chunkWorldSize.value) || 32768;
+    const aspect = Math.max(1, Number(el.chunkWorldAspect.value) || 1);
+    const h = Math.max(1024, Math.round((w / aspect) / 256) * 256);
+    return { w, h, coarseW: w / 16, coarseH: h / 16 };
+  }
+
+  function chunkParamValues() {
+    const out = {};
+    for (const input of el.chunkParamInputs) out[input.dataset.chunkParam] = Number(input.value);
+    return out;
+  }
+
+  function syncChunkParamLabels() {
+    const presetId = el.chunkWorldType.value;
+    const clusterInput = el.chunkWizard.querySelector('[data-chunk-param="clusters"]');
+    const continents = Number(el.chunkWizard.querySelector('[data-chunk-param="continents"]').value);
+    clusterInput.disabled = presetId !== 'clusters';
+    clusterInput.max = Math.min(5, continents);
+    if (clusterInput.disabled) clusterInput.value = String(chunkWizardPreset(presetId).clusters);
+    for (const input of el.chunkParamInputs) {
+      const key = input.dataset.chunkParam;
+      const label = el.chunkWizard.querySelector(`[data-chunk-val="${key}"]`);
+      if (label) label.textContent = ['clusters', 'continents', 'plates'].includes(key) ? input.value : `${input.value}%`;
+    }
+    el.chunkTypeState.textContent = state.chunkPreview.modified ? T('изменённый') : T('пресет');
+  }
+
+  function invalidateChunkPreview(modified = true) {
+    state.chunkPreview.key = '';
+    state.chunkPreview.world = null;
+    if (modified) state.chunkPreview.modified = true;
+    el.chunkWizardCreate.disabled = true;
+    el.chunkPreviewFrame.classList.remove('ready');
+    el.chunkPreviewEmpty.textContent = T('Постройте превью перед созданием проекта');
+    syncChunkParamLabels();
+  }
+
+  function updateChunkWizard() {
+    if (!el.chunkWizard || el.chunkWizard.hidden) return;
+    const dims = chunkWorldDimensions();
+    const size = dims.w;
+    const land = Number(el.chunkWorldLand.value) || 22;
+    const islands = Number(el.chunkWorldIslands.value) || 0;
+    const coast = Number(el.chunkWorldCoast.value) || 0;
+    const chunks = Math.ceil(dims.w / 1024) * Math.ceil(dims.h / 1024);
+    const storedRatio = clamp(land / 100 + 0.18 + islands / 1000, 0.12, 0.82);
+    const middleMb = chunks * storedRatio * 1.333;
+    const lowMb = Math.max(8, middleMb * 0.72);
+    const highMb = middleMb * 1.32;
+    const time = size === 8192 ? T('около 20–60 секунд') : size === 16384 ? T('около 1–3 минут') : T('около 4–8 минут');
+    el.chunkLandValue.textContent = `${land}%`;
+    el.chunkIslandsValue.textContent = `${islands}%`;
+    el.chunkCoastValue.textContent = `${coast}%`;
+    const disk = lowMb >= 1024
+      ? `${(lowMb / 1024).toFixed(1)}–${(highMb / 1024).toFixed(1)} ГБ`
+      : `${Math.round(lowMb)}–${Math.round(highMb)} МБ`;
+    el.chunkWizardSummary.innerHTML =
+      `<div class="chunk-summary-item"><span>${escapeHtml(T('Чанков'))}</span><b>${chunks.toLocaleString()}</b></div>` +
+      `<div class="chunk-summary-item"><span>${escapeHtml(T('Место на диске'))}</span><b>${escapeHtml(disk)}</b></div>` +
+      `<div class="chunk-summary-item"><span>${escapeHtml(T('Ориентир по времени'))}</span><b>${escapeHtml(time)}</b></div>` +
+      `<p class="chunk-summary-note"><b>${dims.w.toLocaleString()} × ${dims.h.toLocaleString()} px</b> · ${escapeHtml(T('Оценка приблизительная: океанские миры занимают меньше, изрезанный берег — больше. Генерация использует два worker’а.'))}</p>`;
+  }
+
+  function openChunkWizard() {
+    if (!el.chunkWizard || state.generating) return;
+    el.chunkWorldType.textContent = '';
+    for (const [id, type] of Object.entries(WorldTypes)) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = T(type.label || id);
+      el.chunkWorldType.appendChild(option);
+    }
+    const type = WorldTypes[state.gen.type] ? state.gen.type : 'clusters';
+    el.chunkWorldType.value = type;
+    el.chunkWorldSeed.value = clampSeed(state.seed);
+    el.chunkWorldLand.value = clamp(Math.round(state.gen.land), 8, 60);
+    el.chunkWorldIslands.value = clamp(Math.round(state.gen.islands), 0, 100);
+    el.chunkWorldCoast.value = clamp(Math.round(state.gen.coast), 0, 100);
+    el.chunkWorldAspect.value = '1';
+    el.chunkWizard.hidden = false;
+    state.chunkPreview.modified = false;
+    applyChunkWizardType(false);
+    invalidateChunkPreview(false);
+    updateChunkWizard();
+  }
+
+  function closeChunkWizard() {
+    if (el.chunkWizard) el.chunkWizard.hidden = true;
+  }
+
+  function applyChunkWizardType(invalidate = true) {
+    const preset = chunkWizardPreset(el.chunkWorldType.value);
+    if (preset && Number.isFinite(preset.land)) el.chunkWorldLand.value = preset.land;
+    if (preset && Number.isFinite(preset.islandShare)) el.chunkWorldIslands.value = Math.round(preset.islandShare * 100);
+    const defaults = {
+      clusters: preset.clusters, continents: preset.continents, plates: state.gen.plates,
+      islandFragment: preset.islandFragment * 100, islandElongation: preset.islandElongation * 100,
+      massDecay: preset.massDecay * 100, mainSize: preset.mainSize * 100,
+      islandGain: preset.islandGain * 100, islandShare: (preset.referenceIslandShare ?? preset.islandShare) * 100,
+      islandSize: preset.islandSize * 100
+    };
+    for (const input of el.chunkParamInputs) {
+      if (input.dataset.chunkParam === 'clusters') input.max = 5;
+      input.value = Math.round(Number(defaults[input.dataset.chunkParam]) || Number(input.min));
+    }
+    state.chunkPreview.modified = false;
+    if (invalidate) invalidateChunkPreview(false);
+    syncChunkParamLabels();
+    updateChunkWizard();
+  }
+
+  function chunkWizardOptions() {
+    const dims = chunkWorldDimensions();
+    const seed = clampSeed(el.chunkWorldSeed.value);
+    const id = el.chunkWorldType.value;
+    const values = chunkParamValues();
+    const params = genParams();
+    params.worldType = id;
+    params.silhouette = chunkWizardPreset(id).silhouette;
+    params.landShare = clamp(Number(el.chunkWorldLand.value) / 100, 0.08, 0.6);
+    params.islands = clamp(Number(el.chunkWorldIslands.value) / 100, 0, 1);
+    params.coast = clamp(Number(el.chunkWorldCoast.value) / 100, 0, 1);
+    params.clusters = Math.min(values.continents, id === 'clusters' ? values.clusters : chunkWizardPreset(id).clusters);
+    params.continents = values.continents;
+    params.plates = values.plates;
+    params.islandFragment = values.islandFragment / 100;
+    params.islandElongation = values.islandElongation / 100;
+    params.profile = { massDecay: values.massDecay / 100, mainSize: values.mainSize / 100,
+      islandGain: values.islandGain / 100, islandShare: values.islandShare / 100, islandSize: values.islandSize / 100 };
+    const key = JSON.stringify({ dims, seed, params });
+    return { ...dims, seed, params, key };
+  }
+
+  function drawMaskPreview(canvas, world, maxW, maxH) {
+    const k = Math.min(maxW / world.w, maxH / world.h);
+    canvas.width = Math.max(1, Math.round(world.w * k));
+    canvas.height = Math.max(1, Math.round(world.h * k));
+    const ctx = canvas.getContext('2d');
+    const image = ctx.createImageData(canvas.width, canvas.height);
+    for (let y = 0; y < canvas.height; y++) {
+      const sy = Math.min(world.h - 1, Math.floor(y * world.h / canvas.height));
+      for (let x = 0; x < canvas.width; x++) {
+        const sx = Math.min(world.w - 1, Math.floor(x * world.w / canvas.width));
+        const land = world.mask[sy * world.w + sx] >= 128;
+        const i = (y * canvas.width + x) * 4;
+        image.data[i] = land ? 205 : 72; image.data[i + 1] = land ? 181 : 111;
+        image.data[i + 2] = land ? 126 : 125; image.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  function drawChunkPreview(world, dims) {
+    const canvas = el.chunkPreviewCanvas;
+    drawMaskPreview(canvas, world, 384, 180);
+    el.chunkPreviewFrame.classList.add('ready');
+    canvas.setAttribute('aria-label', `${dims.w} × ${dims.h}`);
+  }
+
+  function openWorldSketch() {
+    const doc = state.doc;
+    if (!state.hasMap || !doc?.mask || state.chunkProject || state.generating || el.worldSketch.open) return;
+    const land = doc.countLand();
+    if (land === 0 || land === 1) {
+      alert(T('Нарисуйте на листе сушу и воду, чтобы построить мир из наброска.'));
+      return;
+    }
+    const draft = state.worldSketch;
+    draft.source = doc;
+    draft.seed = clampSeed(doc.world?.seed || doc.seed || 1);
+    el.worldSketchKeep.value = '50';
+    drawMaskPreview(el.worldSketchBefore, doc, 320, 220);
+    el.worldSketch.showModal();
+    updateWorldSketchPreview();
+  }
+
+  function clearWorldSketch() {
+    const draft = state.worldSketch;
+    draft.worker?.terminate();
+    draft.worker = null;
+    draft.source = null;
+    draft.preview = null;
+  }
+
+  function invalidateWorldSketchPreview() {
+    const draft = state.worldSketch;
+    el.worldSketchValue.textContent = el.worldSketchKeep.value + '%';
+    el.worldSketchStatus.textContent = T('Считаем предварительный берег…');
+    el.worldSketchCreate.disabled = true;
+    el.worldSketchAfter.hidden = true;
+    draft.preview = null;
+    draft.worker?.terminate();
+    draft.worker = null;
+  }
+
+  function updateWorldSketchPreview() {
+    const draft = state.worldSketch;
+    const doc = draft.source;
+    if (!doc || draft.applying) return;
+    invalidateWorldSketchPreview();
+    const worker = new Worker('js/worldsketch-worker.js');
+    draft.worker = worker;
+    const complete = (mask) => {
+      if (draft.worker !== worker) return;
+      worker.terminate();
+      draft.worker = null;
+      draft.preview = mask;
+      drawMaskPreview(el.worldSketchAfter, { mask, w: doc.w, h: doc.h }, 320, 220);
+      el.worldSketchAfter.hidden = false;
+      el.worldSketchCreate.disabled = false;
+      el.worldSketchStatus.textContent = T('Берег готов к применению.');
+    };
+    const opts = { w: doc.w, h: doc.h, seed: draft.seed, strength: 1 - Number(el.worldSketchKeep.value) / 100 };
+    worker.onmessage = (event) => complete(event.data);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      if (draft.worker !== worker) return;
+      try {
+        complete(WorldSketch.refine({ ...opts, mask: doc.mask }));
+      } catch (err) {
+        worker.terminate();
+        draft.worker = null;
+        console.error(err);
+        el.worldSketchStatus.textContent = T('Не удалось построить берег.');
+      }
+    };
+    const mask = new Uint8Array(doc.mask);
+    worker.postMessage({ ...opts, mask }, [mask.buffer]);
+  }
+
+  async function applyWorldSketch() {
+    const draft = state.worldSketch;
+    const doc = draft.source;
+    if (!doc || doc !== state.doc || !draft.preview || draft.applying) return;
+    draft.applying = true;
+    state.generating = true;
+    for (const input of [el.worldSketchCreate, el.worldSketchKeep, el.worldSketchCancel]) input.disabled = true;
+    try {
+      el.worldSketchStatus.textContent = T('Строим мир из наброска…');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const params = {
+        sketch: true, tectonics: 0, tectonicVersion: AF.Tectonics.VERSION,
+        rivers: Math.max(0.1, doc.world?.params?.rivers || state.gen.rivers / 100),
+        climate: worldClimate(doc) || {
+          equator: state.gen.climateEq / 100, heat: state.gen.climateHeat,
+          wet: state.gen.climateWet / 100, band: state.gen.climateBand / 100, v: 2
+        },
+        widthKm: worldWidthKm(doc),
+        lakes: doc.world?.params?.lakes ?? state.gen.lakes
+      };
+      const built = WorldSketch.build({
+        w: doc.w, h: doc.h, mask: draft.preview, seed: draft.seed, params,
+        lakeMinShare: lakeMinShareFrom(params.lakes)
+      });
+      if (!built) throw new Error(T('Для расчёта рельефа нужно больше суши.'));
+      const result = { ...built.world, world: built.world, hydro: built.hydro, mountains: built.mountains, palette: doc.palette };
+      const json = JSON.stringify(await buildMapPayload(result, false));
+      const path = await window.api.currentPath();
+      let original = { path };
+      if (!path || state.dirty) {
+        const snapshot = JSON.stringify(await buildMapPayload());
+        const stash = await window.api.stashSketch({
+          json: snapshot, name: state.docName, w: doc.w, h: doc.h, recoveryToken: state.recovery.token
+        });
+        if (!stash.ok) throw new Error(stash.error || T('Не удалось сохранить копию наброска для возврата.'));
+        original = { id: stash.id };
+      }
+      draft.origins.push(original);
+      el.worldSketchReturn.hidden = false;
+      el.worldSketch.close();
+      openMapData({ ok: true, name: T('Мир из наброска'), json, unsaved: true });
+    } catch (err) {
+      console.error(err);
+      el.worldSketchStatus.textContent = errText(err);
+    } finally {
+      state.generating = false;
+      draft.applying = false;
+      for (const input of [el.worldSketchCreate, el.worldSketchKeep, el.worldSketchCancel]) input.disabled = false;
+    }
+  }
+
+  async function returnToWorldSketch() {
+    const origins = state.worldSketch.origins;
+    const origin = origins[origins.length - 1];
+    if (!origin || state.generating || el.busy.classList.contains('show')) return;
+    if (state.dirty && !await appConfirm(T('Текущая карта не сохранена. Вернуться к наброску?'))) return;
+    busy(T('Открываем карту…'));
+    try {
+      const res = origin.id ? await window.api.returnToSketch(origin.id) : await window.api.openMapPath(origin.path);
+      if (!res?.ok) throw new Error(res?.error || T('Не удалось открыть набросок.'));
+      origins.pop();
+      el.worldSketchReturn.hidden = !origins.length;
+      openMapData(res);
+    } catch (err) {
+      idle();
+      alert(errText(err));
+    }
+  }
+
+  async function buildChunkPreview() {
+    if (state.chunkPreview.building) return;
+    const options = chunkWizardOptions();
+    state.chunkPreview.building = true;
+    el.chunkPreviewBuild.disabled = true;
+    el.chunkPreviewBuild.textContent = T('Строим…');
+    el.chunkPreviewEmpty.textContent = T('Строим общую форму мира…');
+    try {
+      const world = await WorldGen.generate({ w: options.coarseW, h: options.coarseH, seed: options.seed, ...options.params, rivers: 0 });
+      const current = chunkWizardOptions();
+      if (current.key !== options.key) return;
+      state.chunkPreview.key = options.key;
+      state.chunkPreview.world = world;
+      drawChunkPreview(world, options);
+      el.chunkWizardCreate.disabled = false;
+    } catch (err) {
+      console.error(err);
+      el.chunkPreviewEmpty.textContent = T('Не удалось построить превью');
+    } finally {
+      state.chunkPreview.building = false;
+      el.chunkPreviewBuild.disabled = false;
+      el.chunkPreviewBuild.textContent = T('Обновить превью');
+    }
+  }
+
+  function formatElapsed(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  }
+
+  function showChunkProgress() {
+    const p = state.chunkCreate;
+    p.active = true; p.canceling = false; p.startedAt = Date.now(); p.done = 0; p.total = 0; p.stored = 0;
+    el.chunkProgress.hidden = false;
+    el.chunkProgressCancel.disabled = false;
+    el.chunkProgressCancel.textContent = T('Отменить создание');
+    updateChunkProgress('coarse', 0);
+    clearInterval(p.timer);
+    p.timer = setInterval(() => { el.chunkProgressTime.textContent = formatElapsed(Date.now() - p.startedAt); }, 500);
+  }
+
+  function updateChunkProgress(stage, ratio, data) {
+    const p = state.chunkCreate;
+    if (!p.active) return;
+    if (data) { p.done = data.done || 0; p.total = data.total || 0; p.stored = data.stored || 0; }
+    const overall = stage === 'chunks' ? 0.15 + clamp(ratio, 0, 1) * 0.85 : clamp(ratio, 0, 1) * 0.15;
+    el.chunkProgressStage.textContent = p.canceling
+      ? T('Останавливаем worker’ы и удаляем временные файлы…')
+      : stage === 'chunks' ? T('Записываем независимые чанки…') : T('Строим общую форму мира…');
+    el.chunkProgressBar.style.width = `${Math.round(overall * 100)}%`;
+    el.chunkProgressPercent.textContent = `${Math.round(overall * 100)}%`;
+    el.chunkProgressDone.textContent = `${p.done.toLocaleString()} / ${p.total.toLocaleString()}`;
+    el.chunkProgressStored.textContent = p.stored.toLocaleString();
+    el.chunkProgressWater.textContent = Math.max(0, p.done - p.stored).toLocaleString();
+    el.chunkProgressTime.textContent = formatElapsed(Date.now() - p.startedAt);
+  }
+
+  function hideChunkProgress() {
+    clearInterval(state.chunkCreate.timer);
+    state.chunkCreate.timer = 0;
+    state.chunkCreate.active = false;
+    el.chunkProgress.hidden = true;
+  }
+
+  async function cancelChunkCreation() {
+    const p = state.chunkCreate;
+    if (!p.active || p.canceling) return;
+    p.canceling = true;
+    el.chunkProgressCancel.disabled = true;
+    el.chunkProgressCancel.textContent = T('Отменяем…');
+    updateChunkProgress(p.total ? 'chunks' : 'coarse', p.total ? p.done / p.total : 0);
+    try { await window.api.cancelLargeProject(); } catch (_) { /* createLargeProject сообщит итог */ }
+  }
+
+  async function createLargeChunkProject(options) {
+    if (state.generating) return;
+    state.generating = true;
+    const worldW = options && options.w ? options.w : 32768;
+    const worldH = options && options.h ? options.h : worldW;
+    const seed = clampSeed(options && options.seed != null ? options.seed : state.seed);
+    state.seed = seed;
+    const params = options && options.params ? options.params : genParams();
+    const coarseW = options && options.coarseW ? options.coarseW : worldW / 16;
+    const coarseH = options && options.coarseH ? options.coarseH : worldH / 16;
+    showChunkProgress();
+    try {
+      const cached = options && state.chunkPreview.key === options.key ? state.chunkPreview.world : null;
+      const coarse = cached || await WorldGen.generate(
+        { w: coarseW, h: coarseH, seed, ...params, rivers: 0 },
+        (_stage, ratio) => updateChunkProgress('coarse', ratio)
+      );
+      if (cached) updateChunkProgress('coarse', 1);
+      if (state.chunkCreate.canceling) return;
+      const index = {
+        palette: state.palette,
+        appearance: state.doc && state.doc.style ? { style: state.doc.style } : undefined,
+        world: {
+          seed,
+          params: Object.assign({}, coarse.params || params, { profile: Object.assign({}, params.profile) }),
+          ...window.AF.PlateGeom.scaleLayout(coarse.plates, coarse.hotspots, worldW / coarseW, worldH / coarseH)
+        },
+        hydro: null,
+        mountains: null,
+        countries: [], labels: [], mapLayers: [], regions: []
+      };
+      const res = await window.api.createLargeProject({
+        w: worldW, h: worldH, coarseW, coarseH, seed,
+        coarseMask: coarse.mask, index
+      });
+      if (!res.ok) {
+        if (!res.canceled) alert(T('Не удалось сохранить проект:') + ' ' + (res.error || ''));
+        return;
+      }
+      state.chunkPreview.world = null;
+      state.chunkPreview.key = '';
+      openMapData({ ok: true, path: res.path, name: res.name, json: res.json });
+    } catch (err) {
+      console.error(err);
+      alert(T('Не удалось сохранить проект:') + ' ' + err.message);
+    } finally {
+      hideChunkProgress();
+      state.generating = false;
+    }
+  }
+
   async function openChunkProject() {
-    if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть проект?'))) {
+    if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть проект?'))) {
       return;
     }
     // Снимаем старый проект до открытия нового: иначе отложенный
@@ -10774,7 +11983,154 @@
    * Загружает карту из ответа main-процесса: { json, name, path }.
    * Одним путём идёт и «Файл → Открыть», и двойной клик по .wmap в проводнике.
    */
+  // ---------------------------------------------------------- автосохранение
+  //
+  // Копия пишется не в файл карты, а в папку восстановления (main.js), поэтому
+  // «не нажал Сохранить» и «потерял работу» — больше не одно и то же.
+  // Решение «пора / не пора» живёт в `AF.Autosave`; здесь только таймер и запись.
+
+  /** Любое действие человека отодвигает копию: она не должна снимать мазок половинкой. */
+  function markActivity() {
+    state.autosave.lastActivity = Date.now();
+  }
+
+  async function runAutosave() {
+    if (!Autosave || !window.api.autosave) return;
+    const now = Date.now();
+    const due = Autosave.shouldSave({
+      dirty: state.dirty,
+      hasMap: state.hasMap,
+      doc: state.doc,
+      chunkProject: !!state.chunkProject,
+      generating: state.generating,
+      busy: el.busy.classList.contains('show'),
+      now,
+      lastAt: state.autosave.lastAt,
+      lastActivityAt: state.autosave.lastActivity
+    });
+    if (!due) return;
+    // Время отмечаем до записи: если она сорвётся, следующая попытка будет
+    // через интервал, а не каждую минуту.
+    state.autosave.lastAt = now;
+    try {
+      const payload = await buildMapPayload();
+      const res = await window.api.autosave({
+        json: JSON.stringify(payload),
+        name: state.docName,
+        w: state.doc.w,
+        h: state.doc.h
+      });
+      if (res && res.ok) state.autosave.lastAt = res.savedAt || now;
+    } catch (err) {
+      // Молча: автосохранение не имеет права отвлекать диалогами.
+      console.warn('Автосохранение не удалось:', (err && err.message) || err);
+    }
+  }
+
+  function startAutosave() {
+    if (!Autosave || state.autosave.timer) return;
+    state.autosave.timer = setInterval(runAutosave, Autosave.INTERVAL_MS);
+    for (const evt of ['pointerdown', 'keydown', 'wheel']) {
+      window.addEventListener(evt, markActivity, { capture: true, passive: true });
+    }
+    markActivity();
+  }
+
+  // -------------------------------------------------- восстановление работы
+
+  function openRecoveryPrompt(meta) {
+    state.recovery.open = true;
+    state.recovery.meta = meta || null;
+    el.recoveryName.textContent = (meta && meta.name) || T('Без имени');
+    el.recoveryTime.textContent = meta && meta.savedAt
+      ? new Date(meta.savedAt).toLocaleString(undefined, {
+        day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      })
+      : '';
+    el.recoveryDialog.hidden = false;
+    el.recoveryOpen.focus();
+  }
+
+  function closeRecoveryPrompt() {
+    state.recovery.open = false;
+    el.recoveryDialog.hidden = true;
+  }
+
+  /** Спросить про копию несохранённой работы, если она есть. */
+  async function checkRecovery() {
+    if (!window.api.recoveryInfo) return;
+    let info = null;
+    try {
+      info = await window.api.recoveryInfo();
+    } catch {
+      return;
+    }
+    if (info && info.exists && info.meta) openRecoveryPrompt(info.meta);
+  }
+
+  async function answerRecovery(choice) {
+    if (!state.recovery.open) return;
+    if (choice === 'later') {
+      const res = await window.api.recoveryLater();
+      if (!res || !res.ok) {
+        alert(T('Не удалось отложить копию:') + ' ' + ((res && res.error) || ''));
+        return;
+      }
+      closeRecoveryPrompt();
+      return;
+    }
+    closeRecoveryPrompt();
+    if (choice === 'drop') {
+      if (!await appConfirm(T('Удалить копию несохранённой работы? Вернуть её будет нельзя.'))) {
+        openRecoveryPrompt(state.recovery.meta);
+        return;
+      }
+      await window.api.recoveryDrop();
+      return;
+    }
+    const res = await window.api.recoveryOpen();
+    if (!res || !res.ok) {
+      alert(T('Не удалось открыть восстановленную карту:') + ' ' + ((res && res.error) || ''));
+      return;
+    }
+    openMapData(res);
+  }
+
+  // ------------------------------------------------------ сообщения о сбое
+
+  function showAppError(text) {
+    if (!el.appError || !text) return;
+    el.appErrorText.textContent = text;
+    el.appError.hidden = false;
+  }
+
+  /**
+   * Необработанные ошибки рендерера раньше уходили только в консоль, которой
+   * пользователь не видит. Теперь — полоса внизу: работа не блокируется,
+   * но человек знает, что что-то пошло не так.
+   */
+  function installErrorHandlers() {
+    window.addEventListener('error', (e) => {
+      // Сбой загрузки картинки или шрифта — не сбой программы.
+      if (!e || !e.message) return;
+      console.error(e.message);
+      showAppError(T('Что-то сломалось:') + ' ' + e.message);
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      const reason = e && e.reason;
+      const msg = (reason && (reason.message || String(reason))) || T('Неизвестная ошибка');
+      console.error(msg);
+      showAppError(T('Что-то сломалось:') + ' ' + msg);
+    });
+    if (el.appErrorClose) {
+      el.appErrorClose.addEventListener('click', () => {
+        el.appError.hidden = true;
+      });
+    }
+  }
+
   function openMapData(res) {
+    if (state.tectonicsOverview) closeTectonicsOverview();
     leaveChunkProject();
     if (state.plateEdit) closePlateEditor();
     busy(T('Открываем карту…'));
@@ -10813,6 +12169,24 @@
           doc.rebuildColors();
           const mask = await window.api.inflate(data.mask);
           doc.mask = new Uint8Array(mask);
+          for (const pair of Array.isArray(data.customBiomes) ? data.customBiomes : []) {
+            if (!Array.isArray(pair)) continue;
+            const [id, biome] = pair;
+            if (Number.isSafeInteger(id) && id >= 65536 && typeof biome?.name === 'string' &&
+                biome.name.trim() && /^#[0-9a-f]{6}$/i.test(biome.color)) {
+              doc.customBiomes.set(id, { name: biome.name, color: biome.color,
+                description: typeof biome.description === 'string' ? biome.description : '' });
+            }
+          }
+          if (Array.isArray(data.biomePaint)) {
+            const cells = Math.ceil(doc.w/doc.biomePaintCell)*Math.ceil(doc.h/doc.biomePaintCell);
+            for (const pair of data.biomePaint) {
+              if (!Array.isArray(pair)) continue;
+              const [key, id] = pair;
+              if (Number.isInteger(key) && key >= 0 && key < cells && Number.isInteger(id) &&
+                  id >= 0 && (id < window.AF.Climate.BIOME_LABELS.length || doc.customBiomes.has(id))) doc.biomePaint.set(key, id);
+            }
+          }
           await applyLoadedAppearance(doc, data.appearance);
         }
 
@@ -10905,12 +12279,14 @@
               h: doc.h,
               seed: data.world.seed | 0,
               ...data.world.params,
+              tectonicVersion: data.world.params?.tectonicVersion ?? 1,
               plateData: data.world.plates,
               hotspotData: data.world.hotspots
             },
             (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
           );
-          world.mask = new Uint8Array(mask);
+          world.mask = doc.mask;
+          world.hotspots = data.world.hotspots ?? world.hotspots.map(({ x, y, strength }) => ({ x, y, strength }));
           // Тектоника — из старого файла, а не из сегодняшнего генератора:
           // у карты без поля её не было, и открытие не должно её включать.
           world.params.tectonics = data.world.params && Number(data.world.params.tectonics) === 1 ? 1 : 0;
@@ -10923,12 +12299,25 @@
         // Старые карты приходят без стран: пустой список, ничего не досчитываем.
         doc.setCountries(Countries ? Countries.fromJSON(data.countries) : []);
         if (!isProject) doc.cities = window.AF.CityPreview.readCities(data.cities);
+        if (!isProject) {
+          doc.volcanoImage = cityAssetImage;
+          doc.volcanoAssets = Object.fromEntries(Object.entries(data.volcanoAssets || {}).filter(([source, rel]) =>
+            /^(arc|hotspot)\//.test(source) && typeof rel === 'string' && rel.length));
+        }
+        doc.forests = Forests.readAll(data.forests);
+        doc.geologicEvents = Array.isArray(data.geologicEvents) ? data.geologicEvents.filter(e =>
+          e && ['quake', 'eruption'].includes(e.kind) && Number.isFinite(e.x) && Number.isFinite(e.y) &&
+          typeof e.date === 'string' && typeof e.note === 'string') : [];
 
         state.doc = doc;
+        forestEditor?.reset();
         clearCityPreview();
         state.citySel = null;
         state.hasMap = true;
         state.chunkProject = isProject ? { path: res.path, name: res.name } : null;
+        state.projectRegions = isProject ? normalizeProjectRegions(data.regions, doc) : [];
+        state.projectRegionActive = null;
+        state.projectWorldCamera = null;
         resetVisibility();
         syncMountainsToggle();
         state.climatePanel = false;
@@ -10957,6 +12346,7 @@
         // Слои и надписи: старые карты приходят без них — получают «Основной»
         // слой, а надписи просто отсутствуют.
         state.mapLayers = normalizeMapLayers(data.layers);
+        for (const forest of doc.forests || []) if (!state.mapLayers.some(l => l.id === forest.layer)) forest.layer = state.mapLayers[0].id;
         // активным делаем верхний слой: новые объекты не прячутся под старыми
         state.mapLayerSel = state.mapLayers[state.mapLayers.length - 1].id;
         state.nextLayerId = nextLayerIdFromLayers();
@@ -11009,11 +12399,12 @@
           return found ? found.rel : String(rel || '').replace(/\\/g, '/');
         };
         const stampRels = Array.from(new Set(stampData.map((s) => canonical(s.rel)).filter(Boolean)));
-        const cityRels = cityAssetRels().map(rel => assetByRel(rel)?.rel).filter(Boolean);
+        const artRels = [...cityAssetRels(), ...volcanoAssetRels()].map(rel => assetByRel(rel)?.rel).filter(Boolean);
+        const forestRels = forestAssetRels();
         assetImages?.unpinAll();
-        assetImages?.pin([...stampRels, ...cityRels]);
+        assetImages?.pin([...stampRels, ...artRels, ...forestRels]);
         if (assetThumbs) assetThumbs.pause();
-        const loadedStamps = await ensureAssetImages([...stampRels, ...cityRels]);
+        const loadedStamps = await ensureAssetImages([...stampRels, ...artRels, ...forestRels]);
         if (assetThumbs) assetThumbs.resume();
         const missingStamps = [];
         for (const s of stampData) {
@@ -11038,6 +12429,8 @@
           });
         }
         state.missingAssets = missingStamps;
+        const missingForests = forestRels.filter(rel => !loadedStamps.has(rel));
+        if (missingForests.length) showAssetNotice(T('Не найдены символы: {n}', { n: missingForests.length }), missingForests.join('\n'));
         if (missingStamps.length) {
           const list = missingStamps.slice(0, 20).map((s) => s.rel);
           console.warn('[assets] не найдены символы:', list);
@@ -11062,12 +12455,17 @@
         syncCustomizer();
         syncStartUI();
         updateMeta();
+        renderProjectRegions();
         updateHint();
         // путь запоминаем только после удачной загрузки: иначе Ctrl+S перезапишет
         // чужой файл, который пользователь открывать передумал. Проект-чанки
         // живёт папкой: main уже запомнил её, `.wmap`-путь сбрасывать нечего.
-        if (!isProject && res.path) await window.api.adopt(res.path);
-        setDirty(false);
+        // Восстановленная карта уже привязана к своему файлу в main, но
+        // «грязная» она по определению: в файле этих правок ещё нет.
+        if (res.unsaved) await window.api.adopt(null, true);
+        else if (!isProject && res.path && !res.recovery) await window.api.adopt(res.path);
+        state.recovery.token = res.recovery ? res.recoveryToken : null;
+        setDirty(res.unsaved === true || res.recovery === true);
         if (isProject) {
           document.body.classList.add('chunk-view');
           setTool('land');
@@ -11085,7 +12483,7 @@
   }
 
   async function openMap() {
-    if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
+    if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
       return;
     }
     const res = await window.api.openMap();
@@ -11095,19 +12493,104 @@
 
   /** Двойной клик по .wmap в проводнике: файл прислал main-процесс. */
   async function openMapFromShell(res) {
-    if (!res || !res.ok) return;
+    if (!res || !res.ok || state.worldSketch.applying) return;
     const editor = $('city-editor');
     if (editor.open) await new Promise(resolve => editor.addEventListener('close', resolve, { once: true }));
-    if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
+    if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
       return;
     }
+    if (el.worldSketch?.open) el.worldSketch.close();
     openMapData(res);
+  }
+
+  async function exportChunkPng() {
+    const doc = state.doc;
+    const defaultName = (state.docNameAuto ? 'Map' : state.docName.replace(/\.(wmap|stilus)$/i, '')) + '.png';
+    let started = false;
+    const oldCacheBudget = doc.budget;
+    try {
+      const begin = await window.api.beginPngStream({ width: doc.w, height: doc.h, defaultName });
+      if (!begin.ok) { if (!begin.canceled) throw new Error(begin.error); return; }
+      started = true;
+      // Экспорт идёт строго слева направо и сверху вниз: уже пройденные маски
+      // больше не понадобятся. Большой интерактивный LRU здесь только держал
+      // до 96 МБ и поднимал пик памяти без ускорения следующей полосы.
+      if (doc.clearCache) doc.clearCache();
+      if (doc.setCacheBudget) doc.setCacheBudget(12 * 1024 * 1024);
+      busy(T('Готовим PNG ({mp} Мп)…', { mp: ((doc.w * doc.h) / 1e6).toFixed(1) }));
+      const rels = Array.from(new Set([...state.stamps.map(s => s.rel), ...forestAssetRels()].filter(Boolean)));
+      if (rels.length) {
+        if (assetThumbs) assetThumbs.pause();
+        try {
+          const loaded = await ensureAssetImages(rels);
+          for (const s of state.stamps) {
+            const asset = loaded.get(s.rel);
+            if (asset) { s.img = asset.img; s.w = asset.w; s.h = asset.h; }
+          }
+        } finally { if (assetThumbs) assetThumbs.resume(); }
+      }
+      const layers = state.mapLayers.length ? state.mapLayers : [{ id: LAYER_MAIN, visible: true, opacity: 1 }];
+      const baseLayer = layers[0].id;
+      const canvas = document.createElement('canvas');
+      const tear = Appearance.tearAmount(state.mapStyle.ragged, doc.w, doc.h);
+      const stripeRows = 64;
+      for (let y = 0; y < doc.h; y += stripeRows) {
+        const rows = Math.min(stripeRows, doc.h - y);
+        const stripe = new Uint8Array(doc.w * rows * 4);
+        for (let x = 0; x < doc.w; x += 256) {
+          const width = Math.min(256, doc.w - x);
+          canvas.width = width; canvas.height = rows;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          const img = ctx.createImageData(width, rows);
+          doc.renderInto(img, width, rows, x, y, 1, 1);
+          ctx.putImageData(img, 0, 0);
+          ctx.save(); ctx.translate(-x, -y);
+          for (const layer of layers) {
+            if (layer.visible === false) continue;
+            const opacity = clamp(Number(layer.opacity == null ? 1 : layer.opacity), 0, 1);
+            if (opacity <= 0.001) continue;
+            forestEditor?.drawLayer(ctx, { x0: x, y0: y, x1: x + width, y1: y + rows }, layer, 1, state.visibility, state.hiddenGroups, false);
+            if (state.visibility.symbols !== false) for (const s of state.stamps) {
+              if (!s.img || state.hiddenGroups.includes(stampCategory(s)) || (s.layer || baseLayer) !== layer.id) continue;
+              const w = s.img.width * s.scale, h = s.img.height * s.scale;
+              ctx.save(); ctx.globalAlpha = opacity * (s.alpha == null ? 1 : s.alpha);
+              ctx.translate(s.x, s.y); if (s.rot) ctx.rotate(s.rot);
+              ctx.drawImage(s.img, -w / 2, -h / 2, w, h); ctx.restore();
+            }
+            if (state.visibility.labels !== false) for (const l of state.labels) {
+              if ((l.layer || baseLayer) === layer.id) window.AF.drawLabel(ctx, l, opacity);
+            }
+          }
+          if (tear > 0) {
+            ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = '#fff';
+            ctx.beginPath(); Appearance.traceTear(ctx, doc.w, doc.h, tear, doc.seed, 0); ctx.fill();
+          }
+          ctx.restore();
+          const pixels = ctx.getImageData(0, 0, width, rows).data;
+          for (let row = 0; row < rows; row++) stripe.set(pixels.subarray(row * width * 4, (row + 1) * width * 4), (row * doc.w + x) * 4);
+        }
+        const written = await window.api.writePngStream({ bytes: stripe, rows });
+        if (!written.ok) throw new Error(written.error);
+      }
+      const result = await window.api.endPngStream();
+      if (!result.ok) throw new Error(result.error);
+      started = false;
+      const missing = state.stamps.filter(s => !s.img).length + forestAssetRels().filter(rel => !assetImages?.peek(rel)).length;
+      el.statusDirty.textContent = missing ? T('PNG сохранён без {n} символов', { n: missing }) : T('PNG сохранён');
+      setTimeout(() => setDirty(state.dirty), missing ? 4000 : 1600);
+    } catch (err) {
+      alert(T('Не удалось сохранить PNG:') + ' ' + errText(err));
+    } finally {
+      if (started) await window.api.abortPngStream();
+      if (doc.setCacheBudget) doc.setCacheBudget(oldCacheBudget);
+      if (doc.clearCache) doc.clearCache();
+      idle();
+    }
   }
 
   async function exportPng() {
     if (state.chunkProject) {
-      alert(T('В проекте-чанках экспорт пока недоступен: бета — правка и сохранение.'));
-      return;
+      return exportChunkPng();
     }
     const doc = state.doc;
     if (!doc) return;
@@ -11116,7 +12599,8 @@
     await new Promise((r) => setTimeout(r, 20));
     // Полные картинки символов могли ещё не загрузиться: библиотека ленивая.
     const houseRels = cityAssetRels();
-    const exportRels = [...state.stamps.map(s => s.rel), ...houseRels.map(rel => assetByRel(rel)?.rel)].filter(Boolean);
+    const artRels = [...houseRels, ...volcanoAssetRels()].map(rel => assetByRel(rel)?.rel).filter(Boolean);
+    const exportRels = [...state.stamps.map(s => s.rel), ...artRels, ...forestAssetRels()];
     if (exportRels.length) {
       if (assetThumbs) assetThumbs.pause();
       const loaded = await ensureAssetImages(exportRels);
@@ -11131,7 +12615,7 @@
       }
     }
     const exportMissing = state.stamps.filter(s => !s.img).length +
-      houseRels.filter(rel => !assetImages?.peek(assetByRel(rel)?.rel)).length;
+      houseRels.filter(rel => !assetImages?.peek(assetByRel(rel)?.rel)).length + forestAssetRels().filter(rel => !assetImages?.peek(rel)).length;
     // рендерим полную карту полосами: одним куском это сотни мегабайт
     const out = doc.renderAllToCanvas();
     const ctx = out.getContext('2d');
@@ -11152,6 +12636,13 @@
       if (layer.visible === false) continue;
       const opacity = clamp(Number(layer.opacity == null ? 1 : layer.opacity), 0, 1);
       if (opacity <= 0.001) continue;
+      // Даже для обычной карты лес рисуется окнами: полного массива деревьев нет.
+      if (doc.forests?.length) for (let fy = 0; fy < doc.h; fy += 512) for (let fx = 0; fx < doc.w; fx += 512) {
+        const fw = Math.min(512, doc.w - fx), fh = Math.min(512, doc.h - fy);
+        ctx.save(); ctx.beginPath(); ctx.rect(fx, fy, fw, fh); ctx.clip();
+        forestEditor?.drawLayer(ctx, { x0: fx, y0: fy, x1: fx + fw, y1: fy + fh }, layer, 1, state.visibility, hiddenGroups, false);
+        ctx.restore();
+      }
       if (showSymbols) {
         for (const s of state.stamps) {
           if (!s.img) continue;
@@ -11302,6 +12793,7 @@
   }
 
   function renderStartScreen() {
+    arrangeStartAdvanced();
     el.startAspects.innerHTML = '';
     for (const a of SHEET_ASPECTS) {
       const b = makeChip(a.label);
@@ -11318,13 +12810,6 @@
       b.title = T('{name} — {mp} Мп', { name: T(s.name), mp: mpLabel(s.mp) });
       b.addEventListener('click', () => applyStep(s));
       el.startSizes.appendChild(b);
-    }
-
-    el.startLegacy.innerHTML = '';
-    for (const g of LEGACY_SIZES) {
-      const b = makeChip(`<b>${g.name}</b><small>${T(g.note)}</small>`, 'size-option');
-      b.addEventListener('click', () => applyLegacy(g));
-      el.startLegacy.appendChild(b);
     }
 
     el.worldTypes.innerHTML = '';
@@ -11358,9 +12843,43 @@
         if (input.checked && !state.gen[layer.id]) state.gen[layer.id] = LAYER_INTENSITY[layer.id];
         syncLayerUI();
         syncGenUI();
+        scheduleStartPreview();
       });
       el.startLayers.appendChild(label);
     }
+  }
+
+  function arrangeStartAdvanced() {
+    const source = $('start-advanced-source');
+    if (!source || source.dataset.arranged) return;
+    const groups = {
+      basis: ['land', 'continents', 'clusters', 'plates', 'coast'],
+      fine: ['massDecay', 'mainSize'],
+      islands: ['islands', 'islandShare', 'islandSize', 'islandGain', 'islandFragment', 'islandElongation'],
+      water: ['rivers', 'lakes', 'shore', 'widthKm'],
+      climate: ['climateEq', 'climateHeat', 'climateWet', 'climateBand']
+    };
+    const panelGrid = (name, selector = '.start-advanced-grid') =>
+      el.startScreen.querySelector(`[data-start-advanced-panel="${name}"] ${selector}`);
+    const targets = {
+      basis: panelGrid('basis'),
+      fine: panelGrid('basis', '.start-fine-grid'),
+      islands: panelGrid('islands'),
+      water: panelGrid('water'),
+      climate: panelGrid('climate')
+    };
+    for (const [group, keys] of Object.entries(groups)) {
+      for (const key of keys) {
+        const input = key === 'widthKm' ? source.querySelector('.field-world-width') : source.querySelector(`[data-gen="${key}"]`);
+        if (input) targets[group].appendChild(input.classList.contains('field') ? input : input.closest('.field'));
+      }
+    }
+    const userSlot = el.startScreen.querySelector('.start-user-slot');
+    for (const node of [el.startUserTypes, el.worldTypeName?.closest('.user-type-form')]) {
+      if (node) userSlot.appendChild(node);
+    }
+    source.dataset.arranged = '1';
+    source.remove();
   }
 
   function applyAspect(a) {
@@ -11386,18 +12905,6 @@
     syncStartUI();
   }
 
-  function applyLegacy(g) {
-    state.sheetClamped = false;
-    const s = fitSheet(g.w, g.h);
-    state.sheet.w = s.w;
-    state.sheet.h = s.h;
-    const a = matchAspect(ratioOf(s.w, s.h));
-    state.sheet.aspect = a ? a.id : null;
-    const step = matchStep(sheetArea(s.w, s.h));
-    state.sheet.step = step ? step.id : null;
-    syncStartUI();
-  }
-
   function applyType(id) {
     const preset = WorldTypes[id];
     if (!preset) return;
@@ -11411,9 +12918,18 @@
     if (preset.massDecay != null) state.gen.massDecay = Math.round(preset.massDecay * 100);
     if (preset.mainSize != null) state.gen.mainSize = Math.round(preset.mainSize * 100);
     if (preset.islandGain != null) state.gen.islandGain = Math.round(preset.islandGain * 100);
-    if (preset.islandShare != null) state.gen.islandShare = Math.round(preset.islandShare * 100);
+    if (preset.islandShare != null) state.gen.islandShare = Math.round((preset.referenceIslandShare ?? preset.islandShare) * 100);
     if (preset.islandSize != null) state.gen.islandSize = Math.round(preset.islandSize * 100);
     syncStartUI();
+  }
+
+  function resetStartWorld() {
+    state.gen = Object.assign({}, GEN_DEFAULTS);
+    state.layers = Object.assign({}, LAYERS_DEFAULTS);
+    syncGenUI();
+    syncLayerUI();
+    scheduleStartPreview();
+    saveNewMapOptions();
   }
 
   /** Ввод W/H: чипы снимаются, но числа в полях не переписываются. */
@@ -11445,6 +12961,7 @@
     syncSheetChips();
     syncSheetPreview();
     syncSheetNote();
+    scheduleStartPreview();
   }
 
   /** Уход из поля: подрезать к пределам и подсветить ближайшие чипы. */
@@ -11502,6 +13019,53 @@
     el.sheetRect.style.width = Math.max(8, Math.round(rw)) + 'px';
     el.sheetRect.style.height = Math.max(8, Math.round(rh)) + 'px';
     el.sheetRect.style.aspectRatio = '';
+  }
+
+  let startPreviewWorker = null;
+  let startPreviewTimer = 0;
+
+  function scheduleStartPreview() {
+    clearTimeout(startPreviewTimer);
+    startPreviewWorker?.terminate();
+    startPreviewWorker = null;
+    if (!el.sheetWorldPreview || el.startScreen.hidden) return;
+    if (state.empty) {
+      el.sheetWorldPreview.hidden = true;
+      el.sheetPreviewState.hidden = true;
+      return;
+    }
+    el.sheetPreviewState.hidden = false;
+    el.sheetPreviewState.textContent = T('Считаем вид…');
+    startPreviewTimer = setTimeout(buildStartPreview, 280);
+  }
+
+  function buildStartPreview() {
+    const ratio = Math.max(0.1, state.sheet.w / state.sheet.h);
+    let w = 360;
+    let h = Math.max(80, Math.round(w / ratio));
+    if (h > 220) { h = 220; w = Math.max(80, Math.round(h * ratio)); }
+    const params = genParams();
+    const worker = new Worker('js/world-preview-worker.js');
+    startPreviewWorker = worker;
+    worker.onmessage = ({ data }) => {
+      if (startPreviewWorker !== worker) return;
+      worker.terminate();
+      startPreviewWorker = null;
+      if (!data?.ok) {
+        el.sheetPreviewState.textContent = T('Предпросмотр недоступен');
+        return;
+      }
+      drawMaskPreview(el.sheetWorldPreview, data, 360, 220);
+      el.sheetWorldPreview.hidden = false;
+      el.sheetPreviewState.hidden = true;
+    };
+    worker.onerror = () => {
+      if (startPreviewWorker !== worker) return;
+      worker.terminate();
+      startPreviewWorker = null;
+      el.sheetPreviewState.textContent = T('Предпросмотр недоступен');
+    };
+    worker.postMessage({ w, h, seed: clampSeed(state.seed), ...params, rivers: 0 });
   }
 
   function sheetInvalid() {
@@ -11575,6 +13139,7 @@
       const v = Number(params[key]);
       if (Number.isFinite(v)) state.gen[key] = v;
     }
+    state.gen.continents = window.AF.WorldTypePresets.totalContinents(params) ?? state.gen.continents;
     const land = Number(params.landShare);
     if (Number.isFinite(land)) state.gen.land = Math.round(land * 100);
     // Форма островов появилась позже старых карт: без параметров оставляем
@@ -11607,7 +13172,7 @@
     }
     if (Number.isFinite(Number(params.lakes))) state.gen.lakes = Math.round(clamp(Number(params.lakes), 0, 100));
     if (Number.isFinite(Number(params.widthKm))) {
-      state.gen.widthKm = Math.round(clamp(Number(params.widthKm), 1000, 200000));
+      state.gen.widthKm = Math.round(clamp(Number(params.widthKm), 1000, 1000000));
     } else {
       state.gen.widthKm = 40000;
     }
@@ -11623,27 +13188,52 @@
   }
 
   function syncGenUI() {
+    const type = WorldTypes[state.gen.type];
+    const clusterInput = el.startScreen.querySelector('[data-gen="clusters"]');
+    clusterInput.disabled = state.gen.type !== 'clusters';
+    clusterInput.max = Math.min(5, state.gen.continents);
+    if (clusterInput.disabled && type) state.gen.clusters = type.clusters;
+    if (!clusterInput.disabled) state.gen.clusters = Math.min(state.gen.clusters, Number(clusterInput.max));
     el.startScreen.querySelectorAll('[data-gen]').forEach((input) => {
       input.value = String(state.gen[input.dataset.gen]);
     });
     el.startScreen.querySelectorAll('[data-gen-val]').forEach((label) => {
       const key = label.dataset.genVal;
-      const v = state.gen[key];
+      const v = key === 'clusters' ? Math.min(state.gen.clusters, state.gen.continents) : state.gen[key];
       if (key === 'continents' || key === 'plates' || key === 'clusters') label.textContent = String(v);
       else if (key === 'climateHeat') label.textContent = (v > 0 ? '+' : '') + v + ' °C';
       else if (key === 'shore') label.textContent = v + ' px';
       else if (key === 'widthKm') label.textContent = v.toLocaleString('ru-RU') + ' км';
       else label.textContent = v + '%';
     });
+    if (el.worldWidthScale) el.worldWidthScale.value = String(worldWidthToScale(state.gen.widthKm));
+    if (el.worldWidthKm && document.activeElement !== el.worldWidthKm) el.worldWidthKm.value = String(state.gen.widthKm);
     el.worldTypes.querySelectorAll('.type-option').forEach((b) => {
       b.classList.toggle('active', b.dataset.type === state.gen.type);
     });
     const userType = state.worldTypes.find((t) => t.id === state.gen.type);
-    const type = WorldTypes[state.gen.type];
+    const hint = type ? T(type.hint || '') : '';
+    const changed = type && (state.gen.continents !== type.continents || state.gen.clusters !== type.clusters);
     el.worldTypeNote.textContent = userType
       ? T('Свой тип «{name}». Ползунки можно поправить и сохранить заново.', { name: userType.name })
-      : (type ? T(type.hint || '') : '');
+      : changed ? T('Изменённый референс') : hint;
     renderUserTypes();
+  }
+
+  function worldWidthFromScale(value) {
+    const t = clamp(Number(value) / 1000, 0, 1);
+    return Math.round((1000 * Math.pow(1000, t)) / 1000) * 1000;
+  }
+
+  function worldWidthToScale(value) {
+    const km = clamp(Number(value) || 40000, 1000, 1000000);
+    return Math.round(1000 * Math.log(km / 1000) / Math.log(1000));
+  }
+
+  function setStartWorldWidth(value) {
+    state.gen.widthKm = Math.round(clamp(Number(value) || 40000, 1000, 1000000) / 1000) * 1000;
+    syncGenUI();
+    scheduleStartPreview();
   }
 
   /** Полная синхронизация экрана: лист, тип, слои, seed, пустой лист. */
@@ -11658,17 +13248,22 @@
     syncLayerUI();
     syncSeedUI();
     syncEmptyUI();
+    scheduleStartPreview();
   }
 
   function bindGenInputs() {
     el.startScreen.querySelectorAll('[data-gen]').forEach((input) => {
       input.addEventListener('input', () => {
+        if (input.disabled) return;
         state.gen[input.dataset.gen] = Number(input.value);
         // ручная правка ползунков у своего типа делает его «настроенным»:
         // тип остаётся выбранным, пока человек не сохранит или не выберет другой
         syncGenUI();
+        scheduleStartPreview();
       });
     });
+    el.worldWidthScale.addEventListener('input', () => setStartWorldWidth(worldWidthFromScale(el.worldWidthScale.value)));
+    el.worldWidthKm.addEventListener('change', () => setStartWorldWidth(el.worldWidthKm.value));
     if (el.worldTypeSave) el.worldTypeSave.addEventListener('click', saveCurrentWorldType);
     if (el.worldTypeName) {
       el.worldTypeName.addEventListener('keydown', (e) => {
@@ -11703,6 +13298,9 @@
 
   function hideStart() {
     el.startScreen.hidden = true;
+    clearTimeout(startPreviewTimer);
+    startPreviewWorker?.terminate();
+    startPreviewWorker = null;
   }
 
   /** Создание карты заменяет документ, поэтому при несохранённых изменениях сначала спрашиваем. */
@@ -11713,7 +13311,7 @@
       el.sheetW.focus();
       return;
     }
-    if (state.dirty && !window.confirm(T('Текущая карта не сохранена — её изменения будут потеряны. Создать новую?'))) {
+    if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Создать новую?'))) {
       return;
     }
     const s = fitSheet(state.sheet.w, state.sheet.h);
@@ -11749,6 +13347,7 @@
         lock: state.sheet.lock
       },
       gen: state.gen,
+      continentsMode: 'total',
       layers: state.layers,
       seed: state.seed
     }).catch(() => {});
@@ -11776,6 +13375,9 @@
           const v = Number(saved.gen[key]);
           if (Number.isFinite(v)) state.gen[key] = clamp(Math.round(v), ranges[key][0], ranges[key][1]);
         }
+        state.gen.continents = window.AF.WorldTypePresets.totalContinents({
+          ...saved.gen, continentsMode: saved.continentsMode
+        }) ?? state.gen.continents;
         if (saved.gen.type) {
           const userType = state.worldTypes.some((t) => t.id === saved.gen.type);
           if (WorldTypes[saved.gen.type] || userType) state.gen.type = saved.gen.type;
@@ -11800,6 +13402,10 @@
   // карту можно открыть там, где своих типов нет, и силуэт не изменится.
 
   const worldTypeApi = () => window.AF.WorldTypePresets || null;
+
+  function selectedWorldSilhouette() {
+    return WorldTypes[state.gen.type]?.silhouette ?? state.worldTypes.find((type) => type.id === state.gen.type)?.silhouette;
+  }
 
   function renderUserTypes() {
     if (!el.startUserTypes) return;
@@ -11878,7 +13484,7 @@
       return;
     }
     const id = 'user-' + Date.now().toString(36);
-    state.worldTypes.push(API.snapshot(state.gen, name, id));
+    state.worldTypes.push(API.snapshot(state.gen, name, id, selectedWorldSilhouette()));
     if (state.worldTypes.length > API.MAX) state.worldTypes.shift();
     state.worldTypes = API.cleanList(state.worldTypes);
     state.gen.type = id;
@@ -11998,7 +13604,7 @@
       ? T('Шрифт используют {labels}. Они останутся в карте, но будут рисоваться запасным PT Serif.',
         { labels: count(used, 'надпись', 'надписи', 'надписей') })
       : T('Файл будет удалён из личной папки шрифтов.');
-    if (!window.confirm(T('Удалить шрифт «{name}»? {note}', { name: font.name, note }))) return;
+    if (!await appConfirm(T('Удалить шрифт «{name}»? {note}', { name: font.name, note }))) return;
     const res = await window.api.deleteFont(font.file);
     if (!res || !res.ok) {
       alert(T('Не удалось удалить шрифт:') + ' ' + ((res && res.error) || T('неизвестная ошибка')));
@@ -12242,7 +13848,7 @@
     drawScene();
   }
 
-  function deleteLayer() {
+  async function deleteLayer() {
     const layer = activeMapLayer();
     if (state.mapLayers.length <= 1) {
       alert(T('Последний слой удалить нельзя: в нём живут все символы и надписи.'));
@@ -12251,26 +13857,30 @@
     const index = state.mapLayers.indexOf(layer);
     const fallback = state.mapLayers[index - 1] || state.mapLayers[index + 1];
     const objects = state.stamps.filter((s) => layerOf(s) === layer).length +
-      state.labels.filter((l) => layerOf(l) === layer).length;
+      state.labels.filter((l) => layerOf(l) === layer).length + (state.doc.forests || []).filter(f => f.layer === layer.id).length;
     const note = objects
       ? T('В слое «{name}» {objects} — они перейдут в «{fallback}».',
         { name: layerName(layer, index), objects: count(objects, 'объект', 'объекта', 'объектов'), fallback: layerName(fallback, index - 1) })
       : T('Слой «{name}» пуст.', { name: layerName(layer, index) });
-    if (!window.confirm(T('Удалить слой «{name}»? {note}', { name: layerName(layer, index), note }))) return;
+    if (!await appConfirm(T('Удалить слой «{name}»? {note}', { name: layerName(layer, index), note }))) return;
 
     const before = {
       layers: state.mapLayers.map((l) => ({ ...l })),
       stamps: snapshotStamps(),
-      labels: snapshotLabels()
+      labels: snapshotLabels(),
+      forests: Forests.readAll(state.doc.forests)
     };
     state.mapLayers.splice(index, 1);
     for (const s of state.stamps) if (s.layer === layer.id) s.layer = fallback.id;
     for (const l of state.labels) if (l.layer === layer.id) l.layer = fallback.id;
+    for (const f of state.doc.forests || []) if (f.layer === layer.id) f.layer = fallback.id;
+    forestEditor?.cancel();
     state.mapLayerSel = fallback.id;
     const after = {
       layers: state.mapLayers.map((l) => ({ ...l })),
       stamps: snapshotStamps(),
-      labels: snapshotLabels()
+      labels: snapshotLabels(),
+      forests: Forests.readAll(state.doc.forests)
     };
     pushUndo({ type: 'layer-bundle', before, after });
     setDirty(true);
@@ -12318,10 +13928,25 @@
    *  Тело разбито по областям: правка одной панели не требует читать остальные
    *  сотни строк. Порядок вызовов повторяет исходный порядок блоков. */
   function bind() {
+    forestEditor = window.AF.createForestEditor({
+      t: T, doc: () => state.doc, tool: () => state.tool, zoom: () => state.view?.zoom || 1,
+      image: cityAssetImage, draw: drawScene, region: activeProjectRegion,
+      newLayer: layerForNewObject,
+      editable: id => layerEditable(layerById(id)),
+      commit: entry => {
+        const doc = state.doc;
+        doc.forests ||= [];
+        if (entry.before) doc.forests.splice(entry.index, 1);
+        if (entry.after) doc.forests.splice(entry.index, 0, entry.after);
+        state.undo.push(entry); if (state.undo.length > 40) state.undo.shift();
+        state.redo.length = 0; setDirty(true); pinMapAssets(); drawScene();
+      }
+    });
     bindToolbar();
     bindBrushes();
     bindCountryPanel();
     bindRegionPanel();
+    bindProjectRegions();
     bindPlateEditor();
     bindClimatePanel();
     bindLabelPanel();
@@ -12338,6 +13963,11 @@
     bindCanvasInput();
     bindHotkeys();
     bindShellEvents();
+  }
+
+  function bindProjectRegions() {
+    if (el.projectRegionAdd) el.projectRegionAdd.addEventListener('click', addProjectRegion);
+    if (el.projectRegionExit) el.projectRegionExit.addEventListener('click', exitProjectRegion);
   }
 
   /** Шапка, панель инструментов, кнопки действий и окна. */
@@ -12391,38 +14021,34 @@
     el.toolbarButtons.forEach((b) => b.addEventListener('click', () => {
       const tool = b.dataset.tool;
       if (tool === 'stamp') {
-        const open = !el.stampFlyout.classList.contains('open');
-        if (!state.chunkProject) setTool('stamp');
-        setWaterFlyout(false);
-        setLandFlyout(false);
-        setStampFlyout(open);
-        return;
-      }
-      // «Вода» и «Суша» — родители вылетов: повторный клик сворачивает вылет
-      if (tool === 'water') {
-        const close = state.tool === 'water' && state.waterFlyoutOpen;
-        setTool('water');
-        setWaterFlyout(!close);
-        return;
-      }
-      if (tool === 'land') {
-        const close = state.tool === 'land' && state.landFlyoutOpen;
-        setTool('land');
-        setLandFlyout(!close);
+        toggleToolGroup('stamp');
         return;
       }
       setTool(tool);
     }));
 
-    el.toolsToggle.addEventListener('click', () => setToolsOpen(!state.toolsOpen));
+    el.toolsToggle.addEventListener('click', () => setToolsOpen(state.toolsOpen ? null : 'map'));
+    el.systemsToggle.addEventListener('click', () => setToolsOpen(state.systemsOpen ? null : 'systems'));
+    el.utilityTool.addEventListener('click', () => toggleToolGroup('utility'));
 
     // Клик мимо «Воды»/«Суши» и их вылетов убирает вылет, но не сам ящик.
     document.addEventListener('pointerdown', (e) => {
-      if (!state.waterFlyoutOpen && !state.landFlyoutOpen && !el.stampFlyout.classList.contains('open')) return;
+      if (!state.waterFlyoutOpen && !state.landFlyoutOpen && !el.stampFlyout.classList.contains('open') && !el.utilityFlyout.classList.contains('open')) return;
       if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle')) return;
+      setUtilityFlyout(false);
       setStampFlyout(false);
       setWaterFlyout(false);
       setLandFlyout(false);
+    });
+
+    // Редкие действия проекта живут в одном меню в шапке.
+    document.addEventListener('pointerdown', (e) => {
+      if (el.projectMenu?.classList.contains('open') && !e.target.closest('#project-menu')) setProjectMenu(false);
+      if (el.fileMenu?.classList.contains('open') && !e.target.closest('#file-menu')) setFileMenu(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && el.projectMenu?.classList.contains('open')) setProjectMenu(false);
+      if (e.key === 'Escape' && el.fileMenu?.classList.contains('open')) setFileMenu(false);
     });
 
     document.querySelectorAll('[data-action]').forEach((b) => {
@@ -12622,6 +14248,45 @@
     el.plateCancel.addEventListener('click', () => closePlateEditor());
     el.plateApply.addEventListener('click', () => applyPlateEdits());
     el.platePreviewBtn.addEventListener('click', () => previewPlates());
+    el.tectonicsEdit.addEventListener('click', () => beginPlateEditing());
+    for (const id of ['geo-volcanoes', 'geo-zones']) $(id).addEventListener('change', () => {
+      state.geoSelection = null;
+      syncGeologicEvents();
+      drawScene();
+    });
+    $('geo-history').addEventListener('toggle', () => {
+      if (!state.tectonicsOverview) return;
+      if (!$('geo-history').open) closeGeoForm();
+    });
+    $('geo-kind').addEventListener('change', () => {
+      state.geoPoint = null;
+      syncGeologicEvents();
+      drawScene();
+    });
+    $('geo-add').addEventListener('click', () => {
+      if (!state.tectonicsOverview || !state.geoPoint) return;
+      const before = state.doc.geologicEvents || [];
+      const event = { ...state.geoPoint, kind: $('geo-kind').value,
+        date: $('geo-date').value.trim(), note: $('geo-note').value.trim() };
+      if (event.kind === 'eruption') {
+        const effects = {};
+        for (const kind of ['ash', 'lava']) {
+          const value = $('geo-' + kind).value;
+          if (value !== '') effects[kind] = Number(value);
+        }
+        if (Object.keys(effects).length) event.effects = effects;
+      }
+      const after = state.geoEditing ? before.map(e => e === state.geoEditing ? event : e) : [...before, event];
+      if (sameJson(before, after)) closeGeoForm();
+      else commitGeoEvents(before, after);
+    });
+    $('geo-new').addEventListener('click', () => openGeoForm('quake'));
+    $('geo-delete').addEventListener('click', () => {
+      const before = state.doc.geologicEvents || [];
+      if (before.includes(state.geoEditing)) commitGeoEvents(before, before.filter(e => e !== state.geoEditing));
+    });
+    $('geo-cancel').addEventListener('click', closeGeoForm);
+    el.tectonicsOverviewClose.addEventListener('click', () => closeTectonicsOverview());
   }
 
   /** Панель надписей. */
@@ -12821,14 +14486,26 @@
     el.startEmpty.addEventListener('change', () => {
       state.empty = el.startEmpty.checked;
       syncEmptyUI();
+      scheduleStartPreview();
     });
     el.seedInput.addEventListener('change', () => {
       state.seed = clampSeed(el.seedInput.value);
       el.seedInput.value = String(state.seed);
+      scheduleStartPreview();
     });
     el.seedRoll.addEventListener('click', () => {
       state.seed = randomSeed();
       el.seedInput.value = String(state.seed);
+      scheduleStartPreview();
+    });
+    el.startWorldReset.addEventListener('click', resetStartWorld);
+
+    el.startScreen.querySelectorAll('[data-start-advanced-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const tab = button.dataset.startAdvancedTab;
+        el.startScreen.querySelectorAll('[data-start-advanced-tab]').forEach((item) => item.classList.toggle('active', item === button));
+        el.startScreen.querySelectorAll('[data-start-advanced-panel]').forEach((panel) => { panel.hidden = panel.dataset.startAdvancedPanel !== tab; });
+      });
     });
   }
 
@@ -12841,10 +14518,18 @@
     el.exitDialog.querySelectorAll('[data-exit-choice]').forEach((b) => {
       b.addEventListener('click', () => answerExit(b.dataset.exitChoice));
     });
+
+    el.recoveryDialog.querySelectorAll('[data-recovery-choice]').forEach((b) => {
+      b.addEventListener('click', () => answerRecovery(b.dataset.recoveryChoice));
+    });
+
+    el.messageOk.addEventListener('click', () => closeMessageDialog(true));
+    el.messageCancel.addEventListener('click', () => closeMessageDialog(false));
   }
 
   /** Холст: указатель, колесо, контекстное меню, изменение размера окна. */
   function bindCanvasInput() {
+    resizePanels();
     el.canvas.addEventListener('pointerdown', onPointerDown);
     el.canvas.addEventListener('pointermove', onPointerMove);
     el.canvas.addEventListener('pointerup', onPointerUp);
@@ -12861,6 +14546,7 @@
     el.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('resize', () => {
+      resizePanels();
       state.view.resize();
       if (!el.startScreen.hidden) syncSheetPreview();
       drawScene();
@@ -12870,7 +14556,57 @@
   /** Горячие клавиши (keydown/keyup). */
   function bindHotkeys() {
     window.addEventListener('keydown', (e) => {
-      if ($('city-editor').open) return;
+      if (el.worldSketch?.open || $('city-editor').open) return;
+      if (el.worldProgress && !el.worldProgress.hidden) {
+        e.preventDefault();
+        return;
+      }
+      if (messageActive) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeMessageDialog(false);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          closeMessageDialog(true);
+        } else if (e.key === 'Tab') {
+          const buttons = [el.messageCancel, el.messageOk].filter((button) => !button.hidden);
+          const i = buttons.indexOf(document.activeElement);
+          const next = e.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i === buttons.length - 1 ? 0 : i + 1);
+          e.preventDefault();
+          buttons[next].focus();
+        } else {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (el.chunkProgress && !el.chunkProgress.hidden) {
+        e.preventDefault();
+        return;
+      }
+      if (el.chunkWizard && !el.chunkWizard.hidden) {
+        if (e.key === 'Escape') closeChunkWizard();
+        if (e.key === 'Escape' || !e.ctrlKey || e.key !== 'F12') e.preventDefault();
+        return;
+      }
+      // окно восстановления — модальное: Esc откладывает решение
+      if (state.recovery.open) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          answerRecovery('later');
+        } else if (e.key === 'Tab') {
+          // фокус не должен уйти на карту под окном
+          const buttons = Array.from(el.recoveryDialog.querySelectorAll('button'));
+          const i = buttons.indexOf(document.activeElement);
+          const next = e.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i === buttons.length - 1 ? 0 : i + 1);
+          e.preventDefault();
+          buttons[next].focus();
+        }
+        return;
+      }
       // окно выхода — модальное: Esc оставляет карту открытой, остальные
       // горячие клавиши под ним не работают
       if (state.exitPromptOpen) {
@@ -12901,6 +14637,12 @@
         return;
       }
       // вылет «Река/Озеро» закрывается Esc, не мешая остальным горячим клавишам
+      if (el.utilityFlyout.classList.contains('open') && e.key === 'Escape') {
+        e.preventDefault();
+        setUtilityFlyout(false);
+        el.utilityTool.focus();
+        return;
+      }
       if (el.stampFlyout.classList.contains('open') && e.key === 'Escape') {
         e.preventDefault();
         setStampFlyout(false);
@@ -12986,9 +14728,19 @@
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
+      if (forestEditor?.key(e)) { e.preventDefault(); return; }
+
       if (e.key === 'Escape' && state.tool === 'city') {
         e.preventDefault();
         clearCityPreview();
+        drawScene();
+        return;
+      }
+
+      if (e.key === 'Escape' && state.tool === 'ruler' && state.ruler) {
+        e.preventDefault();
+        state.ruler = null;
+        updateHint();
         drawScene();
         return;
       }
@@ -13290,7 +15042,7 @@
   async function previewPlates() {
     const doc = state.doc;
     const draft = state.plateDraft;
-    if (!doc || !draft || state.platePreviewBusy || state.generating) return;
+    if (!doc || !draft || doc.world?.params?.sketch || state.platePreviewBusy || state.generating) return;
     state.platePreviewBusy = true;
     const btn = el.platePreviewBtn;
     const oldLabel = btn.textContent;
@@ -13301,10 +15053,13 @@
       // маска. Ширина 360 px достаточно, чтобы увидеть, куда едут материки.
       const pw = 360;
       const ph = Math.max(160, Math.min(480, Math.round((pw * doc.h) / doc.w)));
+      const layout = window.AF.PlateGeom.scaleLayout(draft, doc.world.hotspots, pw / doc.w, ph / doc.h);
+      const draftKey = JSON.stringify(draft);
       const params = Object.assign({}, doc.world.params, {
         plates: draft.length,
-        plateData: draft.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, a: p.a, c: p.c })),
-        hotspotData: doc.world.hotspots,
+        tectonicVersion: AF.Tectonics.VERSION,
+        plateData: layout.plates,
+        hotspotData: layout.hotspots,
         rivers: 0
       });
       const world = await WorldGen.generate(
@@ -13313,6 +15068,7 @@
       );
 
       const canvas = el.platePreviewCanvas;
+      if (state.doc !== doc || state.plateDraft !== draft || !state.plateEdit || JSON.stringify(draft) !== draftKey) return;
       const ctx = canvas.getContext('2d');
       const off = document.createElement('canvas');
       off.width = pw;
@@ -13321,13 +15077,24 @@
       const img = octx.createImageData(pw, ph);
       const land = (doc.colors && doc.colors.landMid) || [216, 201, 163];
       const sea = (doc.colors && doc.colors.seaDeep) || [63, 143, 216];
+      // Берег в миниатюре приблизительный, ось долины берём в координатах
+      // окончательного листа: изгиб границы зависит от его размера.
+      const relief = worldTectonics(doc) ? AF.Tectonics.build({
+        w: doc.w, h: doc.h, seed: doc.world.seed, plates: draft, tectonicVersion: params.tectonicVersion
+      }) : null;
       for (let i = 0; i < pw * ph; i++) {
         const isLand = world.mask[i] > 127;
         const c = isLand ? land : sea;
         const j = i * 4;
-        img.data[j] = c[0];
-        img.data[j + 1] = c[1];
-        img.data[j + 2] = c[2];
+        let shade = 1;
+        if (isLand && relief?.riftDepth) {
+          const gx = Math.floor((i % pw + 0.5) * doc.w / (pw * relief.cell));
+          const gy = Math.floor((Math.floor(i / pw) + 0.5) * doc.h / (ph * relief.cell));
+          shade -= relief.riftDepth[gy * relief.gw + gx];
+        }
+        img.data[j] = c[0] * shade;
+        img.data[j + 1] = c[1] * shade;
+        img.data[j + 2] = c[2] * shade;
         img.data[j + 3] = 255;
       }
       octx.putImageData(img, 0, 0);
@@ -13367,6 +15134,12 @@
       el.plateCount.textContent = '—';
       return;
     }
+    const sketch = !!state.doc?.world?.params?.sketch;
+    el.plateHelp.textContent = sketch
+      ? T('Черновые плиты показаны поверх берега. Тяните ядро или конец стрелки, чтобы изменить раскладку.')
+      : T('Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.');
+    el.platePreviewBox.hidden = sketch;
+    el.plateApply.textContent = sketch ? T('Применить плиты') : T('Пересобрать мир');
     el.plateCount.textContent = String(draft.length);
     if (full) {
       el.plateList.innerHTML = draft.map((p, i) => {
@@ -13404,7 +15177,8 @@
     if (has) {
       el.plateNote.textContent =
         T('Плита {n}: {kind}.', { n: state.plateSel + 1, kind: T(p.c ? 'континентальная' : 'океаническая') }) + ' ' +
-        T('Тяните ядро или конец стрелки. «Пересобрать мир» применит правку и пересчитает реки; отменить это нельзя.');
+        (sketch ? T('При применении пересчитаются рельеф, климат и реки. Берег и озёра сохранятся.') :
+          T('Тяните ядро или конец стрелки. «Пересобрать мир» применит правку и пересчитает реки; отменить это нельзя.'));
     } else {
       el.plateNote.textContent = T('Выберите плиту в списке или на карте.');
     }
@@ -13426,14 +15200,20 @@
       alert(T('В проекте-чанках редактор плит недоступен: бета — только просмотр.'));
       return;
     }
+    if (state.plateEdit || state.tectonicsOverview || state.generating) return;
     const doc = state.doc;
-    const plates = doc && doc.world && doc.world.plates;
+    let plates = doc?.world?.plates;
+    let hotspots = doc?.world?.hotspots;
+    if (!plates?.length && doc?.world?.params?.sketch) {
+      ({ plates, hotspots } = WorldSketch.suggestTectonics({
+        w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, count: state.gen.plates
+      }));
+    }
     if (!plates || plates.length < 3) {
       alert(T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
       return;
     }
-    if (state.plateEdit) return;
-    state.plateDraft = plates.map((p) => ({ ...p }));
+    state.plateDraft = plates.map((p, i) => ({ ...p, id: p.id ?? i }));
     state.plateSel = 0;
     state.plateDrag = null;
     state.plateEdit = true;
@@ -13445,11 +15225,319 @@
       ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
     }
     doc.plateDraft = state.plateDraft;
+    doc.plateDraftHotspots = hotspots;
     doc.plateSel = 0;
-    el.platesEdit.classList.add('active');
-    el.platesEdit.setAttribute('aria-pressed', 'true');
-    el.platesToggle.classList.add('active');
-    el.platesToggle.setAttribute('aria-pressed', 'true');
+    if (el.platesEdit) {
+      el.platesEdit.classList.add('active');
+      el.platesEdit.setAttribute('aria-pressed', 'true');
+    }
+    el.stage.classList.add('plate-edit');
+    el.statusTool.textContent = T('Плиты');
+    syncPanelModes();
+    syncPlatePanel();
+    updateHint();
+    drawScene();
+  }
+
+  function geologyOverlay() {
+    const doc = state.doc;
+    const plates = state.plateDraft;
+    if (!doc || !plates?.length) return null;
+    const seed = doc.world?.seed || doc.seed || 1;
+    const hotspots = doc.plateDraftHotspots ?? doc.world?.hotspots ?? [];
+    const version = state.plateEdit ? AF.Tectonics.VERSION : doc.world?.params?.tectonicVersion ?? 1;
+    const key = state.tectonicsOverview && state.geoLayer?.draft === plates ? state.geoLayer.key
+      : JSON.stringify([doc.w, doc.h, seed, plates, hotspots, state.plateEdit, version]);
+    if (state.geoLayer?.key !== key || state.geoLayer.events !== doc.geologicEvents || state.geoLayer.assets !== doc.volcanoAssets) {
+      const data = window.AF.Tectonics.geology(plates, doc.w, doc.h, seed, hotspots, state.plateEdit, version, doc.geologicEvents, doc.volcanoAssets);
+      state.geoLayer = { key, draft: plates, events: doc.geologicEvents, assets: doc.volcanoAssets, data };
+    }
+    const pickingVolcano = state.tectonicsOverview && state.geoForm === 'new' && $('geo-kind').value === 'eruption';
+    return { data: state.geoLayer.data, zones: $('geo-zones').checked,
+      volcanoes: $('geo-volcanoes').checked || pickingVolcano,
+      selected: state.tectonicsOverview && state.geoSelection,
+      events: doc.geologicEvents || [], point: state.tectonicsOverview && state.geoPoint };
+  }
+
+  function pickGeologicPoint(pos) {
+    const doc = state.doc;
+    if (pos.x < 0 || pos.y < 0 || pos.x >= doc.w || pos.y >= doc.h) return;
+    state.geoPoint = { x: Math.round(pos.x * 10) / 10, y: Math.round(pos.y * 10) / 10 };
+    if ($('geo-kind').value === 'eruption') {
+      state.geoPoint = null;
+      let nearest = 12 / state.view.zoom;
+      for (const v of geologyOverlay().data.volcanoes) {
+        const distance = Math.hypot(v.x - pos.x, v.y - pos.y);
+        if (distance <= nearest) {
+          nearest = distance;
+          state.geoPoint = { x: v.x, y: v.y, source: v.source };
+        }
+      }
+    }
+    syncGeologicEvents();
+    drawScene();
+  }
+
+  function inspectGeology(pos) {
+    const radius = 9 / state.view.zoom;
+    state.geoSelection = window.AF.Tectonics.pickGeology(geologyOverlay(), pos, radius, geologyLandAt(pos));
+    state.geoNearby = (state.doc.geologicEvents || []).filter(e => Math.hypot(e.x - pos.x, e.y - pos.y) <= radius);
+    if (state.geoNearby.length === 1 && !state.chunkProject) openGeoForm(state.geoNearby[0].kind, state.geoNearby[0]);
+    else closeGeoForm();
+  }
+
+  function closeGeoForm() {
+    state.geoForm = null;
+    state.geoEditing = null;
+    state.geoPoint = null;
+    syncGeologicEvents();
+    drawScene();
+  }
+
+  function geologyLandAt(pos) {
+    const doc = state.doc;
+    return pos.x >= 0 && pos.y >= 0 && pos.x < doc.w && pos.y < doc.h &&
+      (doc.mask ? doc.mask[Math.floor(pos.y) * doc.w + Math.floor(pos.x)] : doc.sample(pos.x, pos.y)) > 127;
+  }
+
+  function resetGeoInteraction() {
+    state.geoNearby = [];
+    state.geoSelection = null;
+    closeGeoForm();
+  }
+
+  function openGeoForm(kind, event = null, point = null) {
+    if (state.chunkProject) return;
+    state.geoForm = event ? 'edit' : 'new';
+    state.geoEditing = event;
+    const pos = event || point;
+    state.geoPoint = pos ? { x: pos.x, y: pos.y } : null;
+    if (pos?.source) state.geoPoint.source = pos.source;
+    $('geo-kind').value = kind;
+    $('geo-date').value = event?.date || '';
+    $('geo-note').value = event?.note || '';
+    const directions = [T('Север'), T('Северо-восток'), T('Восток'), T('Юго-восток'),
+      T('Юг'), T('Юго-запад'), T('Запад'), T('Северо-запад')];
+    for (const effect of ['ash', 'lava']) {
+      const select = $('geo-' + effect);
+      select.replaceChildren(new Option(T('Без следа'), ''),
+        ...directions.map((label, i) => new Option(label, String(i))));
+      select.value = event ? String(event.effects?.[effect] ?? '') : effect === 'ash' ? '2' : '4';
+    }
+    $('geo-history').open = true;
+    syncGeologicEvents();
+    drawScene();
+  }
+
+  function commitGeoEvents(before, after) {
+    state.doc.geologicEvents = after;
+    state.view.resetTiles();
+    pushUndo({ type: 'geologic-event', before, after });
+    resetGeoInteraction();
+    setDirty(true);
+    updateMeta();
+  }
+
+  function geoButton(text, action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost btn-wide';
+    button.textContent = text;
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function geoEventButton(e) {
+    const text = [e.kind === 'quake' ? T('Землетрясение') : T('Извержение'), e.date,
+      `(${Math.round(e.x)}, ${Math.round(e.y)})`, e.note].filter(Boolean).join(' · ');
+    return geoButton(text, () => {
+      state.view.cx = e.x;
+      state.view.cy = e.y;
+      state.geoNearby = [];
+      state.geoSelection = null;
+      openGeoForm(e.kind, e);
+    });
+  }
+
+  function applyVolcanoAsset(doc, source, rel) {
+    const assets = { ...doc.volcanoAssets };
+    if (rel) assets[source] = rel;
+    else delete assets[source];
+    doc.volcanoAssets = assets;
+    pinMapAssets();
+    state.view.resetTiles();
+    if (state.tectonicsOverview) syncGeoCard();
+    drawScene();
+  }
+
+  function changeVolcanoAsset(doc, source, rel) {
+    const before = doc.volcanoAssets?.[source] || null;
+    if (state.doc !== doc || before === rel) return;
+    pushUndo({ type: 'volcano-asset', source, before, after: rel });
+    applyVolcanoAsset(doc, source, rel);
+    setDirty(true);
+    updateMeta();
+  }
+
+  function syncGeoCard() {
+    const card = $('geo-card');
+    const item = state.geoSelection;
+    const lines = [];
+    card.replaceChildren();
+    if (item?.from) {
+      const movement = { converge: T('Сближение'), diverge: T('Расхождение'),
+        slide: T('Сдвиг вдоль границы'), quiet: T('Слабое относительное движение') };
+      const describe = i => {
+        const p = state.plateDraft[i];
+        return T('Плита {n}', { n: i + 1 }) + ' · ' +
+          (p.c === 1 || p.continental === true ? T('Континентальная') : T('Океаническая'));
+      };
+      lines.push(movement[item.motion], describe(item.a), describe(item.b));
+      lines.push(T('Поперёк границы: {n} · вдоль: {s}', { n: item.normal.toFixed(2), s: Math.abs(item.shear).toFixed(2) }));
+      lines.push(item.high ? T('Высокая сейсмическая активность') : item.activity === 'low'
+        ? T('Низкая сейсмическая активность') : T('Средняя сейсмическая активность'));
+      if (item.sinking != null) lines.push(T('Плита {n} погружается под соседнюю.', { n: item.sinking + 1 }));
+    } else if (item) {
+      lines.push(item.age ? T('Старый центр горячей точки') : item.hotspot ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции'));
+      if (item.chain != null) {
+        lines.push(T('Горячая точка №{n}', { n: item.chain + 1 }));
+        lines.push(geologyLandAt(item) ? T('Центр на суше') : T('Подводный вулканический центр'));
+        const count = state.geoLayer.data.oldCenters.filter(p => p.chain === item.chain).length + 1;
+        lines.push(T('Центр {n} из {total}, от молодого к старому.', { n: (item.age || 0) + 1, total: count }));
+      }
+    } else if (!state.geoNearby.length) {
+      lines.push(T('Выберите на карте границу, вулкан или метку события.'));
+    }
+    for (const text of lines) {
+      const line = document.createElement('div');
+      line.textContent = text;
+      card.append(line);
+    }
+    if (item && !item.from && !item.age && !state.chunkProject) {
+      card.append(geoButton(T('Записать извержение'), () => openGeoForm('eruption', null, item)));
+    }
+    if (item?.source && !state.chunkProject) {
+      const doc = state.doc, source = item.source, rel = doc.volcanoAssets?.[source];
+      card.append(geoButton(T('Выбрать спрайт'), async () => {
+        const choice = await chooseCitySymbol(rel);
+        if (choice?.ok) changeVolcanoAsset(doc, source, choice.rel);
+      }));
+      if (rel) card.append(geoButton(T('Вернуть стандартный вид'), () => changeVolcanoAsset(doc, source, null)));
+    }
+    if (state.geoNearby.length > 1 && !state.chunkProject) {
+      card.append(document.createTextNode(T('События в этом месте')));
+      for (const e of state.geoNearby) card.append(geoEventButton(e));
+    }
+  }
+
+  function syncGeologicEvents() {
+    syncGeoCard();
+    $('geo-form').hidden = !state.geoForm;
+    $('geo-effects').hidden = $('geo-kind').value !== 'eruption';
+    $('geo-new').hidden = state.geoForm === 'new';
+    $('geo-delete').hidden = !state.geoEditing;
+    $('geo-kind').disabled = !!state.geoEditing;
+    $('geo-add').textContent = state.geoEditing ? T('Сохранить изменения') : T('Записать событие');
+    const point = state.geoPoint;
+    $('geo-position').textContent = point ? `(${Math.round(point.x)}, ${Math.round(point.y)})`
+      : $('geo-kind').value === 'quake' ? T('Укажите эпицентр на карте.')
+      : geologyOverlay().data.volcanoes.length ? T('Выберите вулкан на карте.') : T('На этих плитах нет активных вулканов.');
+    if (typeof state.geoEditing?.source === 'string') {
+      const current = geologyOverlay().data.volcanoes.find(v => v.source === state.geoEditing.source);
+      const origin = state.geoEditing.source.startsWith('hotspot/') ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции');
+      $('geo-position').textContent += ' · ' + origin + ' · ' + (current
+        ? T('Источник сейчас: {x}, {y}', { x: Math.round(current.x), y: Math.round(current.y) })
+        : T('Источник отсутствует на нынешней карте'));
+    }
+    $('geo-add').disabled = !point;
+    const list = $('geo-events');
+    list.replaceChildren();
+    for (const e of state.doc.geologicEvents || []) {
+      const row = document.createElement('li');
+      row.append(geoEventButton(e));
+      list.append(row);
+    }
+  }
+
+  /** Безопасный вход в тектонику: видим состояние, но ещё ничего не правим. */
+  function openTectonicsOverview() {
+    if (state.plateEdit || state.tectonicsOverview || state.generating) return;
+    const doc = state.doc;
+    let plates = doc?.world?.plates;
+    let overviewHotspots = doc?.world?.hotspots;
+    if (state.chunkProject && !plates?.length) {
+      alert(T('В этом проекте не сохранены плиты.'));
+      return;
+    }
+    if (!plates?.length && doc?.world?.params?.sketch && !state.chunkProject) {
+      ({ plates, hotspots: overviewHotspots } = WorldSketch.suggestTectonics({
+        w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, count: state.gen.plates
+      }));
+    }
+    if (!plates || plates.length < 3) {
+      alert(T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
+      return;
+    }
+    state.plateDraft = plates.map((p, i) => ({ ...p, id: p.id ?? i }));
+    state.plateSel = 0;
+    state.tectonicsOverview = true;
+    el.tectonicsEdit.hidden = !!state.chunkProject;
+    $('tectonics-edit-note').hidden = !!state.chunkProject;
+    $('tectonics-legacy').hidden = (doc.world?.params?.tectonicVersion ?? 1) >= AF.Tectonics.VERSION;
+    $('geo-history').hidden = !!state.chunkProject;
+    doc.plateDraftHotspots = overviewHotspots;
+    state.geoPoint = null;
+    $('geo-history').open = false;
+    state.geoSelection = null;
+    state.geoNearby = [];
+    state.geoForm = null;
+    state.geoEditing = null;
+    $('geo-date').value = $('geo-note').value = '';
+    syncGeologicEvents();
+    syncPanelModes();
+    syncPlatePanel();
+    if (el.tectonicsOverview) el.tectonicsOverview.hidden = false;
+    if (el.plateBlock) el.plateBlock.classList.add('overview');
+    updateHint();
+    drawScene();
+  }
+
+  function closeTectonicsOverview() {
+    if (!state.tectonicsOverview) return;
+    state.doc.plateDraftHotspots = null;
+    state.geoLayer = null;
+    state.geoPoint = null;
+    state.tectonicsOverview = false;
+    state.plateDraft = null;
+    state.plateSel = -1;
+    if (el.tectonicsOverview) el.tectonicsOverview.hidden = true;
+    if (el.plateBlock) el.plateBlock.classList.remove('overview');
+    syncPanelModes();
+    updateHint();
+    drawScene();
+  }
+
+  async function beginPlateEditing() {
+    if (state.chunkProject) return;
+    if (!state.tectonicsOverview || !state.plateDraft) return;
+    const text = ((state.doc.world?.params?.tectonicVersion ?? 1) < AF.Tectonics.VERSION
+      ? T('При пересборке карта перейдёт на модель рельефа с рифтовыми долинами.') + ' ' : '') +
+      T('Правка плит меняет устройство мира. После изменений потребуется пересобрать мир; берег, реки и острова могут измениться. Перейти в режим редактирования?');
+    if (!await appConfirm(text)) return;
+    const doc = state.doc;
+    state.tectonicsOverview = false;
+    if (el.tectonicsOverview) el.tectonicsOverview.hidden = true;
+    if (el.plateBlock) el.plateBlock.classList.remove('overview');
+    state.plateEdit = true;
+    state.showPlates = true;
+    state.platePreviewDirty = true;
+    state.platePreviewShown = false;
+    doc.plateDraft = state.plateDraft;
+    doc.plateSel = state.plateSel;
+    if (el.platesEdit) {
+      el.platesEdit.classList.add('active');
+      el.platesEdit.setAttribute('aria-pressed', 'true');
+    }
     el.stage.classList.add('plate-edit');
     el.statusTool.textContent = T('Плиты');
     syncPanelModes();
@@ -13468,14 +15556,22 @@
     state.platePreviewShown = false;
     if (state.doc) {
       state.doc.plateDraft = null;
+      state.doc.plateDraftHotspots = null;
       state.doc.plateSel = undefined;
+      if (!state.doc.world?.plates?.length) {
+        state.showPlates = false;
+      }
     }
     if (el.platePreviewCanvas) {
       const ctx = el.platePreviewCanvas.getContext('2d');
       ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
     }
-    el.platesEdit.classList.remove('active');
-    el.platesEdit.setAttribute('aria-pressed', 'false');
+    if (el.platesEdit) {
+      if (el.platesEdit) {
+        el.platesEdit.classList.remove('active');
+        el.platesEdit.setAttribute('aria-pressed', 'false');
+      }
+    }
     el.stage.classList.remove('plate-edit');
     el.statusTool.textContent = T(TOOL_NAMES[state.tool] || state.tool);
     syncPanelModes();
@@ -13544,6 +15640,7 @@
     const a = Math.random() * Math.PI * 2;
     const speed = 0.4 + Math.random() * 0.8;
     draft.push({
+      id: crypto.randomUUID(),
       x: state.doc.w * (0.25 + Math.random() * 0.5),
       y: state.doc.h * (0.25 + Math.random() * 0.5),
       vx: Math.cos(a) * speed,
@@ -13575,35 +15672,92 @@
     drawScene();
   }
 
+  async function applySketchPlates(doc, draft) {
+    const text = T('Применить {n} плит и пересчитать рельеф, климат и реки? Берег, озёра и ручные объекты сохранятся.', {
+      n: draft.length
+    }) + '\n\n' + T('Отменить пересборку нельзя.');
+    if (!await appConfirm(text)) return;
+    const plates = draft.map((p) => ({ ...p }));
+    const hotspots = (doc.plateDraftHotspots || []).map((spot) => ({ ...spot }));
+    state.generating = true;
+    busy(T('Пересчитываем рельеф, климат и реки…'));
+    showWorldProgress({
+      seed: doc.seed,
+      worldType: doc.world?.params?.worldType,
+      title: T('Пересобираем карту'),
+      stage: T('Пересчитываем рельеф, климат и реки…')
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const built = WorldSketch.build({
+        w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, plates, hotspots,
+        params: { ...doc.world.params, tectonics: 1, tectonicVersion: AF.Tectonics.VERSION, plates: plates.length }
+      });
+      if (!built) throw new Error(T('Для расчёта рельефа нужно больше суши.'));
+      if (doc !== state.doc) return;
+      const hydro = preserveHandHydro(built.hydro, doc.hydro);
+      doc.applyWorld(built.world);
+      doc.setHydro(hydro);
+      doc.setClimate(hydro.climate);
+      doc.setMountains(built.mountains);
+      doc.hydroStale = false;
+      doc.rebuildSdfAll();
+      state.view.resetTiles();
+      syncMountainsToggle();
+      syncClimatePanel();
+      updateMeta();
+      setDirty(true);
+      closePlateEditor();
+      updateWorldProgress(T('Карта готова'), 1);
+    } catch (err) {
+      console.error(err);
+      alert(T('Пересборка не удалась:') + ' ' + err.message);
+    } finally {
+      hideWorldProgress();
+      idle();
+      state.generating = false;
+    }
+  }
+
   async function applyPlateEdits() {
     if (state.chunkProject) return;
     const doc = state.doc;
     const draft = state.plateDraft;
     if (!doc || !draft || state.generating) return;
+    if (doc.world?.params?.sketch) return applySketchPlates(doc, draft);
     const handWater = !!(doc.hydro && doc.hydro.rivers && doc.hydro.rivers.some((r) => r && r.source === 'hand'));
     const text =
       T('Пересобрать мир по {n} плитам?', { n: draft.length }) + '\n\n' +
       T('Берег, острова и реки изменятся. Символы и надписи останутся на своих местах.') + ' ' +
       (handWater ? T('Ручная вода сохранится, но может оказаться не на месте.') + ' ' : '') +
       T('Отменить пересборку нельзя.');
-    if (!window.confirm(text)) return;
+    if (!await appConfirm(text)) return;
 
     const oldDensity = doc.world.params && doc.world.params.rivers != null
       ? doc.world.params.rivers
       : state.gen.rivers / 100;
     const params = Object.assign({}, doc.world.params, {
       plates: draft.length,
-      plateData: draft.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, a: p.a, c: p.c })),
+      tectonicVersion: AF.Tectonics.VERSION,
+      plateData: draft,
       hotspotData: doc.world.hotspots,
       rivers: 0
     });
 
     state.generating = true;
     busy(T('Пересобираем мир… 0%'));
+    showWorldProgress({
+      seed: doc.world.seed,
+      worldType: params.worldType,
+      title: T('Пересобираем карту')
+    });
     try {
       const world = await WorldGen.generate(
         { w: doc.w, h: doc.h, seed: doc.world.seed, ...params },
-        (stage, ratio) => setBusyText(`${stage}… ${Math.round(ratio * 100)}%`)
+        (stage, ratio) => {
+          setBusyText(`${stage}… ${Math.round(ratio * 100)}%`);
+          updateWorldProgress(stage + '…', ratio * 0.9);
+        }
       );
       // Тектоника — из параметров карты, а не из новой генерации: «Пересобрать
       // мир» на старой карте не должен молча включить тектонику.
@@ -13617,12 +15771,15 @@
       world.params.widthKm = params.widthKm;
       doc.applyWorld(world);
       doc.plateDraft = null;
+      doc.plateDraftHotspots = null;
       doc.plateSel = undefined;
       state.view.resetTiles();
 
       if (Hydro && oldDensity > 0.02) {
         try {
           setBusyText(T('Реки и озёра…'));
+          updateWorldProgress(T('Реки и озёра…'), 0.92);
+          await new Promise((resolve) => setTimeout(resolve, 20));
           const built = Hydro.build({
             mask: doc.mask,
             w: doc.w,
@@ -13633,6 +15790,7 @@
             carveLakes: true,
             cleanSourceLakes: true,
             tectonics: tec,
+            tectonicVersion: world.params.tectonicVersion,
             plates: doc.world.plates,
             hotspots: doc.world.hotspots,
             climate: worldClimate(doc),
@@ -13640,25 +15798,37 @@
           });
           if (built.carvedMask) doc.mask = built.carvedMask;
           doc.setHydro(preserveHandHydro(built, doc.hydro));
+          doc.setClimate(built.climate || null);
           doc.hydroStale = false;
         } catch (hydroErr) {
           // Мир уже пересобран; вода — не повод откатывать его целиком.
           console.warn('Реки после пересборки не пересчитались:', hydroErr);
           doc.hydroStale = true;
         }
+      } else if (Hydro && worldClimate(doc)) {
+        const previous = doc.hydro;
+        buildWorldHydro(doc, doc.mask, world.seed, 0);
+        if (doc.hydro) doc.setHydro(preserveHandHydro(doc.hydro, previous));
+        else if (previous) { doc.setHydro(previous); doc.hydroStale = true; }
       } else if (doc.hydro) {
         // Вода осталась, но берег другой: честно помечаем, а не стираем.
         doc.hydroStale = true;
       }
       // Горы зависят от того же рельефа, что и реки: после пересборки мира
       // их нужно посчитать заново, иначе цепи останутся от старого берега.
+      updateWorldProgress(T('Горы…'), 0.97);
+      await new Promise((resolve) => setTimeout(resolve, 20));
       buildWorldMountains(doc);
       // setHydro сбрасывает поле расстояний; собираем его уже с новой водой.
+      updateWorldProgress(T('Подготавливаем отображение…'), 0.99);
       doc.rebuildSdfAll();
       syncMountainsToggle();
       syncClimatePanel();
 
       state.plateEdit = false;
+      // Границы плит включаются только на время правки; после пересборки
+      // возвращаем обычный вид карты. Включить их снова можно в «Видимости».
+      state.showPlates = false;
       state.plateDraft = null;
       state.plateSel = -1;
       state.plateDrag = null;
@@ -13674,14 +15844,17 @@
       el.stage.classList.remove('plate-edit');
       el.statusTool.textContent = T(TOOL_NAMES[state.tool] || state.tool);
       syncPanelModes();
+      if (state.visibilityOpen) renderVisibilityList();
       updateMeta();
       updateHint();
       drawScene();
       setDirty(true);
+      updateWorldProgress(T('Карта готова'), 1);
     } catch (err) {
       console.error(err);
       alert(T('Пересборка не удалась:') + ' ' + err.message);
     } finally {
+      hideWorldProgress();
       idle();
       state.generating = false;
     }
@@ -13689,6 +15862,10 @@
 
   function togglePlates() {
     const plates = state.doc && state.doc.world && state.doc.world.plates;
+    if (!plates?.length && state.doc?.world?.params?.sketch) {
+      openTectonicsOverview();
+      return;
+    }
     if (!plates || !plates.length) {
       alert(T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
       return;
@@ -13698,8 +15875,10 @@
       return;
     }
     state.showPlates = !state.showPlates;
-    el.platesToggle.classList.toggle('active', state.showPlates);
-    el.platesToggle.setAttribute('aria-pressed', String(state.showPlates));
+    if (el.platesToggle) {
+      el.platesToggle.classList.toggle('active', state.showPlates);
+      el.platesToggle.setAttribute('aria-pressed', String(state.showPlates));
+    }
     updateHint();
     drawScene();
   }
@@ -13710,18 +15889,87 @@
     updateZoomLabel();
   }
 
+  function setProjectMenu(open) {
+    if (!el.projectMenu || !el.projectMenuPopup || !el.projectMenuToggle) return;
+    el.projectMenu.classList.toggle('open', open);
+    el.projectMenuPopup.hidden = !open;
+    el.projectMenuToggle.setAttribute('aria-expanded', String(open));
+    if (open) el.projectMenuPopup.querySelector('button:not([hidden])')?.focus();
+  }
+
+  async function renderRecentMaps() {
+    if (!el.fileRecentList) return;
+    el.fileRecentList.replaceChildren();
+    const files = await window.api.recentMaps().catch(() => []);
+    if (!files.length) {
+      const empty = document.createElement('button');
+      empty.type = 'button';
+      empty.disabled = true;
+      empty.textContent = T('Нет недавних карт');
+      el.fileRecentList.appendChild(empty);
+      return;
+    }
+    for (const file of files) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.role = 'menuitem';
+      button.title = file;
+      const name = document.createElement('span');
+      name.className = 'recent-map-name';
+      name.textContent = file.split(/[\\/]/).pop();
+      button.appendChild(name);
+      button.addEventListener('click', async () => {
+        setFileMenu(false);
+        openMapFromShell(await window.api.openMapPath(file));
+      });
+      el.fileRecentList.appendChild(button);
+    }
+  }
+
+  function setFileMenu(open) {
+    if (!el.fileMenu || !el.fileMenuPopup || !el.fileMenuToggle) return;
+    if (open) setProjectMenu(false);
+    el.fileMenu.classList.toggle('open', open);
+    el.fileMenuPopup.hidden = !open;
+    el.fileMenuToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      window.api.currentPath().then((path) => { if (el.revealMap) el.revealMap.disabled = !path; }).catch(() => {});
+      renderRecentMaps();
+      el.fileMenuPopup.querySelector('button:not([disabled])')?.focus();
+    }
+  }
+
   function handleAction(action) {
-    if ($('city-editor').open) return;
+    if (el.worldSketch?.open || $('city-editor').open) return;
+    if (action !== 'toggle-project-menu') setProjectMenu(false);
+    if (action !== 'toggle-file-menu') setFileMenu(false);
     switch (action) {
+      case 'toggle-file-menu': setFileMenu(!el.fileMenu.classList.contains('open')); break;
+      case 'toggle-project-menu': setProjectMenu(!el.projectMenu.classList.contains('open')); break;
+      case 'toggle-land-tools': toggleToolGroup('land'); break;
+      case 'toggle-water-tools': toggleToolGroup('water'); break;
+      case 'select-free-stamp':
+        setTool('stamp');
+        setStampFlyout(false);
+        openBrowser();
+        break;
+      case 'set-height-raise': setTool('height'); state.heightBrush.raise = true; syncHeightPanel(); break;
+      case 'set-height-lower': setTool('height'); state.heightBrush.raise = false; syncHeightPanel(); break;
       case 'new': showStart(); break;
       case 'rebuild-hydro': rebuildHydro(); break;
+      case 'world-sketch': openWorldSketch(); break;
+      case 'world-sketch-return': returnToWorldSketch(); break;
       case 'delete-water': deleteWater(); break;
       case 'open': openMap(); break;
+      case 'import-map': openMap(); break;
       case 'project-open': openChunkProject(); break;
       case 'project-save': saveAsChunkProject(); break;
+      case 'project-create-large': openChunkWizard(); break;
       case 'save': saveMap(false); break;
       case 'save-as': saveMap(true); break;
       case 'export': exportPng(); break;
+      case 'reveal-map': window.api.revealMap(); break;
+      case 'reveal-project': window.api.revealProject(); break;
       case 'undo': undo(); break;
       case 'redo': redo(); break;
       case 'zoom-in': zoomBy(1.25); break;
@@ -13730,7 +15978,7 @@
       case 'toggle-grid': toggleGrid(); break;
       case 'toggle-plates': togglePlates(); break;
       case 'toggle-mountains': toggleMountains(); break;
-      case 'edit-plates': openPlateEditor(); break;
+      case 'edit-plates': openTectonicsOverview(); break;
       case 'edit-climate': openClimatePanel(); break;
       case 'refresh-assets': loadAssets(); break;
       case 'import-assets': importAssetsDialog(); break;
@@ -13753,8 +16001,65 @@
   async function init() {
     el.canvas = $('view');
     el.stage = $('stage');
+    el.fileMenu = $('file-menu');
+    el.fileMenuToggle = $('file-menu-toggle');
+    el.fileMenuPopup = $('file-menu-popup');
+    el.fileRecentList = $('file-recent-list');
+    el.revealMap = $('reveal-map');
+    el.projectMenu = $('project-menu');
+    el.projectMenuToggle = $('project-menu-toggle');
+    el.projectMenuPopup = $('project-menu-popup');
     el.busy = $('busy');
     el.busyText = $('busy-text');
+    el.chunkWizard = $('chunk-wizard');
+    el.worldSketch = $('world-sketch');
+    el.worldSketchReturn = $('world-sketch-return');
+    el.worldSketchBefore = $('world-sketch-before');
+    el.worldSketchAfter = $('world-sketch-after');
+    el.worldSketchKeep = $('world-sketch-keep');
+    el.worldSketchValue = $('world-sketch-value');
+    el.worldSketchStatus = $('world-sketch-status');
+    el.worldSketchCreate = $('world-sketch-create');
+    el.worldSketchCancel = $('world-sketch-cancel');
+    el.chunkWizardClose = $('chunk-wizard-close');
+    el.chunkWizardCancel = $('chunk-wizard-cancel');
+    el.chunkWizardCreate = $('chunk-wizard-create');
+    el.chunkWorldSize = $('chunk-world-size');
+    el.chunkWorldAspect = $('chunk-world-aspect');
+    el.chunkWorldType = $('chunk-world-type');
+    el.chunkWorldSeed = $('chunk-world-seed');
+    el.chunkWorldSeedRoll = $('chunk-world-seed-roll');
+    el.chunkWorldLand = $('chunk-world-land');
+    el.chunkWorldIslands = $('chunk-world-islands');
+    el.chunkWorldCoast = $('chunk-world-coast');
+    el.chunkLandValue = $('chunk-land-value');
+    el.chunkIslandsValue = $('chunk-islands-value');
+    el.chunkCoastValue = $('chunk-coast-value');
+    el.chunkWizardSummary = $('chunk-wizard-summary');
+    el.chunkTypeState = $('chunk-type-state');
+    el.chunkParamInputs = Array.from(document.querySelectorAll('[data-chunk-param]'));
+    el.chunkPreviewBuild = $('chunk-preview-build');
+    el.chunkPreviewCanvas = $('chunk-preview-canvas');
+    el.chunkPreviewFrame = el.chunkPreviewCanvas.parentElement;
+    el.chunkPreviewEmpty = $('chunk-preview-empty');
+    el.chunkProgress = $('chunk-progress');
+    el.chunkProgressStage = $('chunk-progress-stage');
+    el.chunkProgressBar = $('chunk-progress-bar');
+    el.chunkProgressPercent = $('chunk-progress-percent');
+    el.chunkProgressDone = $('chunk-progress-done');
+    el.chunkProgressStored = $('chunk-progress-stored');
+    el.chunkProgressWater = $('chunk-progress-water');
+    el.chunkProgressTime = $('chunk-progress-time');
+    el.chunkProgressCancel = $('chunk-progress-cancel');
+    el.worldProgress = $('world-progress');
+    el.worldProgressTitle = $('world-progress-title');
+    el.worldProgressStage = $('world-progress-stage');
+    el.worldProgressBar = $('world-progress-bar');
+    el.worldProgressPercent = $('world-progress-percent');
+    el.worldProgressSize = $('world-progress-size');
+    el.worldProgressType = $('world-progress-type');
+    el.worldProgressSeed = $('world-progress-seed');
+    el.worldProgressTime = $('world-progress-time');
     el.statusTool = $('status-tool');
     el.statusCoords = $('status-coords');
     el.statusHint = $('status-hint');
@@ -13762,9 +16067,9 @@
     el.docName = $('doc-name');
     el.zoomLabel = $('zoom-label');
     el.gridToggle = $('grid-toggle');
-    el.platesToggle = $('plates-toggle');
-    el.platesEdit = $('plates-edit');
-    el.mountainsToggle = $('mountains-toggle');
+    el.platesToggle = null;
+    el.platesEdit = $('tectonics-tool');
+    el.mountainsToggle = null;
     el.plateBlock = $('plate-block');
     el.plateCount = $('plate-count');
     el.plateList = $('plate-list');
@@ -13778,8 +16083,13 @@
     el.plateApply = $('plate-apply');
     el.plateNote = $('plate-note');
     el.platePreviewCanvas = $('plate-preview-canvas');
+    el.platePreviewBox = $('plate-preview-box');
+    el.plateHelp = $('plate-help');
     el.platePreviewBtn = $('plate-preview');
-    el.climateToggle = $('climate-toggle');
+    el.tectonicsOverview = $('tectonics-overview');
+    el.tectonicsEdit = $('tectonics-edit');
+    el.tectonicsOverviewClose = $('tectonics-overview-close');
+    el.climateToggle = $('climate-tool');
     el.climateBlock = $('climate-block');
     el.climateHint = $('climate-hint');
     el.climateEquator = $('climate-equator');
@@ -13798,14 +16108,23 @@
     el.side = $('side');
     el.toolsToggle = $('tools-toggle');
     el.toolsDrawer = $('tools-drawer');
+    el.systemsToggle = $('systems-toggle');
+    el.systemsDrawer = $('systems-drawer');
     el.waterTool = $('water-tool');
     el.waterFlyout = $('water-flyout');
     el.stampFlyout = $('stamp-flyout');
     el.stampTool = el.stampFlyout.previousElementSibling;
+    el.utilityTool = $('utility-tool');
+    el.utilityFlyout = $('utility-flyout');
     el.landTool = $('land-tool');
     el.landFlyout = $('land-flyout');
     el.metaSize = $('meta-size');
+    el.projectRegions = $('project-regions');
+    el.projectRegionList = $('project-region-list');
+    el.projectRegionAdd = $('project-region-add');
+    el.projectRegionExit = $('project-region-exit');
     el.metaWorld = $('meta-world');
+    el.sketchPlates = $('sketch-plates');
     el.metaSeed = $('meta-seed');
     el.metaStamps = $('meta-stamps');
     el.metaHydro = $('meta-hydro');
@@ -13862,8 +16181,14 @@
     el.marshDelete = $('marsh-delete');
     el.regionInfo = $('region-info');
     el.regionWater = $('region-water');
+    el.regionLand = $('region-land');
     el.regionClear = $('region-clear');
     el.countryBlock = $('country-block');
+    el.provinceCreate = $('province-create');
+    el.provinceName = $('province-name');
+    el.provinceNameField = $('province-name-field');
+    el.provinceList = $('province-list');
+    el.provinceHint = $('province-hint');
     el.countryCount = $('country-count');
     el.countryName = $('country-name');
     el.countryColor = $('country-color');
@@ -13939,12 +16264,13 @@
     el.startScreen = $('start-screen');
     el.startAspects = $('start-aspects');
     el.startSizes = $('start-sizes');
-    el.startLegacy = $('start-legacy');
     el.startCreate = $('start-create');
     el.startOpen = $('start-open');
     el.startCancel = $('start-cancel');
     el.sheetRect = $('sheet-rect');
     el.sheetPreview = $('sheet-preview');
+    el.sheetWorldPreview = $('sheet-world-preview');
+    el.sheetPreviewState = $('sheet-preview-state');
     el.sheetNote = $('sheet-note');
     el.sheetW = $('sheet-w');
     el.sheetH = $('sheet-h');
@@ -13960,6 +16286,9 @@
     el.startLayers = $('start-layers');
     el.seedInput = $('seed-input');
     el.seedRoll = $('seed-roll');
+    el.startWorldReset = $('start-world-reset');
+    el.worldWidthScale = $('world-width-scale');
+    el.worldWidthKm = $('world-width-km');
     el.customize = $('customize-modal');
     el.custClose = document.querySelector('#customize-modal [data-action="close-customize"]');
     el.custHeadBadge = $('cust-head-badge');
@@ -13990,6 +16319,7 @@
     el.visibilityAll = $('visibility-all');
     el.mapMode = $('map-mode');
     el.heightLegend = $('height-legend');
+    el.biomeTip = $('biome-tip');
     el.heightLegendBar = $('height-legend-bar');
     el.heightLegendTicks = $('height-legend-ticks');
     el.presetDialog = $('preset-dialog');
@@ -14004,10 +16334,25 @@
     el.exitDialog = $('exit-dialog');
     el.exitDocName = $('exit-doc-name');
     el.exitSave = el.exitDialog.querySelector('[data-exit-choice="save"]');
+    el.recoveryDialog = $('recovery-dialog');
+    el.recoveryName = $('recovery-name');
+    el.recoveryTime = $('recovery-time');
+    el.recoveryOpen = el.recoveryDialog.querySelector('[data-recovery-choice="open"]');
+    el.messageDialog = $('message-dialog');
+    el.messageTitle = $('message-title');
+    el.messageText = $('message-text');
+    el.messageIcon = $('message-icon');
+    el.messageCancel = $('message-cancel');
+    el.messageOk = $('message-ok');
+    el.appError = $('app-error');
+    el.appErrorText = $('app-error-text');
+    el.appErrorClose = $('app-error-close');
 
     state.view = new MapView(el.canvas, el.stage);
     window.__stilus = state; // доступ для отладки и автотестов
     window.__stilusAction = handleAction; // меню/кнопки в автотестах
+    window.__stilusConfirm = appConfirm;
+    window.__stilusWorldProgress = { show: showWorldProgress, update: updateWorldProgress, hide: hideWorldProgress };
 
     // Язык читаем до первой отрисовки: иначе подписи, собранные в JS, родятся
     // по-русски и сами не перерисуются.
@@ -14092,9 +16437,46 @@
     }
 
     ensureAssetCaches();
+    const closeWizard = () => closeChunkWizard();
+    el.chunkWizardClose.addEventListener('click', closeWizard);
+    el.chunkWizardCancel.addEventListener('click', closeWizard);
+    el.chunkWizard.addEventListener('pointerdown', (e) => { if (e.target === el.chunkWizard) closeWizard(); });
+    for (const input of [el.chunkWorldSize, el.chunkWorldAspect, el.chunkWorldSeed, el.chunkWorldLand, el.chunkWorldIslands, el.chunkWorldCoast]) {
+      input.addEventListener('input', () => {
+        invalidateChunkPreview(input === el.chunkWorldLand || input === el.chunkWorldIslands || input === el.chunkWorldCoast);
+        updateChunkWizard();
+      });
+    }
+    el.chunkWorldType.addEventListener('change', applyChunkWizardType);
+    for (const input of el.chunkParamInputs) input.addEventListener('input', () => {
+      if (input.disabled) return;
+      invalidateChunkPreview(true);
+      updateChunkWizard();
+    });
+    el.chunkWorldSeedRoll.addEventListener('click', () => { el.chunkWorldSeed.value = randomSeed(); invalidateChunkPreview(false); });
+    el.chunkPreviewBuild.addEventListener('click', buildChunkPreview);
+    el.chunkWizardCreate.addEventListener('click', () => {
+      const options = chunkWizardOptions();
+      closeChunkWizard();
+      createLargeChunkProject(options);
+    });
+    el.chunkProgressCancel.addEventListener('click', cancelChunkCreation);
+    el.worldSketchKeep.addEventListener('input', invalidateWorldSketchPreview);
+    el.worldSketchKeep.addEventListener('change', updateWorldSketchPreview);
+    el.worldSketchCancel.addEventListener('click', () => el.worldSketch.close());
+    el.worldSketchCreate.addEventListener('click', applyWorldSketch);
+    el.worldSketch.addEventListener('cancel', (event) => {
+      if (state.worldSketch.applying) event.preventDefault();
+    });
+    el.worldSketch.addEventListener('close', clearWorldSketch);
     bindAssetVirtualScroll();
     bindAssetExtras();
     if (window.api.onAssetsChanged) window.api.onAssetsChanged(scheduleAssetReload);
+    if (window.api.onProjectCreateProgress) {
+      window.api.onProjectCreateProgress((p) => {
+        if (state.generating && p && p.total) updateChunkProgress('chunks', p.done / p.total, p);
+      });
+    }
     // Библиотека ленивая: список без пикселей, картинки — по требованию.
     // `assetsReady` ждёт открытие карты, чтобы не искать символы в пустом списке.
     assetsReady = loadAssetSettings()
@@ -14106,7 +16488,26 @@
     loadWorldTypes().then(() => loadNewMapOptions());
     state.lastAppearancePromise = loadLastAppearance();
     loadTheme();
+
+    // Сохранность: ошибки должны быть видны, копия — писаться сама,
+    // а несохранённая работа прошлого запуска — предлагаться к восстановлению.
+    installErrorHandlers();
+    startAutosave();
+    checkRecovery();
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  // Сбой инициализации раньше давал пустое окно без единого слова: разметка
+  // не достроена, обработчики не навешены, спросить некого. Теперь причина
+  // видна на экране и в консоли.
+  document.addEventListener('DOMContentLoaded', () => {
+    init().catch((err) => {
+      console.error(err);
+      const box = document.getElementById('app-error');
+      const text = document.getElementById('app-error-text');
+      if (box && text) {
+        text.textContent = 'Stilus не смог запуститься: ' + ((err && err.message) || err);
+        box.hidden = false;
+      }
+    });
+  });
 })();

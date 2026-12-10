@@ -76,6 +76,12 @@
         : null;
       out.push({
         id,
+        ...(Array.isArray(raw.provinces) && raw.provinces.length ? {
+          provinces: raw.provinces.flatMap((p) => {
+            const pts = cleanPart(p && p.pts);
+            return pts ? [{ name: String(p.name || '').trim().slice(0, 120), pts }] : [];
+          })
+        } : {}),
         name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 120) : null,
         parts,
         color: typeof raw.color === 'string' && HEX.test(raw.color) ? raw.color.toLowerCase() : DEFAULT_COLOR,
@@ -88,6 +94,19 @@
       });
     }
     return out;
+  }
+
+  // Для первого ручного контура требуется свободная область внутри одной части страны.
+  function fitsProvince(country, pts) {
+    if (pts.length < 3 || Math.abs(signedArea(pts)) < 1) return false;
+    const edges = pts.map((a, i) => [a, pts[(i + 1) % pts.length]]);
+    const crosses = (part) => edges.some(([a, b]) => part.some((c, j) =>
+      segCross(a, b, c, part[(j + 1) % part.length])));
+    if (!country.parts.some(part => pts.every(([x, y]) => partContains(part, x, y)) && !crosses(part))) return false;
+    if (edges.some(([a, b], i) => edges.some(([c, d], j) =>
+      j > i + 1 && !(i === 0 && j === edges.length - 1) && segCross(a, b, c, d)))) return false;
+    return !(country.provinces || []).some(p => crosses(p.pts) ||
+      partContains(p.pts, ...pts[0]) || partContains(pts, ...p.pts[0]));
   }
 
   function nextId(list) {
@@ -852,6 +871,7 @@
       version: 1,
       countries: (list || []).map((c) => ({
         id: c.id,
+        ...(c.provinces?.length ? { provinces: c.provinces } : {}),
         name: c.name || null,
         parts: c.parts || [],
         color: c.color,
@@ -877,6 +897,7 @@
     nextId,
     bounds,
     pointIn,
+    fitsProvince,
     distanceToBorderSq,
     signedArea,
     subtract,

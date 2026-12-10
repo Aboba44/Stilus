@@ -74,25 +74,24 @@ function upliftHash(uplift) {
   return fnv(q);
 }
 
-// Снимок версии ДО тектоники (1200×800). 2026-11-29 переснят после смены
-// формы плит: изогнутые границы и иерархия ядер меняют маску всех новых
-// миров, поэтому прежние хеши больше не воспроизводятся. Старые .wmap
-// по-прежнему открываются из файла и не пересчитываются (eval-tectonics).
+// Контроль режима без поднятия для трёх генераций 1200×800 по модели v1.
+// Значения измерены в рабочем дереве до исправления знака движения (2026-12-09).
+// Чтение уже сохранённой маски и её ручных правок проверяет eval-hotspot-islands.
 const LEGACY = {
   clusters: {
-    terrainElev: '3c1b3364', terrainFilled: 'cb7f494f', land: '18c6ba45', water: '92dc69c6',
-    riversCount: 175, riversPts: 'e54284a', riversJson: 'f056b86216b54822',
-    marshes: 1, marshesJson: '2d120f956cd7e787'
+    terrainElev: 'b41ad5c', terrainFilled: 'a1c192f6', land: 'e4cd5c54', water: '1adb0fc5',
+    riversCount: 84, riversPts: '64a379bc', riversJson: 'beafbd3dd2f3a532',
+    marshes: 4, marshesJson: 'bb4a27a5f47e63c0'
   },
   archipelago: {
-    terrainElev: '93c1cad7', terrainFilled: '994d21cc', land: 'f4162724', water: '43cc0bdf',
-    riversCount: 175, riversPts: 'a3b379eb', riversJson: 'cbd076f070e8b905',
-    marshes: 2, marshesJson: '6fb3102d5570b5e0'
+    terrainElev: '59807da9', terrainFilled: '468aebe3', land: '2e3c72b4', water: 'c286b9f4',
+    riversCount: 92, riversPts: 'b619b490', riversJson: '1b66d11baca9d1e9',
+    marshes: 6, marshesJson: 'c4787edfcea5b820'
   },
   supercontinent: {
-    terrainElev: '6a462221', terrainFilled: '3deb3ad7', land: '1a21c695', water: 'fc7e5a45',
-    riversCount: 189, riversPts: '1628cbae', riversJson: 'b07a74adf4761680',
-    marshes: 3, marshesJson: 'a9371bea3177a2e0'
+    terrainElev: 'ed1be4ff', terrainFilled: 'a0b252f6', land: 'e9314584', water: '16f2ba87',
+    riversCount: 88, riversPts: 'df96aea0', riversJson: '16ac701af23642aa',
+    marshes: 3, marshesJson: '95f28aaadb2da6e7'
   }
 };
 
@@ -211,12 +210,54 @@ function ms(fn) {
 
 (async () => {
   const report = [];
+  // Точные направления и классы проверяются независимо от случайной географии.
+  const assert = require('node:assert/strict');
+  const a = { x: 100, y: 200, continental: true, vx: 1, vy: 0 };
+  const b = { x: 300, y: 200, continental: false, vx: -1, vy: 0 };
+  const segment = (left, right, version) => PlateGeom.segment(left, right, 0, 1, 200, 200, 0, 1, 457, version);
+  assert.equal(segment(a, b).normal, 2);
+  assert.equal(segment(a, b).upper, 0);
+  assert.equal(segment(a, b, 1).normal, -2);
+  assert.equal(segment({ ...a, vx: -1 }, { ...b, vx: 1 }).motion, 'diverge');
+  assert.equal(segment(a, { ...b, vx: 1 }).motion, 'quiet');
+  assert.equal(segment(a, { ...b, vx: 1, vy: 0.1 }).activity, 'low');
+  assert.equal(segment(a, { ...b, vx: 1, vy: 0.6 }).activity, 'medium');
+  assert.equal(segment(a, { ...b, vx: 1, vy: 2 }).activity, 'high');
+  assert.equal(segment(a, { ...b, vy: 3 }).upper, 0);
+  for (const [left, right, type] of [[true, true, 'collision'], [false, true, 'subduction'], [false, false, 'oceanic']]) {
+    const plates = [{ ...a, continental: left }, { ...b, continental: right }];
+    const model = Tectonics.build({ w: 400, h: 400, seed: 457, plates });
+    assert(model.belts.some(belt => belt.type === type), 'Пропал пояс ' + type);
+    const layer = Tectonics.geology(plates, 400, 400, 457);
+    if (type !== 'collision') {
+      const top = segment(...plates).upper;
+      assert(layer.volcanoes.length && layer.volcanoes.every(v => v.upper === top), 'Сторона дуги');
+    }
+    if (type === 'subduction') {
+      const arcs = layer.volcanoes;
+      assert(arcs.every((v, index) => arcs.slice(0, index).every(p =>
+        Math.hypot(v.x - p.x, v.y - p.y) >= 48)), 'Слишком плотная дуга');
+      const source = 'arc/0/1/2';
+      assert(!arcs.some(p => p.source === source));
+      for (const event of [{ source }, { x: 203.3, y: 39.7 }]) {
+        const saved = Tectonics.geology(plates, 400, 400, 457, [], false, 2, [{ kind: 'eruption', ...event }]);
+        assert(saved.volcanoes.some(p => p.source === source), 'Потерян источник старого извержения');
+        assert.deepEqual(saved.volcanoes.filter(p => p.source !== source), arcs);
+      }
+    }
+  }
+  const ocean = await WorldGen.generate({ w: 520, h: 360, seed: 771, plates: 3, plateData: [
+    { ...a, continental: false }, b, { ...b, x: 240, y: 310 }
+  ], rivers: 0 });
+  assert(ocean.plates.every(p => p.c === 0));
+  assert.equal(ocean.stats.nuclei, 0);
+  assert(ocean.mask.some(Boolean), 'В океаническом мире должны остаться вулканические острова');
 
   // --- 1. Старые карты: tectonics=0 даёт побитово тот же рельеф и реки.
   for (const type of Object.keys(LEGACY)) {
     const w = 1200;
     const h = 800;
-    const world = await WorldGen.generate({ w, h, seed: type === 'clusters' ? 20261127 : type === 'archipelago' ? 771 : 4242, worldType: type, rivers: 0 });
+    const world = await WorldGen.generate({ w, h, seed: type === 'clusters' ? 20261127 : type === 'archipelago' ? 771 : 4242, worldType: type, tectonicVersion: 1, rivers: 0 });
     const hydro = Hydro.build({ mask: world.mask, w, h, seed: world.seed, rivers: 0.45, carveLakes: true });
     const mask = hydro.carvedMask || world.mask;
     const terrain = Hydro.terrain({ mask, w, h, seed: world.seed });
@@ -245,7 +286,6 @@ function ms(fn) {
     { type: 'archipelago', seed: 771 },
     { type: 'supercontinent', seed: 4242 }
   ];
-  const seenTypes = new Set();
   for (const c of CASES) {
     const W = 1600;
     const H = 1000;
@@ -262,9 +302,6 @@ function ms(fn) {
     if (upliftHash(tec.uplift) !== upliftHash(tec2.uplift)) fail(`${c.type}: поле поднятия не детерминировано`);
     if (tec.stats.upliftMax <= 0.01) fail(`${c.type}: поднятий нет (${tec.stats.upliftMax})`);
     if (!tec.belts.length) fail(`${c.type}: нет поясов`);
-    for (const t of ['collision', 'subduction', 'oceanic']) {
-      if (tec.stats[t]) seenTypes.add(t);
-    }
     const b = boundaryUplift(world, tec, { gw: tec.gw, gh: tec.gh, cell: tec.cell });
     if (b.convN < 5) fail(`${c.type}: слишком мало сходящихся сегментов (${b.convN})`);
     if (b.convMean <= 0.02) fail(`${c.type}: у сходящихся границ поднятие ${b.convMean.toFixed(4)}`);
@@ -308,7 +345,7 @@ function ms(fn) {
       const gy = Math.min(terrain.gh - 1, Math.max(0, Math.floor(t.y / terrain.cell)));
       if (!terrain.land[gy * terrain.gw + gx]) water++;
       if (t.x < 0 || t.y < 0 || t.x >= W || t.y >= H) outside++;
-      if (distToBelt(t, tec.belts) > maxBeltWidth + 8) farFromBelt++;
+      if (t.src === 'belt' && distToBelt(t, tec.belts) > maxBeltWidth + 8) farFromBelt++;
     }
     if (water) fail(`${c.type}: ${water} треугольников в воде`);
     if (outside) fail(`${c.type}: ${outside} треугольников за листом`);
@@ -334,9 +371,6 @@ function ms(fn) {
       mountains: m.triangles.length,
       chains: m.chains
     });
-  }
-  for (const t of ['collision', 'subduction', 'oceanic']) {
-    if (!seenTypes.has(t)) fail(`ни в одном из трёх миров нет поясов типа ${t}`);
   }
 
   // --- 3. Замеры: 1600×1000 и 6000×4000.

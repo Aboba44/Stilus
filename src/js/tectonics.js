@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Тектоника: один слой поднятий для рек и гор.
+ * Тектонический рельеф для рек и гор.
  *
  * Плиты уже есть в `doc.world` (`{x,y,vx,vy,a,c}`) и в `worldgen.js: PlateGeom`.
  * Здесь по тем же ячейкам Вороного и тем же изрезанным границам считается
@@ -15,20 +15,20 @@
  *   • субдукция (океаническая + континентальная) — узкая дуга на нависающей
  *     плите; без полярности субдукции нависающей считаем континентальную;
  *   • океан-океан — узкая невысокая цепь;
- *   • расхождение и скольжение — поднятия нет.
+ *   • расхождение континентальных плит — в модели v3 долина на суше.
  *
  * Стоимость: идём по сегментам границ и штампуем локальные bbox, а не
  * перебираем все клетки на каждый сегмент. Всё детерминировано: seed и данные
  * плит, никакого Math.random.
  *
  * Запуск: window.AF.Tectonics.build({ plates, hotspots, mask, w, h, seed, cell })
- *   → { version, cell, gw, gh, uplift, belts, stats }
+ *   → { version, cell, gw, gh, uplift, riftDepth, belts, stats }
  */
 (function () {
   const AF = (window.AF = window.AF || {});
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-  const VERSION = 1;
+  const VERSION = 3;
 
   // ------------------------------------------------------------ шум
   // Свой маленький value-noise: модуль не должен зависеть от того, загрузился
@@ -86,6 +86,7 @@
 
   function plateOf(raw) {
     return {
+      id: raw.id,
       cx: Number(raw.x == null ? raw.cx : raw.x) || 0,
       cy: Number(raw.y == null ? raw.cy : raw.y) || 0,
       vx: Number(raw.vx) || 0,
@@ -141,7 +142,7 @@
     const uplift = new Float32Array(n);
     const belts = [];
     const stats = {
-      version: VERSION,
+      version: opts.tectonicVersion ?? VERSION,
       cell,
       gw,
       gh,
@@ -152,11 +153,13 @@
       boundarySegments: 0,
       convergentSegments: 0,
       divergentSegments: 0,
+      slidingSegments: 0,
+      quietSegments: 0,
       upliftMax: 0,
       upliftCells: 0,
       buildMs: 0
     };
-    const out = { version: VERSION, cell, gw, gh, uplift, belts, stats };
+    const out = { version: stats.version, cell, gw, gh, uplift, riftDepth: null, belts, stats };
 
     const platesRaw = Array.isArray(opts.plates) ? opts.plates : [];
     const PG = AF.PlateGeom;
@@ -186,19 +189,21 @@
       }
       // Совсем короткие обрывки не рисуем: это не пояс, а точка на стыке.
       if (len < Math.max(12, short * 0.012)) return;
-      if (run.amp < 0.012) return;
-      const strength = clamp(run.amp / 0.30, 0.05, 1);
+      const amp = run.sum / len;
+      if (amp < 0.012) return;
+      const strength = clamp(amp / 0.30, 0.05, 1);
       belts.push({
         id: belts.length,
         type: run.type,
         pts: run.pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]),
         strength: +strength.toFixed(3),
-        amp: +run.amp.toFixed(3),
+        amp: +amp.toFixed(3),
         width: +PARAM[run.type].half.toFixed(1),
         length: +len.toFixed(0)
       });
     };
-    const stampSegment = (a, b, offX, offY, half, ampA, ampB) => {
+    const stampSegment = (a, b, offX, offY, half, ampA, ampB, field = uplift) => {
+      const valley = field !== uplift;
       const minX = Math.min(a[0], b[0]) - half + Math.min(0, offX);
       const maxX = Math.max(a[0], b[0]) + half + Math.max(0, offX);
       const minY = Math.min(a[1], b[1]) - half + Math.min(0, offY);
@@ -222,15 +227,41 @@
           if (hit.d >= half) continue;
           // Гаусс поперёк полосы: у краёв плавно, без стенки.
           const q = (hit.d * hit.d) / half2;
-          const profile = Math.exp(-2.6 * q);
+          const profile = valley ? (1 - q) ** 3 : Math.exp(-2.6 * q);
           const amp = ampA + (ampB - ampA) * hit.t;
           if (amp <= 0) continue;
           const v = amp * profile;
           const i = row + gx;
-          if (v > uplift[i]) uplift[i] = v;
+          if (valley && opts.mask && opts.mask[Math.min(h - 1, Math.floor(wy)) * w + Math.min(w - 1, Math.floor(wx))] < 128) continue;
+          if (v > field[i]) field[i] = v;
         }
       }
     };
+
+    function stampRift(segments) {
+      if (!segments.length) return;
+      const length = segments.reduce((total, s) => total + s.len, 0);
+      if (length < Math.max(4 * cell, short * 0.02)) return;
+      const taper = Math.min(length / 2, Math.max(cell * 3, short * 0.05));
+      const envelope = distance => Math.sin(Math.min(1, distance / taper, (length - distance) / taper) * Math.PI / 2);
+      const field = out.riftDepth ||= new Float32Array(n);
+      let walked = 0;
+      for (const { a, b, len, strength } of segments) {
+        const half = Math.max(3 * cell, short * (0.020 + 0.023 * strength));
+        const depth = 0.32 * strength;
+        // Разбиваем и прямое длинное ребро: оба его конца имеют нулевую глубину.
+        const steps = Math.max(1, Math.ceil(len / Math.max(taper * 0.5, cell)));
+        let from = a;
+        for (let k = 1; k <= steps; k++) {
+          const t = k / steps;
+          const to = k === steps ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          stampSegment(from, to, 0, 0, half, depth * envelope(walked + len * (k - 1) / steps),
+            depth * envelope(walked + len * t), field);
+          from = to;
+        }
+        walked += len;
+      }
+    }
 
     // --- границы плит
     for (let i = 0; i < plates.length; i++) {
@@ -243,7 +274,7 @@
         // требует каждого пикселя изрезанности, а стоимость растёт с числом
         // сегментов. Концы сохраняем.
         const dense = curve.points;
-        const step = Math.max(1, Math.ceil((dense.length - 1) / 20));
+        const step = opts.tectonicVersion === 1 ? Math.max(1, Math.ceil((dense.length - 1) / 20)) : 1;
         const pts = [];
         for (let k = 0; k < dense.length; k += step) pts.push(dense[k]);
         if (pts[pts.length - 1] !== dense[dense.length - 1]) pts.push(dense[dense.length - 1]);
@@ -260,7 +291,7 @@
         let side = 0;
         let nx = 0;
         let ny = 0;
-        if (type === 'subduction') {
+        if (opts.tectonicVersion === 1 && type === 'subduction') {
           const mid = pts[Math.floor(segs / 2)];
           nx = -edge.uy;
           ny = edge.ux;
@@ -272,14 +303,13 @@
           // континентальная A смещает полосу в минус, континентальная B — в плюс.
           side = A.continental ? -1 : 1;
         }
-        const offX = nx * P.half * 0.5 * side;
-        const offY = ny * P.half * 0.5 * side;
         const phase = (edge.x1 * 0.013 + edge.y1 * 0.017 + seed * 0.00037) % 1;
         // Изменение вдоль границы: длинная волна шума + сужение к концам.
         const envAt = (t) => Math.pow(Math.sin(Math.PI * clamp(t, 0, 1)), 0.45);
         const noiseAt = (t) => 0.55 + 0.9 * fbm(t * (edge.len / Math.max(1, short * 0.16)) + phase * 7, seed * 0.017 + 3.1, seed + 1409, 3);
 
         let run = null;
+        let rift = [];
         for (let s = 0; s < segs; s++) {
           const a = pts[s];
           const b = pts[s + 1];
@@ -291,17 +321,29 @@
           const uy = dy / len;
           const mx = (a[0] + b[0]) * 0.5;
           const my = (a[1] + b[1]) * 0.5;
-          const conv = PG.convergenceAt(A, B, mx, my, ux, uy);
+          const local = PG.segment(A, B, i, j, mx, my, ux, uy, seed, opts.tectonicVersion);
+          const conv = local.normal;
+          if (out.version >= 3 && A.continental && B.continental && local.motion === 'diverge') {
+            rift.push({ a, b, len, strength: clamp((-conv - CONV_MIN) / 1.1, 0, 1) });
+          } else if (rift.length) {
+            stampRift(rift);
+            rift = [];
+          }
+          const upperSide = local.upper === null ? 0 : local.upper === i ? -1 : 1;
+          const offX = (opts.tectonicVersion === 1 ? nx * side : local.nx * upperSide) * P.half * 0.5;
+          const offY = (opts.tectonicVersion === 1 ? ny * side : local.ny * upperSide) * P.half * 0.5;
           stats.boundarySegments++;
+          if (local.motion === 'slide') stats.slidingSegments++;
+          else if (local.motion === 'quiet') stats.quietSegments++;
+          else if (local.motion === 'diverge') stats.divergentSegments++;
+          else stats.convergentSegments++;
           if (conv <= CONV_MIN) {
-            stats.divergentSegments++;
             if (run) {
-              flushRun(run);
+              if (opts.tectonicVersion !== 1) flushRun(run);
               run = null;
             }
             continue;
           }
-          stats.convergentSegments++;
           const ta = s / segs;
           const tb = (s + 1) / segs;
           const convK = clamp(conv / 0.9, 0.2, 1);
@@ -309,19 +351,13 @@
           const ampB = P.amp * convK * envAt(tb) * noiseAt(tb);
           // Пояс гор идёт по гребню полосы: при субдукции он смещён на
           // нависающую плиту, и горы должны стоять там же, где поднятие.
-          if (!run) run = { type, pts: [[a[0] + offX, a[1] + offY]], amp: 0, sum: 0 };
+          if (!run) run = { type, pts: [[a[0] + offX, a[1] + offY]], sum: 0 };
           run.pts.push([b[0] + offX, b[1] + offY]);
           run.sum += ((ampA + ampB) * 0.5) * len;
           stampSegment(a, b, offX, offY, P.half, ampA, ampB);
         }
-        if (run) {
-          let runLen = 0;
-          for (let k = 1; k < run.pts.length; k++) {
-            runLen += Math.hypot(run.pts[k][0] - run.pts[k - 1][0], run.pts[k][1] - run.pts[k - 1][1]);
-          }
-          run.amp = runLen > 0 ? run.sum / runLen : 0;
-          flushRun(run);
-        }
+        stampRift(rift);
+        flushRun(run);
       }
     }
 
@@ -344,15 +380,16 @@
       }
       dx /= dl;
       dy /= dl;
-      const count = clamp(2 + Math.round(strength * 3), 2, 6);
-      const spacing = short * 0.018;
+      const layout = hotspotLayout(short, strength);
+      const track = savedTrack(hs);
+      const count = track ? track.length + 1 : layout.count;
       const radius = Math.max(3, short * (0.007 + 0.003 * strength));
       const amp0 = 0.055 + 0.05 * strength;
       const half = radius;
       for (let k = 0; k < count; k++) {
-        const cx = hx + dx * spacing * k;
-        const cy = hy + dy * spacing * k;
-        const amp = amp0 * (1 - (0.7 * k) / count) * (1 - 0.18 * k);
+        const cx = track && k ? track[k - 1].x : hx + dx * layout.spacing * k;
+        const cy = track && k ? track[k - 1].y : hy + dy * layout.spacing * k;
+        const amp = amp0 * (1 - (0.7 * k) / count) * (track ? 1 : 1 - 0.18 * k);
         if (amp <= 0) continue;
         let gx0 = Math.floor((cx - half) / cell);
         let gx1 = Math.ceil((cx + half) / cell);
@@ -398,5 +435,140 @@
     return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   }
 
-  AF.Tectonics = { build, VERSION };
+  // Векторные слои обзора используют ту же геометрию, что и поднятие,
+  // но не требуют растра высот размером с мир.
+  function hotspotLayout(size, strength) {
+    return { count: clamp(2 + Math.round(strength * 3), 2, 6), spacing: size * 0.018 };
+  }
+
+  function savedTrack(spot) {
+    return Array.isArray(spot.centers)
+      ? spot.centers.filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)) : null;
+  }
+
+  function geology(raw, w, h, seed, hotspots = [], preview = false, version = 2, events = [], volcanoAssets = {}) {
+    const plates = raw.map(plateOf);
+    const geom = AF.PlateGeom;
+    const cells = geom.cells(plates, w, h, seed);
+    const size = Math.min(w, h);
+    const width = size * 0.018;
+    const zones = [];
+    const volcanoes = [];
+    const historical = [];
+    const eruptions = events.filter(e => e.kind === 'eruption');
+    const sources = new Set(eruptions.map(e => e.source));
+    for (const source of Object.keys(volcanoAssets)) sources.add(source);
+    const positionKey = (x, y) => Math.round(x * 10) + '/' + Math.round(y * 10);
+    const positions = new Set(eruptions.filter(e => !e.source).map(e => positionKey(e.x, e.y)));
+    const minArcDistance = size * 0.12;
+    for (let i = 0; i < plates.length; i++) {
+      for (let j = i + 1; j < plates.length; j++) {
+        const edge = geom.sharedEdge(cells[i], cells[j]);
+        const curve = edge && geom.boundary(edge, seed, size * 0.03);
+        if (!curve) continue;
+        const a = plates[i], b = plates[j];
+        let serial = 0;
+        const pairKey = version === 1 ? i * 97 + j : geom.plateKey(a, i) * 97 + geom.plateKey(b, j);
+        const spacing = () => size * (0.027 + 0.044 * hash2(pairKey, serial++, seed));
+        let next = spacing() / 2;
+        for (let k = 1; k < curve.points.length; k++) {
+          const from = curve.points[k - 1], to = curve.points[k];
+          const dx = to[0] - from[0], dy = to[1] - from[1];
+          const len = Math.hypot(dx, dy);
+          if (!len) continue;
+          const ux = dx / len, uy = dy / len;
+          const mx = (from[0] + to[0]) / 2, my = (from[1] + to[1]) / 2;
+          const { normal, shear, upper, activity, motion, nx, ny } = geom.segment(a, b, i, j, mx, my, ux, uy, seed, version);
+          zones.push({ from, to, a: i, b: j, motion, normal, shear, activity, high: activity === 'high',
+            sinking: upper !== null ? (upper === i ? j : i) : null });
+          while (next <= len) {
+            if (upper !== null) {
+              const host = plates[upper];
+              const side = (-uy * (host.cx - mx) + ux * (host.cy - my)) >= 0 ? 1 : -1;
+              const toward = upper === i ? -1 : 1;
+              const x = from[0] + ux * next + (version === 1 ? -uy * side : nx * toward) * width;
+              const y = from[1] + uy * next + (version === 1 ? ux * side : ny * toward) * width;
+              if (x >= 0 && x < w && y >= 0 && y < h && pointInPoly(cells[upper], x, y)) {
+                const pair = [raw[i].id ?? i, raw[j].id ?? j];
+                const source = 'arc/' + pair.join('/') + '/' + serial;
+                const center = { x, y, upper, source };
+                if (!volcanoes.some(v => Math.hypot(v.x - x, v.y - y) < minArcDistance)) {
+                  volcanoes.push(center);
+                } else if (sources.has(source) || positions.has(positionKey(x, y))) {
+                  // Записанное извержение сохраняет свой вулкан, не смещая соседние.
+                  historical.push(center);
+                }
+              }
+            }
+            next += spacing();
+          }
+          next -= len;
+        }
+      }
+    }
+    for (const center of historical) volcanoes.push(center);
+    const oldCenters = [];
+    for (const [chain, spot] of hotspots.entries()) {
+      if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.y) ||
+          spot.x < 0 || spot.x >= w || spot.y < 0 || spot.y >= h || !plates.length) continue;
+      const i = hostPlate(cells, plates, spot.x, spot.y);
+      const host = plates[i];
+      const source = 'hotspot/' + spot.x + '/' + spot.y;
+      volcanoes.push({ x: spot.x, y: spot.y, hotspot: true, chain, source });
+      const track = savedTrack(spot);
+      if (track) {
+        const plate = plates[spot.host] || host;
+        if (preview && Math.hypot(plate.vx, plate.vy) < 1e-4) continue;
+        const angle = preview && Number.isFinite(spot.heading)
+          ? Math.atan2(plate.vy, plate.vx) - spot.heading : 0;
+        for (const [index, center] of track.entries()) {
+          const dx = center.x - spot.x, dy = center.y - spot.y;
+          const x = angle ? spot.x + dx * Math.cos(angle) - dy * Math.sin(angle) : center.x;
+          const y = angle ? spot.y + dx * Math.sin(angle) + dy * Math.cos(angle) : center.y;
+          if (x < 0 || x >= w || y < 0 || y >= h) continue;
+          oldCenters.push({ x, y, chain, age: index + 1, source: source + '/' + (index + 1), shapes: angle ? null : center.shapes });
+        }
+        continue;
+      }
+      const speed = Math.hypot(host.vx, host.vy);
+      if (speed < 1e-4) continue;
+      const { count, spacing } = hotspotLayout(size, clamp(Number(spot.strength) || 1, 0.2, 2));
+      for (let age = 1; age < count; age++) {
+        const x = spot.x + host.vx / speed * spacing * age;
+        const y = spot.y + host.vy / speed * spacing * age;
+        if (x < 0 || x >= w || y < 0 || y >= h || !pointInPoly(cells[i], x, y)) break;
+        oldCenters.push({ x, y, age, chain, source: source + '/' + age });
+      }
+    }
+    return { zones, volcanoes, oldCenters, width };
+  }
+
+  function pickGeology(layer, pos, radius, onLand = false) {
+    let best = null, nearest = radius;
+    if (layer.volcanoes) {
+      for (const centers of [layer.data.volcanoes, layer.data.oldCenters]) {
+        for (const p of centers) {
+          const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+          if (d < nearest) { nearest = d; best = p; }
+        }
+      }
+      if (!best && onLand) {
+        for (const p of layer.data.oldCenters) {
+          for (const s of Array.isArray(p.shapes) ? p.shapes : []) {
+            if (!s) continue;
+            const { d, t } = distToSeg(pos.x, pos.y, s.x1, s.y1, s.x2, s.y2);
+            if (d <= s.r1 + t * (s.r2 - s.r1)) return p;
+          }
+        }
+      }
+    }
+    if (best || !layer.zones) return best;
+    for (const z of layer.data.zones) {
+      const { d } = distToSeg(pos.x, pos.y, ...z.from, ...z.to);
+      if (d < nearest) { nearest = d; best = z; }
+    }
+    return best;
+  }
+
+  AF.Tectonics = { build, geology, pickGeology, VERSION };
 })();

@@ -21,6 +21,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const SafeWrite = require('./safe-write');
 
 const CHUNK = 1024;
 const LEVELS = 7;
@@ -144,6 +145,20 @@ function writeChunkData(dir, chunk, cx, cy, level0, levels = LEVELS) {
     throw new Error(`чанк ${cx},${cy}: ${level0 ? level0.length : 0} байт вместо ${chunk * chunk}`);
   }
   ensureChunkDirs(dir, levels);
+  let hasLand = false;
+  for (let i = 0; i < level0.length; i++) {
+    if (level0[i] !== 0) { hasLand = true; break; }
+  }
+  // Отсутствующий файл уже является каноническим представлением чистой воды.
+  // Удаляем всю пирамиду, чтобы после стирания суши не остались старые mip-уровни.
+  if (!hasLand) {
+    for (let l = 0; l < levels; l++) {
+      const file = path.join(dir, 'chunks', `l${l}`, `${cx}_${cy}.bin`);
+      try { fs.unlinkSync(file); } catch (err) { if (err && err.code !== 'ENOENT') throw err; }
+      try { fs.unlinkSync(`${file}.tmp`); } catch (err) { if (err && err.code !== 'ENOENT') throw err; }
+    }
+    return 0;
+  }
   const parts = levelsFromChunk(level0, chunk, levels);
   let bytes = 0;
   for (let l = 0; l < levels; l++) {
@@ -154,6 +169,72 @@ function writeChunkData(dir, chunk, cx, cy, level0, levels = LEVELS) {
     bytes += parts[l].length;
   }
   return bytes;
+}
+
+const PENDING_SAVE = '.stilus-save-pending';
+
+/** Завершить подготовленное сохранение до чтения проекта. */
+function recoverSave(dir, expectedChunk) {
+  const pending = path.join(dir, PENDING_SAVE);
+  if (!fs.existsSync(pending)) return false;
+  const manifest = JSON.parse(fs.readFileSync(path.join(pending, 'manifest.json'), 'utf8'));
+  if (manifest.version !== 1 || !Number.isInteger(manifest.chunk) || manifest.chunk < 16 ||
+      manifest.chunk > 16384 || !Array.isArray(manifest.chunks) || !manifest.chunks.length) {
+    throw new Error('Повреждён журнал сохранения чанков');
+  }
+  if (expectedChunk && manifest.chunk !== expectedChunk) throw new Error('Размер чанка в журнале не совпадает с проектом');
+  const seen = new Set();
+  manifest.chunks.forEach((entry, i) => {
+    if (!entry || !Number.isSafeInteger(entry.cx) || entry.cx < 0 ||
+        !Number.isSafeInteger(entry.cy) || entry.cy < 0) {
+      throw new Error('Повреждены координаты в журнале чанков');
+    }
+    const data = fs.readFileSync(path.join(pending, `${i}.bin`));
+    if (data.length !== manifest.chunk * manifest.chunk) throw new Error('Повреждён чанк в журнале');
+    const key = `${entry.cx},${entry.cy}`;
+    if (seen.has(key)) throw new Error('Повторный чанк в журнале');
+    seen.add(key);
+  });
+  for (let i = 0; i < manifest.chunks.length; i++) {
+    const entry = manifest.chunks[i];
+    writeChunkData(dir, manifest.chunk, entry.cx, entry.cy, fs.readFileSync(path.join(pending, `${i}.bin`)));
+  }
+  // После переименования повторное открытие уже не будет воспроизводить журнал.
+  const completed = `${pending}-done-${process.pid}-${Date.now()}`;
+  fs.renameSync(pending, completed);
+  try { fs.rmSync(completed, { recursive: true, force: true }); } catch (_) { /* сохранение уже завершено */ }
+  return true;
+}
+
+/** Подготовить все изменённые чанки до изменения файлов проекта. */
+function saveChunks(dir, chunk, chunks) {
+  recoverSave(dir, chunk);
+  if (!Number.isInteger(chunk) || chunk < 16 || chunk > 16384 || !Array.isArray(chunks) || !chunks.length) {
+    throw new Error('Неверные параметры сохранения чанков');
+  }
+  const seen = new Set();
+  const entries = chunks.map(c => {
+    if (!c || !Number.isSafeInteger(c.cx) || c.cx < 0 || !Number.isSafeInteger(c.cy) || c.cy < 0 ||
+        !c.data || c.data.length !== chunk * chunk) throw new Error('Неверные данные чанка');
+    const key = `${c.cx},${c.cy}`;
+    if (seen.has(key)) throw new Error('Повторный чанк');
+    seen.add(key);
+    return { cx: c.cx, cy: c.cy, data: c.data instanceof Uint8Array ? c.data : Uint8Array.from(c.data) };
+  });
+  const staging = fs.mkdtempSync(path.join(dir, '.stilus-save-preparing-'));
+  let published = false;
+  try {
+    for (let i = 0; i < entries.length; i++) SafeWrite.writeFileAtomic(path.join(staging, `${i}.bin`), entries[i].data);
+    SafeWrite.writeFileAtomic(path.join(staging, 'manifest.json'), JSON.stringify({
+      version: 1, chunk, chunks: entries.map(({ cx, cy }) => ({ cx, cy }))
+    }));
+    fs.renameSync(staging, path.join(dir, PENDING_SAVE));
+    published = true;
+    recoverSave(dir, chunk);
+    return { chunks: entries.length, bytes: entries.length * chunk * chunk };
+  } finally {
+    if (!published) { try { fs.rmSync(staging, { recursive: true, force: true }); } catch (_) { /* остаток подготовки безвреден */ } }
+  }
 }
 
 function readIndex(dir) {
@@ -168,6 +249,8 @@ module.exports = {
   writeChunk,
   writeProject,
   writeChunkData,
+  saveChunks,
+  recoverSave,
   levelsFromChunk,
   readChunk,
   readIndex

@@ -26,6 +26,7 @@
   // Мир детерминирован: иначе река может оказаться ровно под точкой захвата
   // кромки, и «V» выберет воду вместо страны.
   document.getElementById('seed-input').value = '20261129';
+  document.getElementById('seed-input').dispatchEvent(new Event('change'));
   // Пропорции задаём явно: сохранённые настройки новой карты могли изменить
   // соотношение, и тогда генератор даёт другой мир — тест становится плавающим.
   document.querySelector('#start-aspects .chip[data-aspect="3:2"]').click();
@@ -301,6 +302,8 @@
   if (!(st.countryBrush.width > 0)) fail('у пера нет толщины по умолчанию');
 
   // 2. Контур кликами и замыкание у первой точки
+  // Здесь нужна площадка для правки узлов и провинции; обхват берега проверяется отдельно.
+  document.getElementById('country-coast').click();
   const before = (doc.countries || []).length;
   const pts = [
     [cx - 90, cy - 55],
@@ -312,6 +315,7 @@
   for (const p of pts) await click(p[0], p[1]);
   await click(pts[0][0], pts[0][1]);
   await wait(280);
+  document.getElementById('country-coast').click();
 
   const list = doc.countries || [];
   out.created = { before, after: list.length, selected: st.countrySel };
@@ -604,6 +608,35 @@
   if (out.countRestored !== countBeforeDelete) fail('после отмены другое число стран');
 
   // 11. Сохранение и открытие
+  await click(...inside);
+  const originalParts = JSON.stringify(st.doc.countries.find(c => c.id === country.id).parts);
+  document.getElementById('province-create').click();
+  const box = AF.Countries.bounds(country);
+  let triangle;
+  for (let y = box.y0; y < box.y1 && !triangle; y += 4) {
+    for (let x = box.x0; x < box.x1; x += 4) {
+      const pts = [[x,y],[x+12,y],[x+8,y+12]];
+      if (AF.Countries.fitsProvince(country, pts)) { triangle = pts; break; }
+    }
+  }
+  if (!triangle) throw Error('Не найден участок для проверки провинции');
+  for (const point of triangle) await click(...point);
+  if (st.countryDraw) key('Enter');
+  const provinceName = document.getElementById('province-name');
+  provinceName.value = 'Северный кряж';
+  provinceName.dispatchEvent(new Event('change'));
+  provinceName.blur();
+  const provinceOf = () => st.doc.countries.find(c => c.id === country.id).provinces?.[0];
+  if (provinceOf()?.name !== 'Северный кряж') fail('провинция не создана или не названа');
+  const action = async name => {
+    document.querySelector('[data-action="' + name + '"]').click();
+    await wait(150);
+  };
+  await action('undo'); await action('undo');
+  if (provinceOf()) fail('отмена не убрала провинцию');
+  await action('redo'); await action('redo');
+  if (provinceOf()?.name !== 'Северный кряж') fail('повтор не вернул провинцию');
+  if (JSON.stringify(st.doc.countries.find(c => c.id === country.id).parts) !== originalParts) fail('изменился контур страны');
   const saved = (doc.countries || []).find((c) => c.id === country.id);
   document.querySelector('[data-action="save"]').click();
   await wait(1600);
@@ -614,6 +647,7 @@
   await wait(800);
   const opened = (st.doc.countries || []).slice();
   const back = opened.find((c) => c.id === country.id);
+  if (JSON.stringify(back?.provinces) !== JSON.stringify(saved.provinces) || !back?.provinces?.length) fail('провинция не пережила файл');
   out.reopened = {
     size: [st.doc.w, st.doc.h],
     count: opened.length,

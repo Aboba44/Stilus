@@ -6,10 +6,13 @@ const fs = require('fs');
 const fsp = fs.promises;
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { Worker } = require('worker_threads');
 const LOCALE_EN = require('./src/locales/en.js');
 const chunkFiles = require('./src/lib/chunk-files.js');
 const AssetFiles = require('./src/lib/asset-files.js');
 const AssetMeta = require('./src/lib/asset-meta.js');
+const SafeWrite = require('./src/lib/safe-write.js');
+const Recovery = require('./src/lib/recovery.js');
 
 const APP_NAME = 'Stilus';
 const MAP_EXT = 'wmap';
@@ -35,6 +38,7 @@ let currentMapPath = null;
 // бета — только просмотр.
 let currentProjectPath = null;
 let currentProjectChunk = 1024;
+let largeProjectJob = null;
 let hasUnsavedChanges = false;
 let allowClose = false;
 
@@ -667,6 +671,32 @@ function createWindow() {
     if (fs.existsSync(shotScript)) require(shotScript)({ win, app, fs });
   }
 
+  // Падение рендерера раньше давало пустое окно без единого слова: человек
+  // видел белый прямоугольник и не знал, ждать ему или закрывать. Теперь
+  // показываем причину и предлагаем перезагрузить окно — копия несохранённой
+  // работы обычно уже лежит на диске и будет предложена при старте.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    logCrash('render-process-gone', JSON.stringify(details));
+    if (!win || win.isDestroyed()) return;
+    const recovery = fs.existsSync(recoveryFile());
+    const buttons = recovery ? [t('Перезагрузить окно'), t('Закрыть')] : [t('Закрыть')];
+    dialog.showMessageBox(win, {
+      type: 'error',
+      title: APP_NAME,
+      message: t('Окно редактора упало'),
+      detail: recovery
+        ? t('Причина:') + ' ' + (details && details.reason ? details.reason : '?') + '\n\n' +
+          t('Несохранённая работа записана в файл восстановления и будет предложена при следующем запуске.')
+        : t('Причина:') + ' ' + (details && details.reason ? details.reason : '?'),
+      buttons,
+      defaultId: 0,
+      noLink: true
+    }).then(({ response }) => {
+      if (!win || win.isDestroyed()) return;
+      if (recovery && response === 0) win.reload();
+    }).catch(() => {});
+  });
+
   win.on('close', (event) => {
     if (allowClose || !hasUnsavedChanges) return;
     event.preventDefault();
@@ -749,27 +779,136 @@ function fixedPath(name) {
   return path.join(dir, name);
 }
 
+async function renameDirWithRetry(from, to) {
+  let last;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try { await fsp.rename(from, to); return; } catch (err) {
+      last = err;
+      if (!err || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+
+// ------------------------------------ восстановление несохранённой работы
+//
+// Автосохранение пишет копию карты не в файл пользователя, а в отдельную
+// папку в userData. Смысл: обрыв питания, падение рендерера или закрытие
+// окна без сохранения не должны стоить работы. Копия живёт до первого
+// успешного сохранения этой карты или до явного «удалить».
+//
+// Формат копии — тот же `.wmap`, поэтому восстановление не отдельный путь
+// загрузки, а обычное открытие с другим источником.
+
+function recoveryDir() {
+  return path.join(app.getPath('userData'), 'recovery');
+}
+
+function recoveryFile() {
+  return path.join(recoveryDir(), `map.${MAP_EXT}`);
+}
+
+function recoveryMetaPath() {
+  return path.join(recoveryDir(), 'meta.json');
+}
+
+function deferredRecovery() {
+  return { file: path.join(recoveryDir(), 'deferred', `map.${MAP_EXT}`),
+    metaPath: path.join(recoveryDir(), 'deferred', 'meta.json') };
+}
+
+function sketchRecovery(id) {
+  const dir = path.join(recoveryDir(), 'sketches');
+  return { file: path.join(dir, `${id}.${MAP_EXT}`), metaPath: path.join(dir, `${id}.json`) };
+}
+
+function offeredRecovery() {
+  const deferred = deferredRecovery();
+  if (Recovery.info(deferred).exists) return deferred;
+  const active = { file: recoveryFile(), metaPath: recoveryMetaPath() };
+  if (Recovery.info(active).exists) return active;
+  const dir = path.dirname(sketchRecovery('draft').file);
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return active; }
+  let latest = null;
+  for (const name of names) {
+    const id = path.parse(name).name;
+    if (!/^[a-f0-9]{32}$/.test(id) || !name.endsWith('.' + MAP_EXT)) continue;
+    const paths = sketchRecovery(id);
+    const info = Recovery.info(paths);
+    if (info.exists && (!latest || info.meta.savedAt > latest.savedAt)) {
+      latest = { paths, savedAt: info.meta.savedAt };
+    }
+  }
+  return latest?.paths || active;
+}
+
+let openedRecovery = null;
+
+/**
+ * Удалить копию. `onlyPath` защищает чужую работу: если копия относится к
+ * другой карте, её не трогаем — это единственный экземпляр.
+ */
+function dropRecovery(onlyPath) {
+  return Recovery.drop({ file: recoveryFile(), metaPath: recoveryMetaPath() }, onlyPath);
+}
+
+/**
+ * Сбой в журнал. Файл нужен, потому что диалог человек закроет и забудет,
+ * а разбираться в «почему упало» придётся по чему-то.
+ */
+function logCrash(kind, detail) {
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(
+      path.join(dir, 'crash.log'),
+      `${new Date().toISOString()} ${kind}: ${detail}\n`,
+      'utf8'
+    );
+  } catch {
+    // журнал не имеет права мешать работе программы
+  }
+}
+
 ipcMain.handle('map:save', async (_e, payload) => {
-  // payload: { json: string, saveAs: boolean }
   if (currentProjectPath) return { ok: false, error: 'project' };
+  const firstSketchSave = payload.sketch === true && !currentMapPath;
   let target = currentMapPath;
   if (!target || payload.saveAs) {
-    const fixed = fixedPath(`map.${MAP_EXT}`);
+    const fixed = fixedPath(payload.sketch ? `world-from-sketch.${MAP_EXT}` : `map.${MAP_EXT}`);
     if (fixed) {
       target = fixed;
     } else {
       const res = await dialog.showSaveDialog(win, {
         title: t('Сохранить карту'),
-        defaultPath: target || path.join(app.getPath('documents'), `Map.${MAP_EXT}`),
+        defaultPath: target || path.join(app.getPath('documents'),
+          payload.sketch ? `World.${MAP_EXT}` : `Map.${MAP_EXT}`),
         filters: pickFilters()
       });
       if (res.canceled || !res.filePath) return { ok: false, canceled: true };
       target = res.filePath;
     }
   }
-  await fsp.writeFile(target, payload.json, 'utf8');
+  try {
+    // Копия предыдущей версии — до подмены файла. Копия не обязательна:
+    // если места нет, карту всё равно надо сохранить.
+    if (!firstSketchSave) SafeWrite.copyBackup(target);
+    SafeWrite.writeFileAtomic(target, payload.json, 'utf8', { exclusive: firstSketchSave });
+  } catch (err) {
+    if (firstSketchSave && err.code === 'EEXIST') return { ok: false, exists: true };
+    return { ok: false, error: String((err && err.message) || err) };
+  }
   currentMapPath = target;
+  rememberRecentMap(target);
   hasUnsavedChanges = false;
+  // Работа легла в файл — файл восстановления больше не нужен.
+  dropRecovery(target);
+  if (openedRecovery && payload.recoveryToken === openedRecovery.token) {
+    Recovery.drop(openedRecovery.paths);
+    openedRecovery = null;
+  }
   return { ok: true, path: target, name: path.basename(target) };
 });
 
@@ -789,6 +928,7 @@ ipcMain.handle('map:open', async () => {
   }
   const raw = await fsp.readFile(file, 'utf8');
   currentMapPath = file;
+  rememberRecentMap(file);
   currentProjectPath = null;
   hasUnsavedChanges = false;
   return { ok: true, path: file, name: path.basename(file), json: raw };
@@ -804,22 +944,140 @@ ipcMain.handle('map:mark-dirty', (_e, dirty) => {
 ipcMain.handle('map:open-path', async (_e, file) => {
   if (typeof file !== 'string' || !/\.wmap$/i.test(file)) return { ok: false };
   try {
-    return { ok: true, path: file, name: path.basename(file), json: await fsp.readFile(file, 'utf8') };
+    const json = await fsp.readFile(file, 'utf8');
+    rememberRecentMap(file);
+    return { ok: true, path: file, name: path.basename(file), json };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 });
 
-ipcMain.handle('map:adopt', (_e, file) => {
-  if (typeof file === 'string' && file) {
+ipcMain.handle('map:adopt', (_e, file, dirty) => {
+  if (file === null || (typeof file === 'string' && file)) {
     currentMapPath = file;
     currentProjectPath = null;
-    hasUnsavedChanges = false;
+    hasUnsavedChanges = dirty === true;
   }
   return true;
 });
 
 ipcMain.handle('map:current-path', () => currentMapPath);
+
+function recentMaps() {
+  const list = readSettings().recentMaps;
+  return (Array.isArray(list) ? list : []).filter((file) => typeof file === 'string' && fs.existsSync(file)).slice(0, 8);
+}
+
+function rememberRecentMap(file) {
+  if (typeof file !== 'string' || !file) return;
+  const clean = path.resolve(file);
+  writeSettings({ recentMaps: [clean, ...recentMaps().filter((item) => path.resolve(item) !== clean)].slice(0, 8) });
+  if (process.platform !== 'linux') app.addRecentDocument(clean);
+}
+
+ipcMain.handle('map:recent', () => recentMaps());
+
+ipcMain.handle('map:reveal', async () => {
+  if (!currentMapPath || !fs.existsSync(currentMapPath)) return { ok: false, error: 'missing' };
+  shell.showItemInFolder(currentMapPath);
+  return { ok: true, path: currentMapPath };
+});
+
+ipcMain.handle('map:reveal-project', async () => {
+  const target = currentProjectPath || (currentMapPath ? path.dirname(currentMapPath) : app.getPath('documents'));
+  const error = await shell.openPath(target);
+  return error ? { ok: false, error } : { ok: true, path: target };
+});
+
+ipcMain.handle('map:sketch-stash', (_e, payload) => {
+  if (typeof payload?.json !== 'string' || !payload.json) return { ok: false };
+  try {
+    const id = require('crypto').randomBytes(16).toString('hex');
+    Recovery.write(sketchRecovery(id), payload.json, {
+      path: currentMapPath, name: payload.name, w: payload.w, h: payload.h, savedAt: Date.now()
+    });
+    // Если исходник уже был восстановлен, свежий снимок заменяет прежний.
+    if (openedRecovery && payload.recoveryToken === openedRecovery.token) {
+      Recovery.drop(openedRecovery.paths);
+      openedRecovery = null;
+    }
+    return { ok: true, id };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// ------------------------------------------------- IPC: автосохранение
+//
+// Отдельный канал, а не `map:save`: автосохранение не имеет права трогать
+// файл пользователя и не должно спрашивать путь. Оно пишет копию в userData.
+
+ipcMain.handle('map:autosave', async (_e, payload) => {
+  if (!payload || typeof payload.json !== 'string' || !payload.json) {
+    return { ok: false, error: 'пустой payload' };
+  }
+  try {
+    const meta = {
+      path: currentMapPath || null,
+      name: payload.name || (currentMapPath ? path.basename(currentMapPath) : null),
+      w: Number(payload.w) || 0,
+      h: Number(payload.h) || 0,
+      savedAt: Date.now()
+    };
+    Recovery.write({ file: recoveryFile(), metaPath: recoveryMetaPath() }, payload.json, meta);
+    return { ok: true, savedAt: meta.savedAt };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+/** Есть ли что восстанавливать. Устаревшую копию (карта сохранена позже) не предлагаем. */
+ipcMain.handle('map:recovery-info', () =>
+  Recovery.info(offeredRecovery()));
+
+ipcMain.handle('map:recovery-later', () => {
+  try {
+    const selected = offeredRecovery();
+    if (selected.file === recoveryFile()) Recovery.defer(selected, deferredRecovery());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+async function openRecovery(selected) {
+  try {
+    const json = await fsp.readFile(selected.file, 'utf8');
+    const meta = Recovery.readMeta(selected.metaPath) || {};
+    const token = require('crypto').randomBytes(16).toString('hex');
+    openedRecovery = { token, paths: selected };
+    const source = meta.path && fs.existsSync(meta.path) ? meta.path : null;
+    // Восстановленная карта сразу привязана к своему файлу: Ctrl+S перезапишет
+    // именно его, а не спросит новый путь.
+    currentMapPath = source;
+    currentProjectPath = null;
+    hasUnsavedChanges = true;
+    return {
+      ok: true,
+      path: source,
+      name: (source && path.basename(source)) || meta.name || t('Восстановленная карта'),
+      json,
+      recovery: true,
+      recoveryToken: token
+    };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+}
+
+ipcMain.handle('map:recovery-open', () => openRecovery(offeredRecovery()));
+
+ipcMain.handle('map:sketch-return', (_e, id) => {
+  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) return { ok: false };
+  return openRecovery(sketchRecovery(id));
+});
+
+ipcMain.handle('map:recovery-drop', () => Recovery.drop(offeredRecovery()));
 
 // --------------------------------------------------------- IPC: проект-чанки
 // Синхронное чтение чанка: его просит ChunkDoc прямо во время отрисовки.
@@ -833,27 +1091,62 @@ ipcMain.handle('project:close', () => {
 ipcMain.handle('project:save-chunks', async (_e, chunks) => {
   if (!currentProjectPath) return { ok: false, error: 'проект не открыт' };
   if (!Array.isArray(chunks) || !chunks.length) return { ok: true, chunks: 0 };
-  let bytes = 0;
-  let count = 0;
   try {
-    for (const c of chunks) {
-      if (!c || !c.data) continue;
-      const data = c.data instanceof Uint8Array ? c.data : Uint8Array.from(c.data);
-      bytes += chunkFiles.writeChunkData(
-        currentProjectPath,
-        currentProjectChunk,
-        Number(c.cx) | 0,
-        Number(c.cy) | 0,
-        data
-      );
-      count++;
-    }
+    const saved = chunkFiles.saveChunks(currentProjectPath, currentProjectChunk, chunks);
     hasUnsavedChanges = false;
-    return { ok: true, chunks: count, bytes };
+    return { ok: true, chunks: saved.chunks, bytes: saved.bytes };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
 });
+
+let projectMetaQueue = Promise.resolve();
+ipcMain.handle('project:update-meta', (_e, payload) => {
+  const projectPath = currentProjectPath;
+  const work = () => updateProjectMetadata(projectPath, payload);
+  const result = projectMetaQueue.then(work, work);
+  projectMetaQueue = result.catch(() => {});
+  return result;
+});
+
+async function updateProjectMetadata(projectPath, payload) {
+  if (!projectPath) return { ok: false, error: 'проект не открыт' };
+  try {
+    const indexPath = path.join(projectPath, 'index.json');
+    const data = JSON.parse(await fsp.readFile(indexPath, 'utf8'));
+    const seen = new Set();
+    if (Object.prototype.hasOwnProperty.call(payload || {}, 'regions')) data.regions = (Array.isArray(payload && payload.regions) ? payload.regions : []).slice(0, 200).map((r, i) => {
+      if (!r || typeof r !== 'object') return null;
+      let id = String(r.id || `region-${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      if (!id || seen.has(id)) id = `region-${i + 1}`;
+      seen.add(id);
+      const x0 = Math.max(0, Math.min(data.w - 1, Math.round(Number(r.x0) || 0)));
+      const y0 = Math.max(0, Math.min(data.h - 1, Math.round(Number(r.y0) || 0)));
+      const x1 = Math.max(x0 + 1, Math.min(data.w, Math.round(Number(r.x1) || data.w)));
+      const y1 = Math.max(y0 + 1, Math.min(data.h, Math.round(Number(r.y1) || data.h)));
+      const camera = r.camera || {};
+      return { id, name: String(r.name || `Регион ${i + 1}`).trim().slice(0, 80), x0, y0, x1, y1,
+        camera: { cx: Math.max(x0, Math.min(x1, Number(camera.cx) || (x0 + x1) / 2)),
+          cy: Math.max(y0, Math.min(y1, Number(camera.cy) || (y0 + y1) / 2)),
+          zoom: Math.max(0.02, Math.min(12, Number(camera.zoom) || 1)) } };
+    }).filter(Boolean);
+    if (Object.prototype.hasOwnProperty.call(payload || {}, 'forests')) {
+      const Forests = require('./src/js/forests');
+      const forests = Forests.readAll(payload.forests);
+      if (!Array.isArray(payload.forests) || payload.forests.length !== forests.length) throw new Error('Некорректные данные лесов');
+      data.forests = forests;
+    }
+    if (Object.prototype.hasOwnProperty.call(payload || {}, 'layers')) {
+      if (!Array.isArray(payload.layers) || payload.layers.length > 200) throw new Error('Некорректные слои');
+      data.layers = payload.layers.map(l => ({ id: String(l.id).slice(0, 80), name: String(l.name).slice(0, 120),
+        visible: l.visible !== false, locked: l.locked === true, opacity: Math.max(0, Math.min(1, Number(l.opacity ?? 1) || 0)) }));
+    }
+    SafeWrite.writeFileAtomic(indexPath, JSON.stringify(data), 'utf8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+}
 
 ipcMain.on('project:read-chunk', (e, cx, cy, level) => {
   if (!currentProjectPath) {
@@ -902,6 +1195,7 @@ ipcMain.handle('project:open', async () => {
     if (!data || data.format !== 'chunk-project' || !fs.existsSync(path.join(dir, 'chunks'))) {
       return { ok: false, error: 'Это не проект-чанки: нужен index.json с format="chunk-project" и папка chunks.' };
     }
+    chunkFiles.recoverSave(dir, Number(data.chunk) || chunkFiles.CHUNK);
     currentProjectPath = dir;
     currentProjectChunk = Number(data.chunk) || chunkFiles.CHUNK;
     currentMapPath = null;
@@ -968,7 +1262,7 @@ ipcMain.handle('project:create', async (_e, payload) => {
     // Перезапись проекта: сначала отводим старую папку в сторону, чтобы
     // неудачное переименование не оставило человека без обоих проектов.
     if (backup) fs.renameSync(target, backup);
-    fs.renameSync(tmp, target);
+    await renameDirWithRetry(tmp, target);
     if (backup) fs.rmSync(backup, { recursive: true, force: true });
     currentProjectPath = target;
     currentProjectChunk = chunkFiles.CHUNK;
@@ -993,18 +1287,113 @@ ipcMain.handle('project:create', async (_e, payload) => {
   }
 });
 
+ipcMain.handle('project:create-large', async (_e, payload) => {
+  if (largeProjectJob) return { ok: false, error: 'Другой большой проект уже создаётся' };
+  const worldW = Math.round(Number(payload && payload.w) || 0);
+  const worldH = Math.round(Number(payload && payload.h) || 0);
+  const coarseW = Math.round(Number(payload && payload.coarseW) || 0);
+  const coarseH = Math.round(Number(payload && payload.coarseH) || 0);
+  const mask = payload && payload.coarseMask;
+  const testSize = !!process.env.STILUS_TEST_DIR && worldW >= 1024 && worldH >= 1024 && coarseW >= 32 && coarseH >= 32;
+  const releaseSize = [8192, 16384, 32768].includes(worldW) && worldH >= 4096 && worldH <= worldW &&
+    worldW % 256 === 0 && worldH % 256 === 0 && coarseW === worldW / 16 && coarseH === worldH / 16;
+  if ((!releaseSize && !testSize) || worldW / coarseW !== worldH / coarseH || !mask || mask.length !== coarseW * coarseH) {
+    return { ok: false, error: 'Неверные параметры большого мира' };
+  }
+  let target = fixedPath('project.stilus');
+  if (!target) {
+    const res = await dialog.showSaveDialog(win, {
+      title: t('Создать большой проект-чанки'),
+      defaultPath: path.join(app.getPath('documents'), 'Big-World.stilus'),
+      buttonLabel: t('Создать')
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    target = res.filePath.replace(/[\\/]+$/, '');
+  }
+  if (fs.existsSync(target) && (!fs.statSync(target).isDirectory() || fs.readdirSync(target).length)) {
+    return { ok: false, error: 'Папка уже существует и не пуста. Выберите другое имя.' };
+  }
+  const index = Object.assign({}, payload.index || {}, {
+    format: 'chunk-project', w: worldW, h: worldH, seed: Number(payload.seed) | 0,
+    chunk: chunkFiles.CHUNK, levels: chunkFiles.LEVELS
+  });
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+  const job = { tmp, workers: new Set(), canceled: false };
+  largeProjectJob = job;
+  try {
+    const workerCount = 2;
+    const progress = Array.from({ length: workerCount }, () => ({ done: 0, total: 0, stored: 0 }));
+    const runWorker = id => new Promise((resolve, reject) => {
+      const worker = new Worker(path.join(__dirname, 'src', 'lib', 'chunk-worldgen-worker.js'), { workerData: {
+        dir: tmp, index, coarseW, coarseH, worldW, worldH, seed: index.seed,
+        coarseMask: Uint8Array.from(mask).buffer, rowStart: id, rowStep: workerCount, writeIndex: false
+      }});
+      job.workers.add(worker);
+      worker.on('message', msg => {
+        if (msg.type === 'progress') {
+          progress[id] = msg;
+          send('project-create-progress', progress.reduce((a, p) => ({
+            type: 'progress', done: a.done + p.done, total: a.total + p.total, stored: a.stored + p.stored
+          }), { done: 0, total: 0, stored: 0 }));
+        } else if (msg.type === 'done') resolve(msg);
+        else if (msg.type === 'error') reject(new Error(msg.error));
+      });
+      worker.on('error', reject);
+      worker.on('exit', code => {
+        job.workers.delete(worker);
+        if (job.canceled) reject(Object.assign(new Error('Создание отменено'), { canceled: true }));
+        else if (code !== 0) reject(new Error(`worker завершился с кодом ${code}`));
+      });
+    });
+    const parts = await Promise.all(Array.from({ length: workerCount }, (_, id) => runWorker(id)));
+    const result = parts.reduce((a, p) => ({
+      chunks: a.chunks + p.chunks, stored: a.stored + p.stored, bytes: a.bytes + p.bytes
+    }), { chunks: 0, stored: 0, bytes: 0 });
+    fs.writeFileSync(path.join(tmp, 'index.json'), JSON.stringify(index), 'utf8');
+    if (fs.existsSync(target)) fs.rmdirSync(target);
+    await renameDirWithRetry(tmp, target);
+    currentProjectPath = target;
+    currentProjectChunk = chunkFiles.CHUNK;
+    currentMapPath = null;
+    hasUnsavedChanges = false;
+    return { ok: true, path: target, name: path.basename(target), json: JSON.stringify(index), ...result };
+  } catch (err) {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* временная папка */ }
+    if (job.canceled || (err && err.canceled)) return { ok: false, canceled: true };
+    return { ok: false, error: String((err && err.message) || err) };
+  } finally {
+    if (largeProjectJob === job) largeProjectJob = null;
+  }
+});
+
+ipcMain.handle('project:cancel-large', async () => {
+  const job = largeProjectJob;
+  if (!job) return { ok: true, active: false };
+  job.canceled = true;
+  await Promise.allSettled(Array.from(job.workers, worker => worker.terminate()));
+  try { fs.rmSync(job.tmp, { recursive: true, force: true }); } catch (_) { /* create-large повторит уборку */ }
+  return { ok: true, active: true };
+});
+
 ipcMain.handle('app:memory', () => {
   const metrics = app.getAppMetrics();
   let workingSetKB = 0;
   let privateKB = 0;
+  const byType = {};
   for (const m of metrics) {
     workingSetKB += m.memory ? m.memory.workingSetSize : 0;
     privateKB += m.memory ? m.memory.privateBytes : 0;
+    const type = m.type || 'Unknown';
+    const row = byType[type] || (byType[type] = { workingSetMB: 0, privateMB: 0, processes: 0 });
+    row.workingSetMB += Math.round((m.memory ? m.memory.workingSetSize : 0) / 1024);
+    row.privateMB += Math.round((m.memory ? m.memory.privateBytes : 0) / 1024);
+    row.processes++;
   }
   return {
     workingSetMB: Math.round(workingSetKB / 1024),
     privateMB: Math.round(privateKB / 1024),
-    processes: metrics.length
+    processes: metrics.length,
+    byType
   };
 });
 
@@ -1057,6 +1446,58 @@ ipcMain.handle('codec:inflate', (_e, base64) => {
 });
 
 // --------------------------------------------------------------- IPC: PNG
+
+let pngStream = null;
+ipcMain.handle('png:begin-stream', async (event, payload) => {
+  if (pngStream) return { ok: false, error: 'Экспорт уже выполняется' };
+  const fixed = fixedPath('export.png');
+  let target = fixed;
+  if (!target) {
+    const res = await dialog.showSaveDialog(win, {
+      title: t('Экспорт карты в PNG'),
+      defaultPath: path.join(app.getPath('pictures'), payload.defaultName || 'Map.png'),
+      filters: [{ name: 'PNG', extensions: ['png'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    target = res.filePath;
+  }
+  try {
+    const { PngStream } = require('./src/lib/png-stream');
+    pngStream = { owner: event.sender.id, writer: new PngStream(target, payload.width, payload.height) };
+    const current = pngStream;
+    event.sender.once('destroyed', () => {
+      if (pngStream === current) { current.writer.abort(); pngStream = null; }
+    });
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+
+ipcMain.handle('png:write-stream', async (event, payload) => {
+  if (!pngStream || pngStream.owner !== event.sender.id) return { ok: false, error: 'Экспорт не начат' };
+  try {
+    await pngStream.writer.write(payload.bytes, payload.rows);
+    return { ok: true };
+  } catch (err) {
+    pngStream.writer.abort(); pngStream = null;
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('png:end-stream', async (event) => {
+  if (!pngStream || pngStream.owner !== event.sender.id) return { ok: false, error: 'Экспорт не начат' };
+  const current = pngStream;
+  try {
+    await current.writer.finish();
+    return { ok: true, path: current.writer.target };
+  } catch (err) {
+    current.writer.abort();
+    return { ok: false, error: err.message };
+  } finally { pngStream = null; }
+});
+
+ipcMain.handle('png:abort-stream', (event) => {
+  if (pngStream && pngStream.owner === event.sender.id) { pngStream.writer.abort(); pngStream = null; }
+});
 
 ipcMain.handle('png:export', async (_e, payload) => {
   const fixed = fixedPath('export.png');
@@ -2066,6 +2507,29 @@ ipcMain.handle('prefs:import', async () => {
 });
 
 // ---------------------------------------------------------------- lifecycle
+
+// Необработанная ошибка в главном процессе: состояние неизвестно, но работу
+// пользователя выбрасывать нельзя. Пишем в журнал и один раз говорим человеку,
+// что делать, вместо тихого падения окна.
+let mainCrashReported = false;
+process.on('uncaughtException', (err) => {
+  logCrash('uncaughtException', (err && err.stack) || String(err));
+  if (mainCrashReported) return;
+  mainCrashReported = true;
+  try {
+    dialog.showErrorBox(
+      APP_NAME,
+      t('Внутренняя ошибка программы.') + '\n' +
+      ((err && err.message) || String(err)) + '\n\n' +
+      t('Сохраните карту и перезапустите Stilus. Подробности — в logs/crash.log.')
+    );
+  } catch {
+    // если и диалог не открылся, остаётся журнал
+  }
+});
+process.on('unhandledRejection', (reason) => {
+  logCrash('unhandledRejection', (reason && reason.stack) || String(reason));
+});
 
 app.whenReady().then(() => {
   // вторичный экземпляр уже попросил quit — окно ему не нужно

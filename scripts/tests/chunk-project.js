@@ -193,6 +193,12 @@ function seamCheck(doc, region, stride, splitX) {
     chunk: CHUNK, levels: LEVELS, pad: 64, budget: 96 * 1024 * 1024,
     provider: fileProvider(dir)
   });
+  const initialBudget = doc.budget;
+  doc.setCacheBudget(2 * CHUNK * CHUNK);
+  if (doc.budget !== 2 * CHUNK * CHUNK) fail('не меняется бюджет кэша');
+  doc.clearCache();
+  if (doc.cacheBytes !== 0) fail('clearCache не освободил кэш');
+  doc.setCacheBudget(initialBudget);
 
   const regions = [
     { name: 'стык x', x0: 1024 - 200, y0: 300, x1: 1024 + 200, y1: 600, split: 1024 },

@@ -40,14 +40,14 @@
     archipelago: {
       label: 'Архипелаг',
       hint: 'Много мелких массивов и островов, крупных материков нет.',
-      land: 18, clusters: 5, continents: 6,
+      land: 18, clusters: 3, continents: 3, silhouette: 'islands', referenceIslandShare: 0.7,
       massDecay: 0.9, mainSize: 0.7, islandGain: 1.55,
       islandShare: 0.32, islandSize: 1.5, islandFragment: 0.75, islandElongation: 0.7
     },
     twoContinents: {
       label: 'Два континента',
       hint: 'Два сопоставимых массива суши и океан между ними.',
-      land: 30, clusters: 2, continents: 4,
+      land: 30, clusters: 2, continents: 2, silhouette: 'equal',
       massDecay: 0.95, mainSize: 1.15, islandGain: 0.9,
       islandShare: 0.08, islandSize: 1.3, islandFragment: 0.45, islandElongation: 0.45
     },
@@ -68,21 +68,21 @@
     threeEqual: {
       label: 'Три равных',
       hint: 'Три одинаковых по весу материка — без главного и без мелкоты.',
-      land: 28, clusters: 3, continents: 3,
+      land: 28, clusters: 3, continents: 3, silhouette: 'equal',
       massDecay: 1, mainSize: 1.1, islandGain: 0.85,
       islandShare: 0.08, islandSize: 1.25, islandFragment: 0.5, islandElongation: 0.5
     },
     shattered: {
       label: 'Раздробленный',
       hint: 'Много средних материков: ни один не больше остальных.',
-      land: 32, clusters: 5, continents: 7,
+      land: 28, clusters: 5, continents: 8, silhouette: 'fragmented',
       massDecay: 1, mainSize: 1, islandGain: 0.8,
       islandShare: 0.14, islandSize: 1.25, islandFragment: 0.75, islandElongation: 0.55
     },
     ocean: {
       label: 'Мир-океан',
       hint: 'Почти всё — вода: редкие острова, атоллы и мелкие архипелаги.',
-      land: 9, clusters: 5, continents: 6,
+      land: 9, clusters: 2, continents: 2, silhouette: 'islands', referenceIslandShare: 0.7,
       massDecay: 1, mainSize: 0.5, islandGain: 2.2,
       islandShare: 0.42, islandSize: 1, islandFragment: 0.65, islandElongation: 0.6
     }
@@ -319,6 +319,12 @@
   const plateGeomCache = [];
 
   const PlateGeom = {
+    plateKey(plate, index) {
+      if (typeof plate.id !== 'string') return plate.id ?? index;
+      let key = 0;
+      for (let k = 0; k < plate.id.length; k++) key = (Math.imul(key, 31) + plate.id.charCodeAt(k)) | 0;
+      return key;
+    },
     /** Ячейки Вороного, обрезанные по листу, с общими фрактальными рёбрами. */
     cells(plates, w, h, seed) {
       seed = (seed | 0) || 1;
@@ -614,7 +620,7 @@
       const dx = bx - ax;
       const dy = by - ay;
       const d = Math.hypot(dx, dy) || 1;
-      return -((a.vx - b.vx) * (dx / d) + (a.vy - b.vy) * (dy / d));
+      return (a.vx - b.vx) * (dx / d) + (a.vy - b.vy) * (dy / d);
     },
 
     /**
@@ -623,16 +629,43 @@
      * могут сходиться, расходиться или скользить по-разному.
      */
     convergenceAt(a, b, px, py, ux, uy) {
-      let nx = -uy;
-      let ny = ux;
-      const dx = (b.cx == null ? b.x : b.cx) - px;
-      const dy = (b.cy == null ? b.y : b.cy) - py;
-      // нормаль должна смотреть от A к B
-      if (nx * dx + ny * dy < 0) {
-        nx = -nx;
-        ny = -ny;
+      return this.segment(a, b, 0, 1, px, py, ux, uy, 0).normal;
+    },
+
+    // Компоненты относительной скорости в единицах редактора плит.
+    // Для двух океанических плит полярность условна и постоянна вдоль шва.
+    segment(a, b, i, j, px, py, ux, uy, seed, version = 2) {
+      const legacy = version === 1;
+      const side = (-uy * ((b.cx ?? b.x) - px) + ux * ((b.cy ?? b.y) - py)) < 0 ? -1 : 1;
+      const nx = -uy * side, ny = ux * side;
+      const normal = ((a.vx - b.vx) * nx + (a.vy - b.vy) * ny) * (legacy ? -1 : 1);
+      const shear = (a.vx - b.vx) * ux + (a.vy - b.vy) * uy;
+      const slip = Math.abs(shear);
+      const active = Math.max(Math.abs(normal), slip) > 0.05;
+      const motion = !active ? 'quiet' : slip > Math.abs(normal) ? 'slide' : normal > 0 ? 'converge' : 'diverge';
+      const mixed = a.continental !== b.continental;
+      let upper = null;
+      if (normal > 0.05 && (mixed || !legacy && !a.continental && !b.continental) && (!legacy || motion !== 'slide')) {
+        upper = mixed ? (a.continental ? i : j) : ((seed ^ (this.plateKey(a, i) * 31) ^ this.plateKey(b, j)) & 1 ? i : j);
       }
-      return -((a.vx - b.vx) * nx + (a.vy - b.vy) * ny);
+      const speed = Math.hypot(normal, shear);
+      const activity = legacy ? (!active ? 'low' : motion === 'slide' || normal > 0.05 ? 'high' : 'medium')
+        : speed < 0.25 ? 'low' : speed >= 1 && (normal > 0.05 || slip > 0.5) ? 'high' : 'medium';
+      return { nx, ny, normal, shear, motion, activity, upper };
+    },
+
+    scaleLayout(plates, hotspots, sx, sy) {
+      const point = p => ({ ...p, x: p.x * sx, y: p.y * sy });
+      return { plates: (plates || []).map(point), hotspots: (hotspots || []).map(h => {
+        const spot = point(h);
+        if (Array.isArray(h.centers)) spot.centers = h.centers.map(c => {
+          const center = point(c);
+          if (c.shapes) center.shapes = c.shapes.map(s => ({ x1: s.x1 * sx, y1: s.y1 * sy,
+            x2: s.x2 * sx, y2: s.y2 * sy, r1: s.r1 * Math.min(sx, sy), r2: s.r2 * Math.min(sx, sy) }));
+          return center;
+        });
+        return spot;
+      }) };
     },
 
     /**
@@ -720,6 +753,7 @@
     });
 
     const N = w * h;
+    const legacy = opts.tectonicVersion === 1;
     const { noise2, fbm2 } = window.AF.noise;
     noise2Fn = noise2;
     const rng = mulberry32(seed ^ 0x5f356495);
@@ -729,8 +763,40 @@
     };
 
     // --- скопления и материки
-    const clusterCount = clamp(Math.round(opts.clusters == null ? 3 : opts.clusters), 1, 5);
-    const perCluster = clamp(Math.round(opts.continents == null ? 5 : opts.continents), 1, 8);
+    const usesTotal = opts.continentsMode === 'total';
+    const customType = typeof opts.worldType === 'string' && opts.worldType.startsWith('user-');
+    const customSilhouette = customType && opts.silhouette &&
+      Object.values(WORLD_TYPES).some((type) => type.silhouette === opts.silhouette);
+    const silhouette = usesTotal && (opts.silhouette === wt.silhouette || customSilhouette) ? opts.silhouette : undefined;
+    const equal = silhouette === 'equal';
+    const islandWorld = silhouette === 'islands';
+    const requestedClusters = clamp(Math.round(opts.clusters ?? (usesTotal ? wt.clusters : 3)), 1, 5);
+    // Старые карты без отметки сохраняют исходную схему, в том числе
+    // при пересборке с изменившимся числом континентальных плит.
+    const continentCount = clamp(Math.round(opts.continents ?? (usesTotal ? wt.continents : 5)), 1, usesTotal ? 40 : 8);
+    // Скоплений не может быть больше, чем материков: в каждом
+    // скоплении должен остаться хотя бы один материк.
+    const clusterCount = usesTotal ? Math.min(requestedClusters, continentCount) : requestedClusters;
+
+    // Размеры ядер — заранее, до раскладки. Главное ядро не
+    // нормируется: иначе «Крупность главного материка» сокращается — подняли
+    // mainSize, вырос Σsize², нормировка сжала всё обратно, и ползунок
+    // не виден. Спутники нормируются на Σsize² = perCluster−1, поэтому
+    // суммарная площадь зависит только от R0. План делаем по самому
+    // большому скоплению; остальные берут его начало.
+    function planSizes(count) {
+      const sizes = [];
+      let satSq = 0;
+      for (let k = 0; k < count; k++) {
+        const size = k === 0 ? wt.mainSize : equal ? 1 : k === 1 ? 0.65 : k === 2 ? 0.5 : 0.4 + rng() * 0.08;
+        sizes.push(size);
+        if (k > 0) satSq += size * size;
+      }
+      const satNorm = Math.sqrt(Math.max(1, count - 1) / Math.max(1e-6, satSq));
+      for (let k = 1; k < count; k++) sizes[k] *= satNorm;
+      return sizes;
+    }
+    let sizePlan = planSizes(usesTotal ? Math.ceil(continentCount / clusterCount) : continentCount);
 
     // ---------------------------------------------------------- 1. плиты
     report('Литосферные плиты', 0);
@@ -805,6 +871,7 @@
             vx,
             vy,
             ang: Number.isFinite(Number(p.a)) ? Number(p.a) : Math.atan2(vy, vx),
+            id: p.id ?? i,
             continental: p.continental === true || p.c === 1
           };
         }
@@ -814,7 +881,7 @@
     // Континентальные плиты: главная — ближе к центру листа, остальные —
     // как можно дальше друг от друга (farthest-point). Материки растут
     // именно на них, поэтому редактор плит будет двигать и материки.
-    if (!plates.some((p) => p.continental)) {
+    if ((legacy || !opts.plateData?.length) && !plates.some((p) => p.continental)) {
       const order = plates
         .map((p, i) => ({ i, d: Math.hypot(p.cx - w * 0.5, p.cy - h * 0.5) }))
         .sort((a, b) => a.d - b.d);
@@ -847,20 +914,29 @@
         .map((p) => ({ p, d: Math.hypot(p.cx - w * 0.5, p.cy - h * 0.5) }))
         .filter((o) => o.p.continental)
         .sort((a, b) => a.d - b.d)
-        .slice(0, 5);
+        .slice(0, usesTotal ? clusterCount : 5);
       for (const o of cont) {
+        // Пропорциональное сжатие в рабочую рамку вместо clamp: clamp сводил
+        // два разных центра на одну кромку, и скопления сливались в одно —
+        // ползунок «Скопления» на 4–5 давал то же, что на 1.
         clusters.push({
-          x: clamp(o.p.cx, w * 0.18, w * 0.82),
-          y: clamp(o.p.cy, h * 0.2, h * 0.8),
+          x: w * 0.16 + w * 0.68 * (o.p.cx / w),
+          y: h * 0.18 + h * 0.64 * (o.p.cy / h),
+          ang: o.p.ang,
           r: 0,
           mass: 1
         });
       }
-      if (!clusters.length) {
+      if (!clusters.length && legacy) {
         plates[0].continental = true;
-        clusters.push({ x: plates[0].cx, y: plates[0].cy, r: 0, mass: 1 });
+        clusters.push({ x: plates[0].cx, y: plates[0].cy, ang: plates[0].ang, r: 0, mass: 1 });
       }
     }
+    // В черновике плит континентальных плит может быть меньше, чем скоплений.
+    const basePerCluster = usesTotal ? Math.floor(continentCount / Math.max(1, clusters.length)) : continentCount;
+    const remainder = usesTotal && clusters.length ? continentCount % clusters.length : 0;
+    const largestCluster = basePerCluster + (remainder > 0 ? 1 : 0);
+    if (sizePlan.length !== largestCluster) sizePlan = planSizes(largestCluster);
 
     // Скопления неравные: одно главное, остальные заметно легче — как на
     // Земле, где Афро-Евразия весит больше прочих вместе взятых.
@@ -871,8 +947,86 @@
       for (let k = 0; k < order.length; k++) {
         const c = clusters[order[k].i];
         c.mass = Math.pow(wt.massDecay, k) * (0.9 + rng() * 0.2);
-        const baseR = minDim * (0.06 + 0.03 * Math.sqrt(perCluster));
-        c.r = baseR * (0.65 + 0.45 * Math.sqrt(c.mass));
+        // Каждое скопление получает один материк; остаток раздаём
+        // по одному, начиная с главного. Сумма всегда равна ползунку.
+        c.continents = basePerCluster + (k < remainder ? 1 : 0);
+      }
+    }
+
+    // ------------------------------------------------- 1.5. размер скелета
+    // R0 — радиус ядра «размером 1». Он выводится из бюджета суши, а не из
+    // доли листа: бисекция ниже умеет только раздувать радиусы капсул, а
+    // раздутые радиусы склеивают материки (при land=22 % их раздувало в 2.4
+    // раза, и любое скопление становилось одним массивом). Если скелет сразу
+    // спроектирован в масштабе отрисовки, scaleK выходит около единицы.
+    //
+    // Площадь одного ядра ≈ SKELETON·R0²·size²: ствол 1.8·R0 и радиус
+    // 0.52·R0 дают 2.72, но заливы, рифты и береговая шероховатость снимают
+    // больше, чем добавляют руки, — по замеру выходит около 1.7.
+    const SKELETON_AREA = 2.25;
+    let sizeSq = 0;
+    for (const size of sizePlan) sizeSq += size * size;
+    let massSum = 0;
+    let weightedSizeSq = 0;
+    for (const c of clusters) {
+      massSum += c.mass;
+      let clusterSizeSq = 0;
+      for (let k = 0; k < c.continents; k++) clusterSizeSq += sizePlan[k] * sizePlan[k];
+      weightedSizeSq += c.mass * clusterSizeSq;
+    }
+    const footprint = remainder ? Math.max(1e-6, weightedSizeSq) : sizeSq * Math.max(1e-6, massSum);
+    const islandShare = islandWorld
+      ? wt.islandShare * Math.min(1, islandAmount / 0.32)
+      : clamp(wt.islandShare, 0, 0.6);
+    const mainlandShare = islandWorld ? 1 - islandShare : 1;
+    const R0 = Math.sqrt((landShare * N * mainlandShare) / (SKELETON_AREA * footprint));
+    const nucleusRadius = (size) => R0 * 0.52 * size;
+    const nucleusTrunk = (size) => R0 * 1.8 * size;
+
+    // Скопления должны влезть на лист: иначе раздвижка упирается в рамку и
+    // соседи всё равно слипаются. Потолок мягкий — ядра расходятся по листу
+    // сами, кольцо задаёт только форму скопления.
+    const fitR = Math.sqrt((w * h * 1.6) / (Math.PI * Math.max(1, clusters.length)));
+
+    // Радиус скопления — от следа ядер, а не от доли листа: скопление должно
+    // быть шире главного ствола, иначе соседнее скопление садится на него.
+    {
+      const ring = nucleusTrunk(sizePlan[0]) + nucleusRadius(sizePlan[Math.min(1, sizePlan.length - 1)]) + 8;
+      for (const c of clusters) c.r = Math.min(ring, fitR);
+    }
+
+    // Раздвижка скоплений: два центра ближе суммы радиусов дают один материк.
+    // Правим позиции, а не размеры — размер задан бюджетом суши.
+    if (clusters.length > 1) {
+      for (let pass = 0; pass < 40; pass++) {
+        let moved = false;
+        for (let i = 0; i < clusters.length; i++) {
+          for (let j = i + 1; j < clusters.length; j++) {
+            const a = clusters[i];
+            const b = clusters[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let d = Math.hypot(dx, dy);
+            const need = a.r + b.r;
+            if (d >= need) continue;
+            if (d < 0.001) {
+              dx = 1;
+              dy = 0;
+              d = 1;
+            }
+            const push = (need - d) / 2 + 0.5;
+            a.x -= (dx / d) * push;
+            a.y -= (dy / d) * push;
+            b.x += (dx / d) * push;
+            b.y += (dy / d) * push;
+            moved = true;
+          }
+        }
+        for (const c of clusters) {
+          c.x = clamp(c.x, w * 0.1, w * 0.9);
+          c.y = clamp(c.y, h * 0.12, h * 0.88);
+        }
+        if (!moved) break;
       }
     }
 
@@ -905,47 +1059,83 @@
     // ядра материков внутри скоплений
     const nuclei = [];
     {
-      const R0est = minDim * 0.17 * clamp(Math.sqrt(3 / Math.max(1, clusters.length * perCluster)), 0.32, 1);
       for (const cl of clusters) {
+        const perCluster = cl.continents;
         const clusterScale = Math.sqrt(cl.mass);
-        for (let k = 0; k < perCluster; k++) {
-          // 0 — главный материк скопления, 1 — второй, дальше мелкие
-          let size = k === 0 ? wt.mainSize : k === 1 ? 0.65 : k === 2 ? 0.5 : 0.4 + rng() * 0.08;
-          size *= clusterScale;
-          // главный — у центра скопления, мелкие — по краю
-          const spread = k === 0 ? 0.15 : 0.3 + 0.5 * Math.sqrt(rng());
-          for (let attempt = 0; attempt < 80; attempt++) {
-            const a = rng() * Math.PI * 2;
-            const d = cl.r * spread * (0.7 + 0.6 * rng());
-            const nx = clamp(cl.x + Math.cos(a) * d, w * 0.06, w * 0.94);
-            const ny = clamp(cl.y + Math.sin(a) * d, h * 0.08, h * 0.92);
-            let ok = true;
+        const ux = Math.cos(cl.ang);
+        const uy = Math.sin(cl.ang);
+        // Перпендикуляр к стволу: спутники стоят по обе стороны от главного.
+        const px = -uy;
+        const py = ux;
+        // Главное ядро — в центре скопления.
+        nuclei.push({ x: cl.x, y: cl.y, ang: cl.ang, size: sizePlan[0] * clusterScale });
+        // Спутники — двумя рядами вдоль ствола, а не по кольцу. Стволы ядер
+        // внутри скопления параллельны, поэтому на кольце сосед оказывается
+        // ближе суммы радиусов и материки слипаются: при 5 ядрах кольцо
+        // давало один массив, сколько бы материков ни просили ползунком.
+        // Ряды разводят их поперёк ствола — там и меряется зазор.
+        const satelliteSize = sizePlan[Math.min(1, sizePlan.length - 1)];
+        const gap = (nucleusRadius(sizePlan[0] * clusterScale) + nucleusRadius(satelliteSize * clusterScale)) * 1.6 + 6;
+        // Шаг вдоль ствола больше длины ствола спутника: два ядра в одной
+        // колонке стоят друг за другом, и зазор у них — продольный.
+        const step = nucleusTrunk(satelliteSize * clusterScale) * 1.25;
+        const rowsPerSide = Math.ceil((perCluster - 1) / 2);
+        for (let k = 1; k < perCluster; k++) {
+          const size = sizePlan[k] * clusterScale;
+          const side = k % 2 ? 1 : -1;
+          const row = Math.ceil(k / 2);
+          const along = (row - (rowsPerSide + 1) / 2) * step;
+          // Спутники идут двумя колонками по обе стороны главного ствола:
+          // колонки разведены поперёк, ядра внутри колонки — вдоль.
+          const off0 = gap;
+          let best = null;
+          let bestGap = -Infinity;
+          for (let attempt = 0; attempt < 48; attempt++) {
+            // первый заход — своё место в ряду, дальше сдвиг вдоль ствола,
+            // если место занято соседним скоплением
+            const jitter = attempt ? (rng() - 0.5) * step * 2.2 : 0;
+            const off = off0 * (attempt > 12 ? 1.3 : 1);
+            const nx = clamp(cl.x + ux * (along + jitter) + px * side * off, w * 0.05, w * 0.95);
+            const ny = clamp(cl.y + uy * (along + jitter) + py * side * off, h * 0.07, h * 0.93);
+            let slack = Infinity;
             for (const n of nuclei) {
-              if (Math.hypot(nx - n.x, ny - n.y) < R0est * (n.size + size) * 0.35 + 6) {
-                ok = false;
-                break;
-              }
+              // стволы параллельны, поэтому слипание решают радиусы, а не
+              // длина ствола
+              const need = (nucleusRadius(n.size) + nucleusRadius(size)) * 1.4 + 4;
+              slack = Math.min(slack, Math.hypot(nx - n.x, ny - n.y) - need);
             }
-            if (!ok) continue;
-            const hostPlate = plates.reduce((best, p) =>
-              Math.hypot(p.cx - nx, p.cy - ny) < Math.hypot(best.cx - nx, best.cy - ny) ? p : best
-            , plates[0]);
-            nuclei.push({ x: nx, y: ny, ang: hostPlate.ang, size });
-            break;
+            if (slack > bestGap) {
+              bestGap = slack;
+              best = { x: nx, y: ny };
+            }
+            if (slack >= 0) break;
           }
+          const hostPlate = plates.reduce((bestP, p) =>
+            Math.hypot(p.cx - best.x, p.cy - best.y) < Math.hypot(bestP.cx - best.x, bestP.cy - best.y) ? p : bestP
+          , plates[0]);
+          nuclei.push({ x: best.x, y: best.y, ang: hostPlate.ang, size });
         }
       }
     }
-    if (!nuclei.length) nuclei.push({ x: w * 0.5, y: h * 0.5, ang: rng() * Math.PI * 2, size: 1 });
-
-    // Нормируем размеры ядер: иерархия должна перераспределять площадь между
-    // материками, а не менять общую долю суши. Без этого бисекция упирается
-    // в потолок масштаба, а вместе с ним растут и вычитаемые заливы.
-    {
-      let sumSq = 0;
-      for (const n of nuclei) sumSq += n.size * n.size;
-      const norm = Math.sqrt(nuclei.length / Math.max(1e-6, sumSq));
-      for (const n of nuclei) n.size *= norm;
+    if (!nuclei.length && legacy) nuclei.push({ x: w * 0.5, y: h * 0.5, ang: rng() * Math.PI * 2, size: 1 });
+    const separateEquals = equal && nuclei.length === clusters.length && nuclei.length > 1;
+    if (separateEquals) {
+      // Оси материков идут поперёк длинной стороны листа: между стволами
+      // остаются моря, даже когда бисекция увеличивает радиус и длину.
+      const acrossX = w >= h;
+      const axis = acrossX ? 'x' : 'y';
+      const cross = acrossX ? 'y' : 'x';
+      const span = acrossX ? w : h;
+      const depth = acrossX ? h : w;
+      const ordered = nuclei.slice().sort((a, b) => a[axis] - b[axis]);
+      for (let i = 0; i < ordered.length; i++) {
+        const n = ordered[i];
+        const anchor = (i + 0.5) * span / ordered.length;
+        const forward = (acrossX ? Math.sin(n.ang) : Math.cos(n.ang)) >= 0;
+        n[axis] = anchor * 0.9 + n[axis] * 0.1;
+        n[cross] = depth * (forward ? 0.19 : 0.81) * 0.85 + n[cross] * 0.15;
+        n.ang = (acrossX ? Math.PI / 2 : 0) + (forward ? 0 : Math.PI);
+      }
     }
 
     // ------------------------------------------------- 2. скелет суши
@@ -982,7 +1172,7 @@
           if (!list) continue;
           for (const site of list) {
             // вытянутый остров занимает больше места, чем круг того же радиуса
-            const need = (site.r + r) * (1 + gap + 2.2 * islandElongation);
+            const need = (site.r + r) * (1 + gap + (islandWorld ? 1.2 : 2.2) * islandElongation);
             if (Math.hypot(px - site.x, py - site.y) < need) return true;
           }
         }
@@ -1031,9 +1221,8 @@
       return true;
     };
 
-    // размер материка подстраивается под их количество, иначе 15 материков
-    // выйдут одного размера с тремя и всё сольётся
-    const R0 = minDim * 0.17 * clamp(Math.sqrt(3 / Math.max(1, nuclei.length)), 0.32, 1);
+    // R0 посчитан выше из бюджета суши: скелет проектируется сразу в том
+    // масштабе, в котором его отрисуют.
 
     const bounds = { rifts: 0, collisions: 0, arcs: 0, ridges: 0 };
 
@@ -1043,6 +1232,7 @@
     // через полкарты соседней не считается. Поэтому рифт и шов теперь
     // срабатывают и при трёх континентальных плитах, где раньше они молчали.
     const cells = PlateGeom.cells(plates, w, h, seed);
+    const keepSeparate = equal || silhouette === 'fragmented' || islandWorld;
     // islandAmount задаёт ЧИСЛО островов, а не их радиус. Радиус задают
     // islandSize профиля и islandScale бюджета, иначе ползунок «Острова»
     // раздувал бы острова, а не добавлял новые.
@@ -1087,7 +1277,8 @@
         const B = plates[j];
         const edge = PlateGeom.sharedEdge(cells[i], cells[j]);
         if (!edge) continue;
-        const conv = PlateGeom.convergence(A, B); // >0 сближаются
+        const conv = PlateGeom.convergence(A, B) * (legacy ? -1 : 1);
+        const segment = p => PlateGeom.segment(A, B, i, j, p.x, p.y, p.ux, p.uy, seed, legacy ? 1 : 2);
 
         // линия центров: от A к B, единичная
         const dxc = B.cx - A.cx;
@@ -1104,7 +1295,17 @@
         const curve = PlateGeom.boundary(edge, seed, minDim * 0.03) ||
           { points: [[edge.x1, edge.y1], [edge.x2, edge.y2]] };
 
-        if (conv < -0.12 && A.continental && B.continental) {
+        let minNormal = conv, maxNormal = conv;
+        if (!legacy) {
+          minNormal = Infinity;
+          maxNormal = -Infinity;
+          for (let k = 1; k < curve.points.length; k++) {
+            const v = segment(boundaryAt(curve, (k - 0.5) / (curve.points.length - 1))).normal;
+            minNormal = Math.min(minNormal, v);
+            maxNormal = Math.max(maxNormal, v);
+          }
+        }
+        if (!keepSeparate && minNormal < -0.12 && A.continental && B.continental) {
           // расхождение континентальных плит: рифт превращается в пролив.
           // Ведём его по изрезанной границе, а не по одной прямой капсуле.
           const r = minDim * 0.016;
@@ -1115,7 +1316,7 @@
             const t0 = 0.5 - halfT + (2 * halfT * s) / steps;
             const t1 = 0.5 - halfT + (2 * halfT * (s + 1)) / steps;
             const mid = boundaryAt(curve, (t0 + t1) / 2);
-            const convLocal = PlateGeom.convergenceAt(A, B, mid.x, mid.y, mid.ux, mid.uy);
+            const convLocal = segment(mid).normal;
             // На изрезанной границе часть сегментов может уже не расходиться:
             // режем только те, где локальное движение действительно растягивает.
             if (convLocal > -0.05) continue;
@@ -1125,7 +1326,8 @@
             riftSegs++;
           }
           if (riftSegs) bounds.rifts++;
-        } else if (conv > 0.18 && A.continental && B.continental) {
+        }
+        if (!keepSeparate && conv > 0.18 && A.continental && B.continental) {
           // коллизия двух континентальных плит: море между ними закрывается,
           // и материки сшиваются узким швом. Это не острова, поэтому галочка
           // «Острова» его не выключает — это суша, поднятая столкновением.
@@ -1153,10 +1355,11 @@
             }
             bounds.collisions++;
           }
-        } else if (islandDensity >= 0.02 && conv > 0.18 && A.continental !== B.continental) {
-          // субдукция: дуга островов на океанической стороне. Пояс идёт
+        }
+        if (islandDensity >= 0.02 && maxNormal > 0.18 && A.continental !== B.continental) {
+          // Дуга островов на нависающей плите. Пояс идёт
           // по изрезанной границе и выгнут к океану; размеры — тяжёлый хвост.
-          const oc = A.continental ? B : A;
+          const arcPlate = legacy ? (A.continental ? B : A) : (A.continental ? A : B);
           const count = clamp(Math.round((5 + 7 * islandDensity) * islandCountScale), 4, 18);
           const mainK = (rng() * count) | 0;
           const span = clamp((1.35 * halfLen) / edge.len, 0.15, 0.9);
@@ -1165,16 +1368,18 @@
           for (let k = 0; k < count; k++) {
             const f = count > 1 ? k / (count - 1) : 0.5;
             const p = boundaryAt(curve, startT + span * f);
-            const convLocal = PlateGeom.convergenceAt(A, B, p.x, p.y, p.ux, p.uy);
+            const local = segment(p);
+            const convLocal = local.normal;
             // Дуга ставится только там, где сегмент действительно сходится:
             // на изрезанной границе соседний сегмент может уже расходиться.
             if (convLocal < 0.08) continue;
             const strength = clamp(convLocal / 0.5, 0.5, 1.2);
-            const dxo = oc.cx - p.x;
-            const dyo = oc.cy - p.y;
+            const dxo = arcPlate.cx - p.x;
+            const dyo = arcPlate.cy - p.y;
             const olen = Math.hypot(dxo, dyo) || 1;
-            const dirX = dxo / olen;
-            const dirY = dyo / olen;
+            const side = local.upper === i ? -1 : 1;
+            const dirX = legacy ? dxo / olen : local.nx * side;
+            const dirY = legacy ? dyo / olen : local.ny * side;
             const bow = Math.sin(Math.PI * f) * minDim * (0.014 + rng() * 0.016);
             const offset = minDim * (0.03 + 0.02 * Math.min(1, convLocal));
             const px = p.x + dirX * (offset + bow) + (rng() - 0.5) * minDim * 0.015;
@@ -1188,7 +1393,8 @@
             if (tryIsland(px, py, r, Math.atan2(p.uy, p.ux), sats, islandGap)) arcPlaced++;
           }
           if (arcPlaced) bounds.arcs++;
-        } else if (islandDensity >= 0.02 && conv > 0.18 && !A.continental && !B.continental) {
+        }
+        if (islandDensity >= 0.02 && maxNormal > 0.18 && !A.continental && !B.continental) {
           // сближение двух океанических плит: цепочка вдоль шва, тоже
           // по изрезанной границе и с разными размерами
           const count = clamp(Math.round((4 + 6 * islandDensity) * islandCountScale), 3, 16);
@@ -1200,11 +1406,13 @@
           for (let k = 0; k < count; k++) {
             const f = count > 1 ? k / (count - 1) : 0.5;
             const p = boundaryAt(curve, startT + span * f);
-            const convLocal = PlateGeom.convergenceAt(A, B, p.x, p.y, p.ux, p.uy);
+            const local = segment(p);
+            const convLocal = local.normal;
             if (convLocal < 0.08) continue;
             const bow = Math.sin(Math.PI * f) * minDim * (0.008 + rng() * 0.012) * side;
-            const px = p.x + nx * bow + (rng() - 0.5) * minDim * 0.02;
-            const py = p.y + ny * bow + (rng() - 0.5) * minDim * 0.02;
+            const offset = legacy ? bow : (local.upper === i ? -1 : 1) * (Math.abs(bow) + minDim * 0.012);
+            const px = p.x + (legacy ? nx : local.nx) * offset + (rng() - 0.5) * minDim * 0.02;
+            const py = p.y + (legacy ? ny : local.ny) * offset + (rng() - 0.5) * minDim * 0.02;
             let r = minDim * (0.004 + Math.pow(rng(), 1.9 + 2.0 * islandFragment) * 0.022)
               * (1 - Math.abs(f - 0.5) * 0.6) * islandSize * (0.8 + 0.2 * clamp(convLocal / 0.5, 0.5, 1.2));
             if (k === mainK) r = Math.max(r, minDim * 0.013 * islandSize);
@@ -1213,7 +1421,8 @@
             if (tryIsland(px, py, r, Math.atan2(p.uy, p.ux), r > minDim * 0.009 && rng() < 0.2 ? 1 : 0, islandGap)) arcPlaced++;
           }
           if (arcPlaced) bounds.arcs++;
-        } else if (islandDensity >= 0.02 && conv < -0.12 && !A.continental && !B.continental) {
+        }
+        if (islandDensity >= 0.02 && minNormal < -0.12 && !A.continental && !B.continental) {
           // расхождение океанических плит: срединный хребет, редкие островки
           const count = clamp(Math.round((2 + 4 * islandDensity) * islandCountScale), 2, 10);
           const span = clamp((1.2 * halfLen) / edge.len, 0.15, 0.9);
@@ -1221,7 +1430,7 @@
           for (let k = 0; k < count; k++) {
             const f = 0.5 + (rng() - 0.5) * span;
             const p = boundaryAt(curve, f);
-            const convLocal = PlateGeom.convergenceAt(A, B, p.x, p.y, p.ux, p.uy);
+            const convLocal = segment(p).normal;
             if (convLocal > -0.04) continue;
             const px = p.x + (rng() - 0.5) * minDim * 0.02;
             const py = p.y + (rng() - 0.5) * minDim * 0.02;
@@ -1242,7 +1451,7 @@
       const s = nucleus.size || 1;
       let x = nucleus.x + (rng() - 0.5) * minDim * 0.03;
       let y = nucleus.y + (rng() - 0.5) * minDim * 0.03;
-      let ang = nucleus.ang + (rng() - 0.5) * 0.6;
+      let ang = nucleus.ang + (rng() - 0.5) * (separateEquals ? 0.24 : 0.6);
       let r = R0 * (0.46 + rng() * 0.12) * s;
       const trunkLen = R0 * (1.5 + rng() * 0.6) * s;
       const trunkNodes = 3;
@@ -1265,7 +1474,10 @@
         // руки только от первых узлов и заметно короче ствола
         if (k < 2 && rng() < 0.7) {
           const aAng = ang + (rng() < 0.5 ? 1 : -1) * (0.65 + rng() * 0.75);
-          const aLen = R0 * (0.6 + rng() * 0.5) * s;
+          // Рука — не длиннее самого материка: при 0.6–1.1·R0 она доставала
+          // до соседнего ядра и сшивала два материка в один. Короткая рука
+          // читается как полуостров, а не как перемычка.
+          const aLen = R0 * (0.35 + rng() * 0.3) * s;
           const ax = nx + Math.cos(aAng) * aLen;
           const ay = ny + Math.sin(aAng) * aLen;
           addCapsule(nx, ny, ax, ay, r2 * (0.62 + rng() * 0.12), r2 * 0.24);
@@ -1304,12 +1516,13 @@
         x = nx;
         y = ny;
         r = r2;
-        ang += (rng() - 0.5) * 1.0;
+        ang += (rng() - 0.5) * (separateEquals ? 0.5 : 1.0);
       }
     }
 
     // 2.3. острова: немного случайных + цепочки от горячих точек
-    {
+    for (const hs of hotspots) hs.centers = [];
+    if (!islandWorld || islandAmount > 0) {
       const lone = clamp(Math.round((4 + 6 * islandDensity) * islandCountScale), 3, 16);
       const capsulesNearMain = (px, py, margin) => {
         for (const c of caps) {
@@ -1355,6 +1568,8 @@
           vy /= speed;
         }
         let ang = Math.atan2(vy, vx);
+        hs.host = plates.indexOf(host);
+        hs.heading = ang;
         let px = hs.x;
         let py = hs.y;
         const count = clamp(Math.round((3 + 5 * islandDensity) * islandCountScale), 3, 14);
@@ -1365,12 +1580,17 @@
           px += Math.cos(ang) * step * (0.7 + rng() * 0.6);
           py += Math.sin(ang) * step * (0.7 + rng() * 0.6);
           if (px < 0 || py < 0 || px >= w || py >= h) continue;
+          const center = { x: px, y: py };
+          hs.centers.push(center);
           let r = baseR * Math.max(0.12, 1 - 0.13 * k) * (0.35 + Math.pow(rng(), 1.6 + 1.2 * islandFragment) * 1.1);
           if (k === 0) r = Math.max(r, baseR * 1.2);
           if (r < 0.8) continue;
           if (rng() < islandSkip) continue;
           const sat = r > minDim * 0.008 && rng() < 0.1 + 0.2 * (1 - islandFragment) ? 1 : 0;
-          tryIsland(px, py, r, ang, sat, islandGap);
+          const first = caps.length;
+          if (tryIsland(center.x, center.y, r, ang, sat, islandGap)) {
+            center.shapes = caps.slice(first);
+          }
         }
       }
     }
@@ -1379,7 +1599,7 @@
     // раздувались вместе с материками. Теперь площадь островов ограничена
     // долей суши, а материки добирают остаток: ползунок «Острова» добавляет
     // острова, а не увеличивает каждый из них.
-    const islandBudget = landShare * N * clamp(wt.islandShare == null ? 0.1 : wt.islandShare, 0, 0.6);
+    const islandBudget = landShare * N * islandShare;
     const islandArea = () => {
       let sum = 0;
       for (const c of caps) {
@@ -1395,18 +1615,23 @@
     // потолок, и острова не раздуваются вместе с долей суши.
     if (islandBudget > 0) {
       let added = 0;
-      for (let t = 0; t < 900 && islandNominalArea < islandBudget * 0.9 && added < 60; t++) {
+      const maxAttempts = islandWorld ? 2500 : 900;
+      const maxAdded = islandWorld ? 240 : 60;
+      for (let t = 0; t < maxAttempts && islandNominalArea < islandBudget * 0.9 && added < maxAdded; t++) {
         const px = w * 0.04 + rng() * w * 0.92;
         const py = h * 0.05 + rng() * h * 0.9;
         let ok = true;
         for (const n of nuclei) {
-          if (Math.hypot(n.x - px, n.y - py) < R0 * 1.35) {
+          if (Math.hypot(n.x - px, n.y - py) < R0 * (islandWorld ? 1 : 1.35)) {
             ok = false;
             break;
           }
         }
         if (!ok) continue;
-        const r = minDim * (0.005 + Math.pow(rng(), 2.0) * 0.018) * islandSize;
+        const u = rng();
+        const r = islandWorld
+          ? minDim * (0.009 + u * 0.017) * islandSize
+          : minDim * (0.005 + Math.pow(u, 2.0) * 0.018) * islandSize;
         if (r < 0.8) continue;
         if (!tryIsland(px, py, r, rng() * Math.PI * 2, 0, islandGap)) continue;
         added++;
@@ -1416,6 +1641,16 @@
     const islandScale = islandNominalArea > 1
       ? clamp(Math.sqrt(islandBudget / islandNominalArea), 0.2, 1)
       : 1;
+    for (const hs of hotspots) {
+      for (const center of hs.centers) {
+        if (!center.shapes) continue;
+        center.shapes = center.shapes.map(c => ({
+          x1: c.x1, y1: c.y1, x2: c.x1 + (c.x2 - c.x1) * islandScale,
+          y2: c.y1 + (c.y2 - c.y1) * islandScale,
+          r1: Math.max(0.6, c.r1 * islandScale), r2: Math.max(0.6, c.r2 * islandScale)
+        }));
+      }
+    }
 
     report('Скелет материков', 0.25);
     await tick();
@@ -1442,6 +1677,14 @@
         const s = c.island ? isleScale : scale;
         const r1 = Math.max(0.6, c.r1 * s);
         const r2 = Math.max(0.6, c.r2 * s);
+        // Капсула масштабируется целиком — и радиус, и длина ствола, вокруг
+        // своего начала. Иначе бисекция доли суши меняет только толщину:
+        // при масштабе 0.7 материк становится длинной тонкой змеёй, стволы
+        // соседей перехлёстываются, и «материков в скоплении» не видно.
+        const ax = c.x1;
+        const ay = c.y1;
+        const bx = c.x1 + (c.x2 - c.x1) * s;
+        const by = c.y1 + (c.y2 - c.y1) * s;
         const rmax = Math.max(r1, r2);
         if (rmax > maxR) maxR = rmax;
         // Запас обязан накрывать всю полосу шероховатости. Раньше он был
@@ -1449,12 +1692,12 @@
         // капсулы ещё внутри полосы, и на её краю шероховатость давала
         // отвесную стену (прямые «каналы» и квадратные бухты).
         const marginPx = Math.max(26, rmax * 1.12 + 16);
-        const x0 = Math.max(0, Math.floor((Math.min(c.x1, c.x2) - rmax - marginPx) / stride));
-        const x1 = Math.min(cw - 1, Math.ceil((Math.max(c.x1, c.x2) + rmax + marginPx) / stride));
-        const y0 = Math.max(0, Math.floor((Math.min(c.y1, c.y2) - rmax - marginPx) / stride));
-        const y1 = Math.min(ch - 1, Math.ceil((Math.max(c.y1, c.y2) + rmax + marginPx) / stride));
-        const dx = c.x2 - c.x1;
-        const dy = c.y2 - c.y1;
+        const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - rmax - marginPx) / stride));
+        const x1 = Math.min(cw - 1, Math.ceil((Math.max(ax, bx) + rmax + marginPx) / stride));
+        const y0 = Math.max(0, Math.floor((Math.min(ay, by) - rmax - marginPx) / stride));
+        const y1 = Math.min(ch - 1, Math.ceil((Math.max(ay, by) + rmax + marginPx) / stride));
+        const dx = bx - ax;
+        const dy = by - ay;
         const l2 = dx * dx + dy * dy;
 
         for (let gy = y0; gy <= y1; gy++) {
@@ -1462,10 +1705,10 @@
           const row = gy * cw;
           for (let gx = x0; gx <= x1; gx++) {
             const px = gx * stride;
-            let t = l2 > 0 ? ((px - c.x1) * dx + (py - c.y1) * dy) / l2 : 0;
+            let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
             t = t < 0 ? 0 : t > 1 ? 1 : t;
-            const qx = c.x1 + dx * t;
-            const qy = c.y1 + dy * t;
+            const qx = ax + dx * t;
+            const qy = ay + dy * t;
             const ddx = px - qx;
             const ddy = py - qy;
             const rr = r1 + (r2 - r1) * t;
@@ -1483,12 +1726,16 @@
         for (let bi = 0; bi < bays.length; bi++) {
           const b = bays[bi];
           const r = Math.max(0.6, b.r * scale);
-          const x0 = Math.max(0, Math.floor((Math.min(b.x1, b.x2) - r) / stride));
-          const x1 = Math.min(cw - 1, Math.ceil((Math.max(b.x1, b.x2) + r) / stride));
-          const y0 = Math.max(0, Math.floor((Math.min(b.y1, b.y2) - r) / stride));
-          const y1 = Math.min(ch - 1, Math.ceil((Math.max(b.y1, b.y2) + r) / stride));
-          const dx = b.x2 - b.x1;
-          const dy = b.y2 - b.y1;
+          const ax = b.x1;
+          const ay = b.y1;
+          const bx = b.x1 + (b.x2 - b.x1) * scale;
+          const by = b.y1 + (b.y2 - b.y1) * scale;
+          const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - r) / stride));
+          const x1 = Math.min(cw - 1, Math.ceil((Math.max(ax, bx) + r) / stride));
+          const y0 = Math.max(0, Math.floor((Math.min(ay, by) - r) / stride));
+          const y1 = Math.min(ch - 1, Math.ceil((Math.max(ay, by) + r) / stride));
+          const dx = bx - ax;
+          const dy = by - ay;
           const l2 = dx * dx + dy * dy;
 
           for (let gy = y0; gy <= y1; gy++) {
@@ -1498,10 +1745,10 @@
               const idx = row + gx;
               if (field[idx] < -r) continue;
               const px = gx * stride;
-              let t = l2 > 0 ? ((px - b.x1) * dx + (py - b.y1) * dy) / l2 : 0;
+              let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
               t = t < 0 ? 0 : t > 1 ? 1 : t;
-              const ddx = px - (b.x1 + dx * t);
-              const ddy = py - (b.y1 + dy * t);
+              const ddx = px - (ax + dx * t);
+              const ddy = py - (ay + dy * t);
               const v = r - Math.sqrt(ddx * ddx + ddy * ddy);
               if (v > 0) field[idx] -= v * 1.6;
             }
@@ -1527,13 +1774,17 @@
           if (!c.island) continue;
           const r1 = Math.max(0.6, c.r1 * isleScale);
           const r2 = Math.max(0.6, c.r2 * isleScale);
+          const ax = c.x1;
+          const ay = c.y1;
+          const bx = c.x1 + (c.x2 - c.x1) * isleScale;
+          const by = c.y1 + (c.y2 - c.y1) * isleScale;
           const rmax = Math.max(r1, r2);
-          const x0 = Math.max(0, Math.floor((Math.min(c.x1, c.x2) - rmax - extra) / stride));
-          const x1 = Math.min(cw - 1, Math.ceil((Math.max(c.x1, c.x2) + rmax + extra) / stride));
-          const y0 = Math.max(0, Math.floor((Math.min(c.y1, c.y2) - rmax - extra) / stride));
-          const y1 = Math.min(ch - 1, Math.ceil((Math.max(c.y1, c.y2) + rmax + extra) / stride));
-          const dx = c.x2 - c.x1;
-          const dy = c.y2 - c.y1;
+          const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - rmax - extra) / stride));
+          const x1 = Math.min(cw - 1, Math.ceil((Math.max(ax, bx) + rmax + extra) / stride));
+          const y0 = Math.max(0, Math.floor((Math.min(ay, by) - rmax - extra) / stride));
+          const y1 = Math.min(ch - 1, Math.ceil((Math.max(ay, by) + rmax + extra) / stride));
+          const dx = bx - ax;
+          const dy = by - ay;
           const l2 = dx * dx + dy * dy;
 
           for (let gy = y0; gy <= y1; gy++) {
@@ -1543,13 +1794,13 @@
               const idx = row + gx;
               if (field[idx] >= 0 || field[idx] < -extra) continue;
               const px = gx * stride;
-              let t = l2 > 0 ? ((px - c.x1) * dx + (py - c.y1) * dy) / l2 : 0;
+              let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
               t = t < 0 ? 0 : t > 1 ? 1 : t;
               const rr = r1 + (r2 - r1) * t;
               const lim = rr - field[idx];
               if (lim <= 0) continue;
-              const ddx = px - (c.x1 + dx * t);
-              const ddy = py - (c.y1 + dy * t);
+              const ddx = px - (ax + dx * t);
+              const ddy = py - (ay + dy * t);
               const d2 = ddx * ddx + ddy * ddy;
               if (d2 >= lim * lim) continue;
               const nv = rr - Math.sqrt(d2);
@@ -1900,14 +2151,26 @@
       seed,
       params: {
         landShare,
-        worldType: typeKey,
+        worldType: usesTotal && customType ? opts.worldType : typeKey,
         clusters: clusterCount,
-        continents: perCluster,
+        continents: continentCount,
+        ...(usesTotal ? {
+          continentsMode: 'total',
+          ...(silhouette ? { silhouette } : {}),
+          profile: {
+            massDecay: wt.massDecay,
+            mainSize: wt.mainSize,
+            islandGain: wt.islandGain,
+            islandShare: wt.islandShare,
+            islandSize: wt.islandSize
+          }
+        } : {}),
         plates: plateCount,
         islands: islandAmount,
         islandFragment,
         islandElongation,
         tectonics: 1,
+        tectonicVersion: legacy ? 1 : opts.tectonicVersion === 2 ? 2 : 3,
         coast: coastComplexity,
         rivers: riverDensity
       },
@@ -1916,7 +2179,8 @@
       shade,
       river,
       tint: null,
-      plates: plates.map((p) => ({
+      plates: plates.map((p, i) => ({
+        id: p.id ?? i,
         x: p.cx,
         y: p.cy,
         vx: p.vx,
@@ -1924,11 +2188,7 @@
         a: p.ang,
         c: p.continental ? 1 : 0
       })),
-      hotspots: hotspots.map((h) => ({
-        x: h.x,
-        y: h.y,
-        strength: h.strength
-      })),
+      hotspots,
       stats: {
         land: landPixels / N,
         rivers: countRivers(river),
@@ -1941,8 +2201,11 @@
         islandScale: +islandScale.toFixed(3),
         islandBudget: +islandBudget.toFixed(0),
         islandAreaShare: landPixels ? +((islandNominalArea * islandScale * islandScale) / landPixels).toFixed(3) : 0,
-        mainCount: Math.min(nuclei.length, clusters.length * 2),
+        // Материков ровно столько, сколько ядер: ползунок задаёт
+        // общее число на весь мир, а не число в каждом скоплении.
+        mainCount: nuclei.length,
         nuclei: nuclei.length,
+        continentsByCluster: clusters.map((c) => c.continents),
         bounds,
         scale: +scaleK.toFixed(3)
       }

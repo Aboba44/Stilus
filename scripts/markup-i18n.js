@@ -80,7 +80,9 @@ for (const m of text.matchAll(/>([^<>]*)</g)) {
   const openStart = text.lastIndexOf('<', m.index);
   if (openStart < 0) continue;
   const openTag = text.slice(openStart, m.index);
-  if (/\bdata-i18n\s*=/.test(openTag)) continue;
+  // Уже размечено — пропускаем. Проверять надо и `data-i18n-label`: без этого
+  // повторный прогон дописывал второй такой же атрибут в тот же тег.
+  if (/\bdata-i18n(-label)?\s*=/.test(openTag)) continue;
   const name = (/^<([a-zA-Z][\w-]*)/.exec(openTag) || [])[1];
   if (!name) continue;
 
@@ -116,6 +118,14 @@ for (const m of text.matchAll(attrRe)) {
     text: ' ' + marker + '="' + escapeAttr(value) + '"'
   });
   addKey(value, 'attr', m.index);
+}
+
+// Уже размеченные ключи тоже входят в каталог: повторный прогон не должен
+// стирать html-strings.json только потому, что новых вставок больше нет.
+for (const m of text.matchAll(/\bdata-i18n(?:-(label|title|ph|aria|alt))?="([^"]*)"/g)) {
+  if (inSkip(m.index)) continue;
+  const key = m[2].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  if (CYR.test(key)) addKey(key, !m[1] ? 'text' : m[1] === 'label' ? 'label' : 'attr', m.index);
 }
 
 // --- применение ---

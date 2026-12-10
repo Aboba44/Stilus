@@ -34,15 +34,12 @@ const determinism = argv.includes('--determinism');
 const rebuild = argv.includes('--rebuild');
 const maxStraight = Number(value('max-straight', 'Infinity'));
 if (!(maxStraight > 0)) throw new Error('Порог прямого участка должен быть положительным числом');
-const lakeMinShare = Number(value('lake-share', '0.0005'));
 const sheet = value('sheet', '');
 const compare = argv.includes('--compare');
 const ref = value('before', 'HEAD');
 const [W, H] = value('size', '800x500').split('x').map(Number);
 const seeds = value('seeds', '1,7,42').split(',').map(Number).filter(Number.isFinite);
 const types = value('types', 'clusters,archipelago,supercontinent,pangaea').split(',').filter(Boolean);
-if (!Number.isInteger(W) || !Number.isInteger(H) || W < 64 || H < 64 || !types.length || !seeds.length ||
-    !Number.isFinite(lakeMinShare) || lakeMinShare < 0) throw new Error('Проверьте --size, --types, --seeds и --lake-share');
 
 global.window = {};
 global.document = {
@@ -59,6 +56,9 @@ for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js',
 }
 const AF = global.window.AF;
 const { WorldGen, WorldTypes, Hydro } = AF;
+const lakeMinShare = Number(value('lake-share', Hydro.lakeMinShareFrom()));
+if (!Number.isInteger(W) || !Number.isInteger(H) || W < 64 || H < 64 || !types.length || !seeds.length ||
+    !Number.isFinite(lakeMinShare) || lakeMinShare < 0) throw new Error('Проверьте --size, --types, --seeds и --lake-share');
 const panels = new Map();
 const panelTitles = ['озеро без связи', 'пересечение', 'устье', 'кромка озера', 'прямая река'];
 

@@ -520,6 +520,14 @@
         ctx.clip();
       }
 
+      if (state.workRegion) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(state.workRegion.x0, state.workRegion.y0,
+          state.workRegion.x1 - state.workRegion.x0, state.workRegion.y1 - state.workRegion.y0);
+        ctx.clip();
+      }
+
       ctx.imageSmoothingEnabled = zoom < 3;
       this.#drawMap(ctx, doc, zoom);
 
@@ -531,6 +539,7 @@
 
       if (state.grid) this.#drawGrid(ctx, doc);
       if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
+      if (state.geology) this.#drawGeology(ctx, state.geology, zoom, doc);
 
       // Слои карты: снизу вверх. Внутри слоя символы, над ними — надписи.
       // Слой хранит видимость, замок и прозрачность, порядок задаёт стопку.
@@ -557,6 +566,10 @@
         if (layer.visible === false) continue;
         const op = layer.opacity == null ? 1 : layer.opacity;
         if (op <= 0.001) continue;
+        if (state.forestLayer) {
+          const tl = this.screenToWorld(0, 0), br = this.screenToWorld(vw, vh);
+          state.forestLayer(ctx, { x0: tl.x, y0: tl.y, x1: br.x, y1: br.y }, layer, zoom, state.visibility, state.hiddenGroups);
+        }
         const stamps = visibleStamps.filter((s) => (s.layer || baseLayer) === layer.id);
         if (stamps.length) this.#drawSprites(ctx, doc, stamps, zoom, layer);
         if (!showLabels) continue;
@@ -566,6 +579,7 @@
         }
       }
 
+      if (state.forestOverlay) state.forestOverlay(ctx, zoom);
       // Пропавшие символы: рамка с «?» поверх всего, что бы ни делал LOD.
       if (showSymbols) {
         const missing = visibleStamps.filter((s) => {
@@ -635,6 +649,38 @@
         ctx.restore();
       }
 
+      // Линейка — временная аннотация, не часть документа.
+      if (state.ruler && state.ruler.a && state.ruler.b) {
+        const r = state.ruler;
+        ctx.save();
+        ctx.lineWidth = 2 / zoom;
+        ctx.setLineDash(r.done ? [] : [7 / zoom, 5 / zoom]);
+        ctx.strokeStyle = 'rgba(244, 194, 88, 0.98)';
+        ctx.beginPath();
+        ctx.moveTo(r.a.x, r.a.y);
+        ctx.lineTo(r.b.x, r.b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(244, 194, 88, 1)';
+        for (const p of [r.a, r.b]) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const mx = (r.a.x + r.b.x) / 2;
+        const my = (r.a.y + r.b.y) / 2;
+        ctx.font = `${12 / zoom}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const pad = 5 / zoom;
+        const tw = ctx.measureText(r.label || '').width;
+        ctx.fillStyle = 'rgba(16, 19, 24, 0.9)';
+        ctx.fillRect(mx - tw / 2 - pad, my - 25 / zoom, tw + pad * 2, 20 / zoom);
+        ctx.fillStyle = '#f2d58f';
+        ctx.fillText(r.label || '', mx, my - 8 / zoom);
+        ctx.restore();
+      }
+
       // призрак штампа под курсором
       if (state.ghost && state.ghost.img) {
         const g = state.ghost;
@@ -653,6 +699,7 @@
         ctx.globalAlpha = 1;
       }
 
+      if (state.workRegion) ctx.restore();
       if (clipped) ctx.restore();
 
       // рамка листа — по рваному контуру, если он включён
@@ -970,6 +1017,15 @@
      * того, как граница ляжет в тайл.
      */
     #drawCountryEdit(ctx, data, zoom) {
+      if (data.province?.length) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(217, 164, 65, .30)';
+        ctx.beginPath();
+        data.province.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
       const accent = 'rgba(217, 164, 65, 0.92)';
       const trace = (pts, close) => {
         ctx.beginPath();
@@ -1344,6 +1400,83 @@
      * генератор решает, где ставить рифт, шов коллизии и дуги. Иначе оверлей
      * показывал бы одну границу, а формы стояли бы на другой.
      */
+    #drawGeology(ctx, layer, zoom, doc) {
+      const { data } = layer;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, doc.w, doc.h);
+      ctx.clip();
+      ctx.lineCap = 'round';
+      if (layer.zones) {
+        const band = (include, width, color) => {
+          ctx.beginPath();
+          for (const zone of data.zones) {
+            if (!include(zone)) continue;
+            ctx.moveTo(...zone.from);
+            ctx.lineTo(...zone.to);
+          }
+          ctx.lineWidth = width;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+        };
+        const width = Math.max(2.5 / zoom, Math.min(data.width, 7 / zoom));
+        band(z => z.activity === 'low', 1 / zoom, 'rgba(105,107,108,.55)');
+        band(z => z.activity !== 'low', width, 'rgba(230,155,46,.40)');
+        band(z => z.high, width * 0.5, 'rgba(177,53,57,.66)');
+      }
+      ctx.lineWidth = 1.5 / zoom;
+      if (layer.volcanoes) {
+        const r = 5 / zoom;
+        ctx.strokeStyle = '#574641';
+        ctx.fillStyle = '#dfcbbb';
+        for (const { x, y, age } of data.oldCenters) {
+          ctx.beginPath();
+          ctx.arc(x, y, Math.max(1.8, 3.8 - age * 0.4) / zoom, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#642e24';
+        ctx.strokeStyle = '#fff0ce';
+        for (const { x, y } of data.volcanoes) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - r);
+          ctx.lineTo(x + r, y + r);
+          ctx.lineTo(x - r, y + r);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      const ring = (p, color, radius) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius / zoom, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.stroke();
+      };
+      for (const e of layer.events) {
+        ring(e, '#fff4cf', 8);
+        ring(e, e.kind === 'quake' ? '#492840' : '#aa3826', 6);
+      }
+      const selected = layer.selected;
+      if (selected?.from) {
+        ctx.beginPath();
+        ctx.moveTo(...selected.from);
+        ctx.lineTo(...selected.to);
+        ctx.strokeStyle = '#126776';
+        ctx.lineWidth = 3 / zoom;
+        ctx.stroke();
+      } else if (selected) {
+        if (selected.chain != null) {
+          for (const centers of [data.volcanoes, data.oldCenters]) {
+            for (const p of centers) if (p.chain === selected.chain) ring(p, '#126776', 6);
+          }
+        }
+        ring(selected, '#21edfc', 9);
+      }
+      if (layer.point) ring(layer.point, '#21edfc', 10);
+      ctx.restore();
+    }
+
     #drawPlates(ctx, doc, zoom) {
       // В редакторе плит рисуем черновик, а не сохранённые плиты: правка
       // должна быть видна до пересборки мира.
@@ -1353,7 +1486,7 @@
       if (!plates || !plates.length) return;
       const geom = window.AF.PlateGeom;
       if (!geom) return;
-      const hotspots = doc.world.hotspots || [];
+      const hotspots = doc.plateDraftHotspots ?? doc.world.hotspots ?? [];
       const selected = doc.plateSel;
 
       const polys = geom.cells(plates, doc.w, doc.h, doc.world.seed || doc.seed || 1);

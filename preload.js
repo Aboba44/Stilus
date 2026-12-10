@@ -6,19 +6,36 @@ contextBridge.exposeInMainWorld('api', {
   saveMap: (payload) => ipcRenderer.invoke('map:save', payload),
   openMap: () => ipcRenderer.invoke('map:open'),
   openMapPath: (file) => ipcRenderer.invoke('map:open-path', file),
-  adopt: (file) => ipcRenderer.invoke('map:adopt', file),
+  recentMaps: () => ipcRenderer.invoke('map:recent'),
+  revealMap: () => ipcRenderer.invoke('map:reveal'),
+  revealProject: () => ipcRenderer.invoke('map:reveal-project'),
+  adopt: (file, dirty) => ipcRenderer.invoke('map:adopt', file, dirty),
   markDirty: (dirty) => ipcRenderer.invoke('map:mark-dirty', dirty),
   currentPath: () => ipcRenderer.invoke('map:current-path'),
+  stashSketch: (payload) => ipcRenderer.invoke('map:sketch-stash', payload),
+  returnToSketch: (id) => ipcRenderer.invoke('map:sketch-return', id),
   memory: () => ipcRenderer.invoke('app:memory'),
   confirmClose: () => ipcRenderer.invoke('map:confirm-close'),
+
+  // Автосохранение и восстановление: копия живёт в userData и не трогает
+  // файл пользователя, пока он сам не нажмёт «Сохранить».
+  autosave: (payload) => ipcRenderer.invoke('map:autosave', payload),
+  recoveryInfo: () => ipcRenderer.invoke('map:recovery-info'),
+  recoveryLater: () => ipcRenderer.invoke('map:recovery-later'),
+  recoveryOpen: () => ipcRenderer.invoke('map:recovery-open'),
+  recoveryDrop: () => ipcRenderer.invoke('map:recovery-drop'),
 
   // Проект-чанки (бета): папка + уровни маски. Чанк читается синхронно:
   // ChunkDoc просит его прямо во время отрисовки тайла. В песочнице renderer
   // нет `fs`, поэтому чтение делает main, а preload только спрашивает.
   openProject: () => ipcRenderer.invoke('project:open'),
   createProject: (payload) => ipcRenderer.invoke('project:create', payload),
+  createLargeProject: (payload) => ipcRenderer.invoke('project:create-large', payload),
+  cancelLargeProject: () => ipcRenderer.invoke('project:cancel-large'),
+  onProjectCreateProgress: (cb) => ipcRenderer.on('project-create-progress', (_e, payload) => cb(payload)),
   closeProject: () => ipcRenderer.invoke('project:close'),
   saveChunks: (chunks) => ipcRenderer.invoke('project:save-chunks', chunks),
+  updateProjectMeta: (payload) => ipcRenderer.invoke('project:update-meta', payload),
   readChunk: (cx, cy, level) => ipcRenderer.sendSync('project:read-chunk', cx, cy, level),
 
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
@@ -28,6 +45,10 @@ contextBridge.exposeInMainWorld('api', {
   inflate: (base64) => ipcRenderer.invoke('codec:inflate', base64),
 
   exportPng: (payload) => ipcRenderer.invoke('png:export', payload),
+  beginPngStream: (payload) => ipcRenderer.invoke('png:begin-stream', payload),
+  writePngStream: (payload) => ipcRenderer.invoke('png:write-stream', payload),
+  endPngStream: () => ipcRenderer.invoke('png:end-stream'),
+  abortPngStream: () => ipcRenderer.invoke('png:abort-stream'),
 
   listAssets: () => ipcRenderer.invoke('assets:list'),
   scanAssets: () => ipcRenderer.invoke('assets:scan'),

@@ -63,10 +63,42 @@ const defaultProfile = {
   }), () => {});
   ok(junk && junk.mask && junk.mask.length === base.w * base.h, 'мусор в профиле не ломает мир');
 
+  ok(plain.stats.nuclei === 15 && !plain.params.continentsMode, 'старый формат даёт пять ядер на скопление');
+  const modern = { ...base, continentsMode: 'total' };
+  for (const seed of [7, 777, 4242]) {
+    const world = await WorldGen.generate({ ...modern, seed, continents: 7 });
+    const distribution = world.stats.continentsByCluster.slice().sort().join(',');
+    ok(world.stats.nuclei === 7 && distribution === '2,2,3', 'семь ядер в трёх скоплениях, seed=' + seed);
+    ok(world.params.continents === 7 && world.params.continentsMode === 'total', 'новый формат записывается в карту');
+  }
+  const single = await WorldGen.generate({ ...modern, clusters: 5, continents: 1 });
+  ok(single.params.clusters === 1 && single.stats.nuclei === 1, 'пять скоплений ограничиваются одним материком');
+  const fewPlates = await WorldGen.generate({ ...modern, clusters: 5, continents: 7, plates: 3 });
+  ok(fewPlates.stats.nuclei === 7, 'три плиты не уменьшают общее число материков');
+  for (const id of ['pangaea', 'supercontinent']) {
+    const preset = WorldTypes[id];
+    const opts = { ...base, landShare: preset.land / 100, worldType: id, clusters: 1, continents: preset.continents };
+    const before = await WorldGen.generate(opts);
+    const after = await WorldGen.generate({ ...opts, continentsMode: 'total' });
+    ok(sameMask(before.mask, after.mask), 'силуэт сохраняется у ' + id);
+  }
+  const archipelago = WorldTypes.archipelago;
+  const islandOpts = {
+    ...modern, landShare: archipelago.land / 100, clusters: archipelago.clusters,
+    continents: archipelago.continents, silhouette: archipelago.silhouette,
+    profile: { ...archipelago, islandShare: archipelago.referenceIslandShare }
+  };
+  const builtIn = await WorldGen.generate({ ...islandOpts, worldType: 'archipelago' });
+  const savedType = await WorldGen.generate({ ...islandOpts, worldType: 'user-islands' });
+  ok(savedType.params.silhouette === 'islands' && sameMask(builtIn.mask, savedType.mask),
+    'свой тип сохраняет силуэт архипелага');
+  const withoutIslands = await WorldGen.generate({ ...islandOpts, worldType: 'archipelago', islands: 0 });
+  ok(withoutIslands.stats.islandCapsules === 0, 'островной референс учитывает отключение островов');
+
   if (fails.length) {
     console.error('ПРОВАЛЫ:');
     for (const f of fails) console.error('  ✗ ' + f);
     process.exit(1);
   }
-  console.log('gen-profile: ок — умолчания побитово, свой профиль меняет мир, мусор ограничен');
+  console.log('gen-profile: ок — обратная совместимость, число материков, профиль и сохранение силуэта');
 })();

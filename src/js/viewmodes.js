@@ -30,13 +30,13 @@
   /** Все ключи видимости — те же, что в `MapDoc.visibility`. */
   const KEYS = [
     'land', 'water', 'rivers', 'marshes', 'countries',
-    'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'symbols', 'labels'
+    'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains', 'symbols', 'labels'
   ];
 
   /** Ключи, по которым узнаётся режим. */
   const MATCH_KEYS = [
     'land', 'water', 'rivers', 'marshes', 'countries',
-    'climate', 'ice', 'heights', 'contours', 'relief', 'symbols', 'labels'
+    'climate', 'ice', 'heights', 'contours', 'relief', 'reliefMountains', 'symbols', 'labels'
   ];
 
   /** Сколько своих пресетов хранить и какая длина имени допустима. */
@@ -48,7 +48,7 @@
   const BASE = Object.freeze({
     land: true, water: true, rivers: true, marshes: true, countries: true,
     climate: true, currents: false, ice: true, equator: false, heights: false,
-    contours: false, relief: false, symbols: true, labels: true
+    contours: false, relief: false, volcanoes: true, submarineVolcanoes: false, reliefMountains: false, symbols: true, labels: true
   });
 
   function flags(patch) {

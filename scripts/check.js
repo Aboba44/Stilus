@@ -39,6 +39,9 @@ const CHECKS = [
   // ---------------------------------------------------- данные и разбор файлов
   { name: 'assets', file: 'scripts/tests/assets.js', tags: ['fast'], note: 'библиотека ассетов: обход, размеры, ключи кэша' },
   { name: 'asset-meta', file: 'scripts/tests/asset-meta.js', tags: ['fast'], note: 'метаданные ассетов: избранное, скрытые, размеры' },
+  { name: 'safe-write', file: 'scripts/tests/safe-write.js', tags: ['fast'], note: 'сохранение: атомарная замена, копия, сбой не портит файл' },
+  { name: 'autosave', file: 'scripts/tests/autosave.js', tags: ['fast'], note: 'автосохранение: когда пишем копию, а когда не мешаем' },
+  { name: 'recovery', file: 'scripts/tests/recovery.js', tags: ['fast'], note: 'копия работы: свежая предлагается, устаревшая молчит, чужая не удаляется' },
   { name: 'biomes', file: 'scripts/tests/biomes.js', tags: ['fast', 'gen'], note: 'правила биомов и различимость оттенков' },
   { name: 'prefs', file: 'scripts/tests/prefs.js', tags: ['fast'], note: 'реестр настроек и сброс к умолчаниям' },
   { name: 'controls', file: 'scripts/tests/controls.js', tags: ['fast'], note: 'мышь: пределы и формула колеса' },
@@ -47,6 +50,8 @@ const CHECKS = [
   { name: 'worldtypes', file: 'scripts/tests/worldtypes.js', tags: ['fast', 'gen'], note: 'свои типы мира: разбор, пределы, имена' },
   { name: 'gen-defaults', file: 'scripts/tests/gen-defaults.js', tags: ['fast', 'gen'], note: 'у умолчаний генерации один источник правды' },
   { name: 'gen-profile', file: 'scripts/tests/gen-profile.js', tags: ['fast', 'gen'], note: 'профиль типа мира доходит до генератора' },
+  { name: 'gen-presets', file: 'scripts/tests/gen-params-majors.js', args: ['--presets'], tags: ['gen'], note: 'силуэты встроенных референсов на пяти seed' },
+  { name: 'worldsketch', file: 'scripts/tests/worldsketch.js', tags: ['fast', 'gen'], note: 'берег из наброска и связность проливов' },
   { name: 'mapview', file: 'scripts/tests/mapview.js', tags: ['fast'], note: 'режимы вида и свои пресеты' },
   { name: 'palette-biomes', file: 'scripts/tests/palette-biomes.js', tags: ['fast', 'gen'], note: 'цвета биомов и высот в палитре' },
   { name: 'contours', file: 'scripts/tests/contours.js', tags: ['gen'], note: 'горизонтали по высоте' },
@@ -59,6 +64,7 @@ const CHECKS = [
   { name: 'coastsnap', file: 'scripts/tests/coastsnap.js', tags: ['fast', 'gen'], note: 'обхват берега страной' },
   { name: 'regions', file: 'scripts/tests/region.js', tags: ['fast'], note: 'выделение области и перенос суши' },
   { name: 'city-preview', file: 'scripts/tests/city-preview.js', tags: ['fast', 'gen'], note: 'формы города, рельеф и водные преграды' },
+  { name: 'forests', file: 'scripts/tests/forests.js', tags: ['fast', 'gen'], note: 'лес: seed, плотность, вода, стыки и LOD' },
 
   // ------------------------------------------------------------------ гидросеть
   { name: 'hydro-test', file: 'scripts/hydro-test.js', tags: ['gen'], note: 'реки, озёра, шов воды' },
@@ -75,6 +81,7 @@ const CHECKS = [
   { name: 'lakes-carve', file: 'scripts/tests/lakes-carve.js', tags: ['gen'], note: 'озёра-вырезы: маска меняется, источник цел' },
   { name: 'lakes-shape', file: 'scripts/tests/lakes-shape.js', tags: ['gen'], note: 'озёра: без прямых кромок' },
   { name: 'lake-balance', file: 'scripts/tests/lake-balance.js', tags: ['gen'], note: 'бессточность при недостатке осадков и перелив во влажном климате' },
+  { name: 'hydro-density', file: 'scripts/tests/hydro-density.js', tags: ['gen'], note: 'густота рек и связанные озёра при стартовых настройках' },
   { name: 'lakes-render', file: 'scripts/tests/lakes-render.js', tags: ['gen'], note: 'озёра рисуются шейдером воды' },
   { name: 'lake-brush', file: 'scripts/tests/lake-brush.js', tags: ['gen'], note: 'кисть озера: шероховатость и детализация' },
   { name: 'marsh-test', file: 'scripts/tests/marsh-test.js', args: ['1600', '1000'], tags: ['gen', 'slow'], note: 'болота: где, уклон, вода, площадь' },
@@ -96,6 +103,8 @@ const CHECKS = [
   { name: 'render-water', file: 'scripts/tests/render-water.js', tags: ['gen'], note: 'рябь воды: приближение без шва' },
   { name: 'seam-chunks', file: 'scripts/tests/seam-chunks.js', tags: ['gen'], note: 'шов чанков: куски против монолита' },
   { name: 'worlddoc', file: 'scripts/tests/worlddoc.js', tags: ['gen'], note: 'WorldDoc: картинка как у монолита, память' },
+  { name: 'chunk-save-recovery', file: 'scripts/tests/chunk-save-recovery.js', tags: ['fast'], note: 'восстановление прерванного сохранения чанков' },
+  { name: 'png-stream', file: 'scripts/tests/png-stream.js', tags: ['fast'], note: 'потоковая запись PNG полосами' },
 
   // ------------------------------------------------------------ страны
   { name: 'countries', file: 'scripts/tests/countries.js', tags: [], note: 'страны: геометрия, вычитание, шов' },

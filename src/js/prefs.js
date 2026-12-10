@@ -55,14 +55,6 @@
       warn: 'свои пресеты вида'
     },
     {
-      id: 'newmap',
-      key: 'newMap',
-      storage: 'settings',
-      reload: 'newmap',
-      title: 'Новая карта',
-      note: 'Последний лист, тип мира, слои и seed. Сброс — стартовый экран как в первый раз.'
-    },
-    {
       id: 'worldtypes',
       key: 'worldTypes',
       storage: 'settings',

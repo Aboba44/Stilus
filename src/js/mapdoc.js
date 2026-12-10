@@ -274,7 +274,11 @@
 
   class MapDoc {
     constructor(width, height, palette) {
+      this.biomePaint = new Map();
+      this.customBiomes = new Map();
+      this.biomePaintCell = 4;
       this.cities = [];
+      this.volcanoAssets = {};
       this.w = width;
       this.h = height;
       this.mask = new Uint8Array(width * height);
@@ -408,6 +412,7 @@
 
     /** Климат из гидросети: поля на грубой сетке (см. `climate.js`). */
     setClimate(climate) {
+      if (climate !== this.climate) this._biomeAtlas = null;
       this.climate = climate || null;
       this._climColors = null;
       this._heightRamp = null;
@@ -994,6 +999,80 @@
       out[o + 2] += lift;
     }
 
+    // Поле весов на климатической сетке. При отрисовке выбираем один класс,
+    // интерполируя его вес, поэтому между областями нет полосы смешанных цветов.
+    #buildBiomeAtlas(cl) {
+      const { gw, gh, land, biome } = cl;
+      const count = BIOME_TINTS.length;
+      const weights = new Uint8Array(gw * gh * count);
+      const winners = new Uint8Array(gw * gh);
+      const sums = new Float32Array(count);
+      const kernel = [];
+      for (let y = -4; y <= 4; y++) {
+        for (let x = -4; x <= 4; x++) kernel.push(Math.exp(-(x * x + y * y) / 6));
+      }
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          const k = y * gw + x;
+          sums.fill(0);
+          for (let j = Math.max(-4, -y); j <= Math.min(4, gh - 1 - y); j++) {
+            for (let i = Math.max(-4, -x); i <= Math.min(4, gw - 1 - x); i++) {
+              const p = k + j * gw + i;
+              if (land[p]) sums[biome[p]] += kernel[(j + 4) * 9 + i + 4];
+            }
+          }
+          if (land[k] && x >= 3 && y >= 3 && x < gw - 3 && y < gh - 3) {
+            for (const step of [1, gw, gw + 1, gw - 1]) {
+              let d = -3;
+              while (d <= 3 && land[k + d * step] && biome[k + d * step] === biome[k]) d++;
+              if (d > 3) { sums[biome[k]] += 5; break; }
+            }
+          }
+          let best = -1;
+          winners[k] = 255;
+          for (let id = 0; id < count; id++) {
+            const weight = Math.round(sums[id] * 10);
+            weights[k * count + id] = weight;
+            if (weight > 0 && weight > best) { best = weight; winners[k] = id; }
+          }
+        }
+      }
+      return { weights, winners };
+    }
+
+    atlasBiomeAt(x, y) {
+      const manual = this.paintedBiomeAt(x, y);
+      if (manual !== undefined) return manual;
+      const cl = this.climate;
+      const atlas = this._biomeAtlas;
+      if (!cl || !atlas) return -1;
+      const u = clamp(x / cl.cell - 0.5, 0, cl.gw - 1);
+      const v = clamp(y / cl.cell - 0.5, 0, cl.gh - 1);
+      const ix = Math.floor(u), iy = Math.floor(v);
+      const a = iy * cl.gw + ix, b = a + Number(ix + 1 < cl.gw);
+      const c = a + (iy + 1 < cl.gh ? cl.gw : 0), d = c + b - a;
+      const { winners, weights } = atlas;
+      const first = winners[a];
+      if (first === winners[b] && first === winners[c] && first === winners[d]) {
+        return first === 255 ? -1 : first;
+      }
+      const tx = u - ix, ty = v - iy, count = BIOME_TINTS.length;
+      let best = 0, winner = -1;
+      for (let id = 0; id < count; id++) {
+        const top = weights[a * count + id] * (1 - tx) + weights[b * count + id] * tx;
+        const bottom = weights[c * count + id] * (1 - tx) + weights[d * count + id] * tx;
+        const score = top * (1 - ty) + bottom * ty;
+        if (score > best) { best = score; winner = id; }
+      }
+      return winner;
+    }
+
+    paintedBiomeAt(x, y) {
+      if (!this.biomePaint.size) return undefined;
+      const cell = this.biomePaintCell;
+      return this.biomePaint.get(Math.floor(y / cell) * Math.ceil(this.w / cell) + Math.floor(x / cell));
+    }
+
     buildClimateColors() {
       const cl = this.climate;
       if (!cl || !cl.biome || !cl.temp) {
@@ -1003,6 +1082,14 @@
       const n = cl.gw * cl.gh;
       const out = new Uint8Array(n * 3);
       const ctx = this.#climateColorContext(cl);
+      if (!this._biomeAtlas && cl.land) this._biomeAtlas = this.#buildBiomeAtlas(cl);
+      this._atlasColors = ctx.tints.map(rgb => rgb.map((v, c) =>
+        Math.floor(ctx.land[c] + (v - ctx.land[c]) * ctx.strength)));
+      this._customAtlasColors = new Map();
+      for (const [id, biome] of this.customBiomes) {
+        this._customAtlasColors.set(id, hexToRgb(biome.color).map((v, c) =>
+          Math.floor(ctx.land[c] + (v - ctx.land[c]) * ctx.strength)));
+      }
       for (let i = 0; i < n; i++) this.#climateColorAt(out, i * 3, i, cl, ctx);
       // Ступенчатая функция «биом → цвет» на мелкой сетке даёт камуфляж:
       // у порога осадков соседние клетки попадают в разные классы. Размываем
@@ -1343,7 +1430,7 @@
       if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
       if (!flags) return;
       let relight = false;
-      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief']) {
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains']) {
         if (flags[key] === undefined) continue;
         const value = flags[key] !== false;
         // «Высоты» меняют не прозрачность, а палитру суши: цвета надо
@@ -1724,7 +1811,7 @@
      * до одного пикселя, иначе цепь превращается в пыль. Это правило одинаково
      * для всех тайлов.
      */
-    #buildMountainLayer(outW, outH, wx0, wy0, stride) {
+    #buildMountainLayer(outW, outH, wx0, wy0, stride, cones) {
       const m = this.mountains;
       const tris = m && m.visible !== false ? m.triangles : null;
       const n = outW * outH;
@@ -1751,12 +1838,27 @@
         return dx * dx + dy * dy;
       };
 
-      for (const t of tris) {
+      for (let index = 0; index < tris.length; index++) {
+        const t = tris[index];
         // LOD: на очень дальнем плане мелкие цепи только мешают, крупные
         // остаются. Порог считается от stride, а не от камеры — тайл и
         // монолит решают одинаково.
         if (stride >= 12 && t.rank < 0.35) continue;
         if (stride >= 6 && t.rank < 0.18) continue;
+
+        if (this.visibility.reliefMountains && window.AF.Mountains) {
+          const extent = Math.max(t.w * 1.8, t.h * 0.5) * 1.35;
+          if (t.x + extent < wx0 || t.y + extent < wy0 ||
+              t.x - extent > wx0 + outW * stride || t.y - extent > wy0 + outH * stride) continue;
+          if (cones?.some(v => Math.hypot(t.x - v.x, t.y - v.y) < v.radius * 0.85 + t.w * 0.35)) continue;
+          const prev = tris[index - 1], next = tris[index + 1];
+          const linked = Number.isInteger(t.chain) && t.chain >= 0;
+          const bounds = window.AF.Mountains.shadePeak(t, linked && prev?.chain === t.chain ? prev : null,
+            linked && next?.chain === t.chain ? next : null,
+            layer, outW, outH, wx0, wy0, stride);
+          if (bounds) bb = hydroUnion(bb, ...bounds);
+          continue;
+        }
 
         // минимальный экранный размер: не даём знаку растаять в пиксель
         let scale = 1;
@@ -1795,6 +1897,7 @@
         let y0 = Math.floor((minY - wy0) / stride);
         let y1 = Math.ceil((maxY - wy0) / stride) + 1;
         if (x1 <= 0 || y1 <= 0 || x0 >= outW || y0 >= outH) continue;
+        if (cones?.some(v => Math.hypot(cx - v.x, cy - v.y) < v.radius * 0.85 + tw * 0.35)) continue;
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
         if (x1 > outW) x1 = outW;
@@ -1863,6 +1966,10 @@
         const color = hexToRgb(country.color || '#8a4b2a') || [138, 75, 42];
         const width = clamp(Number(country.width) || 2, 0.5, 12);
         const parts = Array.isArray(country.parts) ? country.parts : [];
+        for (const province of country.provinces || []) {
+          const rect = hydroStroke(province.pts, [width * 0.55], layer, outW, outH, wx0, wy0, stride, 1.2, true, color, true);
+          if (rect) bb = hydroUnion(bb, rect.x0, rect.y0, rect.x1, rect.y1);
+        }
         for (const part of parts) {
           if (!Array.isArray(part) || part.length < 3) continue;
           // на дальнем плане контур упрощается по stride, а не по зуму камеры:
@@ -1980,6 +2087,7 @@
       const showMarshes = vis.marshes !== false;
       // Биомы и снег: цвет суши по климату. Слой вида, а не данных.
       const climCols = vis.climate !== false ? this._climColors : null;
+      const atlasOn = climCols && this._biomeAtlas && !vis.heights;
       const climCell = this._climCell || 1;
       const climGw = this._climGw || 0;
       const climGh = this._climGh || 0;
@@ -2020,7 +2128,10 @@
       const marshData = marshList && marshList.length ? this.#buildMarshLayer(outW, outH, wx0, wy0, stride) : null;
       // Горы — свой векторный слой: он не зависит от воды и слоёв символов.
       const mtnList = this.mountains && this.mountains.visible !== false ? this.mountains.triangles : null;
-      const mtnData = mtnList && mtnList.length ? this.#buildMountainLayer(outW, outH, wx0, wy0, stride) : null;
+      const volcanic = (world?.plates?.length || this.geologicEvents?.length) && window.AF.Volcanoes
+        ? window.AF.Volcanoes.tile(this, outW, outH, wx0, wy0, stride, vis) : null;
+      const volcanicPixels = volcanic?.pixels;
+      const mtnData = mtnList && mtnList.length ? this.#buildMountainLayer(outW, outH, wx0, wy0, stride, volcanic?.cones) : null;
       // Страны — свой векторный слой: кромки контуров, ничего больше.
       const showCountries = vis.countries !== false;
       const countryList = showCountries && Array.isArray(this.countries) ? this.countries : null;
@@ -2372,6 +2483,24 @@
                   climCols[i01 + 1] * cw01 + climCols[i11 + 1] * cw11) * wShade;
                 lb0 = (climCols[i00 + 2] * cw00 + climCols[i10 + 2] * cw10 +
                   climCols[i01 + 2] * cw01 + climCols[i11 + 2] * cw11) * wShade;
+                if (atlasOn) {
+                  const temp = this.climate.temp;
+                  const cold = (temp[cBase] < -3 ? cw00 : 0) +
+                    (temp[cBase + 1] < -3 ? cw10 : 0) +
+                    (temp[cBase + climGw] < -3 ? cw01 : 0) +
+                    (temp[cBase + climGw + 1] < -3 ? cw11 : 0);
+                  if (cold < 1 || this.paintedBiomeAt(x, y) !== undefined) {
+                    const id = this.atlasBiomeAt(x, y);
+                    const color = this._atlasColors[id] || this._customAtlasColors.get(id);
+                    if (color) {
+                      const snow = this.paintedBiomeAt(x, y) === undefined ? cold : 0;
+                      const shade = wShade * (1 - snow);
+                      lr0 = lr0 * snow + color[0] * shade;
+                      lg0 = lg0 * snow + color[1] * shade;
+                      lb0 = lb0 * snow + color[2] * shade;
+                    }
+                  }
+                }
               } else {
                 lr0 = lMid[0] * wShade;
                 lg0 = lMid[1] * wShade;
@@ -2496,6 +2625,12 @@
           }
 
           // --- горы: поверх суши и болота, под реками
+          if (volcanicPixels && volcanicPixels[p + 3]) {
+            const k = volcanicPixels[p + 3] * INV;
+            r += (volcanicPixels[p] - r) * k;
+            g += (volcanicPixels[p + 1] - g) * k;
+            b += (volcanicPixels[p + 2] - b) * k;
+          }
           // Режем по маске, а не по полю расстояний: у берега SDF может
           // оказаться положительным на пикселе воды, и треугольник капнет в море.
           if (mtnData && mask[i] > 127) {

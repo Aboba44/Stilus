@@ -3,6 +3,7 @@
 /**
  * Сколько КРУПНЫХ массивов суши даёт генератор при разных clusters/continents.
  * Один seed — шум; здесь несколько seed-ов и медиана.
+ * --presets проверяет силуэты встроенных референсов с общим числом материков.
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +15,7 @@ global.document = { createElement: () => ({ width: 0, height: 0, getContext: () 
 for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
-const { WorldGen } = global.window.AF;
+const { WorldGen, WorldTypes } = global.window.AF;
 
 const W = 800;
 const H = 560;
@@ -57,6 +58,7 @@ const base = (seed, over) => Object.assign({
 async function measure(over) {
   const majors = [];
   const tops = [];
+  const outsideMain = [];
   for (const seed of SEEDS) {
     const world = await WorldGen.generate(base(seed, over), () => {});
     const c = comps(world.mask, W, H);
@@ -64,13 +66,38 @@ async function measure(over) {
     const major = c.filter((v) => v / land >= 0.03).length;
     majors.push(major);
     tops.push(+(c[0] / land).toFixed(2));
+    outsideMain.push(1 - c.slice(0, world.stats.nuclei).reduce((sum, area) => sum + area, 0) / land);
   }
   const med = (a) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
-  return { majors, med: med(majors), tops, topMed: med(tops) };
+  return { majors, med: med(majors), tops, topMed: med(tops), outsideMain };
 }
 
 (async () => {
   console.log(`размер ${W}x${H}, seeds=${SEEDS.length}, «крупный массив» = >=3% суши\n`);
+
+  if (process.argv.includes('--presets')) {
+    for (const [worldType, preset] of Object.entries(WorldTypes)) {
+      const r = await measure({
+        worldType, continentsMode: 'total', landShare: preset.land / 100,
+        clusters: preset.clusters, continents: preset.continents,
+        silhouette: preset.silhouette,
+        profile: { ...preset, islandShare: preset.referenceIslandShare ?? preset.islandShare },
+        islandFragment: preset.islandFragment, islandElongation: preset.islandElongation
+      });
+      console.log(`${worldType}: крупных массивов [${r.majors.join(' ')}], доля крупнейшего [${r.tops.join(' ')}]`);
+      const expected = { twoContinents: 2, threeEqual: 3 }[worldType];
+      if (expected && (r.majors.some((n) => n !== expected) || r.tops.some((p) => p > 1 / expected + 0.13))) {
+        throw new Error(worldType + ': крупные массивы срослись или сильно отличаются по размеру');
+      }
+      if (preset.silhouette === 'islands' && (r.tops.some((p) => p > 0.23) || r.outsideMain.some((p) => p < 0.5))) {
+        throw new Error(worldType + ': суша сосредоточена в крупных массивах');
+      }
+      if (worldType === 'shattered' && (r.majors.some((n) => n < 4) || r.tops.some((p) => p > 0.45))) {
+        throw new Error(worldType + ': слишком мало отдельных массивов или один доминирует');
+      }
+    }
+    return;
+  }
 
   console.log('continents (Материков в скоплении), clusters=3');
   for (const continents of [2, 3, 4, 5, 6, 7, 8]) {
@@ -91,4 +118,7 @@ async function measure(over) {
     const r = await measure({ profile: { massDecay: 0.75, mainSize: v, islandGain: 1, islandShare: 0.12, islandSize: 1.45 } });
     console.log(`  mainSize=${v}  крупнейший: [${r.tops.join(' ')}] медиана=${r.topMed}`);
   }
-})();
+})().catch((err) => {
+  console.error(err.message);
+  process.exitCode = 1;
+});

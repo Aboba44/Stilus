@@ -31,6 +31,19 @@
   out.profileSliders = ['massDecay', 'mainSize', 'islandGain', 'islandShare', 'islandSize']
     .filter((key) => !!document.querySelector(`[data-gen="${key}"]`)).length;
   eq(out.profileSliders, 5, 'пять ползунков формы мира');
+  const clusters = document.querySelector('[data-gen="clusters"]');
+  const continents = document.querySelector('[data-gen="continents"]');
+  for (const chip of document.querySelectorAll('#world-types [data-type]')) {
+    chip.click();
+    eq(clusters.disabled, chip.dataset.type !== 'clusters', 'доступность скоплений у ' + chip.dataset.type);
+    eq(continents.disabled, false, 'доступность материков у ' + chip.dataset.type);
+  }
+  document.querySelector('#world-types [data-type="clusters"]').click();
+  setRange('continents', 1);
+  eq(Number(clusters.max), 1, 'граница скоплений по числу материков');
+  eq(state.gen.clusters, 1, 'число скоплений ограничено');
+  eq(document.getElementById('world-type-note').textContent, 'Изменённый референс', 'ручная правка отмечена');
+  document.querySelector('#world-types [data-type="clusters"]').click();
 
   // 2. сохраняем свой тип
   setRange('massDecay', 111);
@@ -58,6 +71,7 @@
   await wait(120);
   eq(state.gen.type, 'archipelago', 'выбран архипелаг');
   eq(state.gen.massDecay, 90, 'у архипелага своё затухание');
+  eq(state.gen.islandShare, 70, 'у архипелага суша отведена островам');
   document.querySelector(`[data-user-type="${out.typeId}"]`).click();
   await wait(120);
   eq(state.gen.type, out.typeId, 'свой тип снова выбран');

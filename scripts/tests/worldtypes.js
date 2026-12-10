@@ -54,6 +54,13 @@ eq(snap.values.islandGain, 51, 'прирост округляется');
 eq(snap.values.islandShare, 12, 'доля округляется');
 eq(snap.values.islandFragment, 0, 'дробность не ниже 0');
 eq(snap.values.islandElongation, 55, 'вытянутость');
+eq(W.cleanList([snap])[0].values.continents, 5, 'новый снимок хранит общее число');
+const islandPreset = W.snapshot(snap.values, 'Острова', 'user-islands', 'islands');
+eq(W.cleanList([islandPreset])[0].silhouette, 'islands', 'свой тип сохраняет форму исходного референса');
+const oldPreset = { id: 'user-old', name: 'Старый тип', values: { continents: 8, clusters: 5 } };
+const migrated = W.cleanList([oldPreset]);
+eq(migrated[0].values.continents, 40, 'старый снимок сохраняет общее число');
+eq(W.cleanList(migrated)[0].values.continents, 40, 'повторная загрузка не меняет число');
 
 // мусор в значениях — минимум поля, а не весь раздел
 const junk = W.snapshot({ massDecay: 'нет' }, 'X', 'user-2');

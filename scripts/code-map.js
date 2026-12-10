@@ -133,7 +133,7 @@ const files = fs
   .sort((a, b) => b.lines - a.lines);
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, render(files), 'utf8');
+fs.writeFileSync(outFile, render(files).trimEnd() + '\n', 'utf8');
 
 const total = files.reduce((a, f) => a + f.lines, 0);
 console.log(`docs/CODE-MAP.md: ${files.length} файлов, ${total} строк`);

@@ -1,0 +1,34 @@
+(async () => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const st = window.__stilus;
+  window.__stilusAction('project-open');
+  for (let i = 0; i < 600 && !st.chunkProject; i++) await wait(100);
+  if (!st.chunkProject) throw new Error('Проект не открыт');
+  while (document.getElementById('busy').classList.contains('show')) await wait(100);
+  const add = document.getElementById('project-region-add');
+  const list = document.getElementById('project-region-list');
+  const exit = document.getElementById('project-region-exit');
+  const setCamera = (cx, cy, zoom) => { st.view.cx = cx; st.view.cy = cy; st.view.zoom = zoom; };
+  setCamera(400, 350, 1.25); add.click(); await wait(400);
+  setCamera(1150, 650, 1.6); add.click(); await wait(400);
+  if (st.projectRegions.length !== 2) throw new Error('Не созданы два региона');
+  const [a, b] = st.projectRegions;
+  const inputs = list.querySelectorAll('.project-region-name');
+  inputs[0].value = 'Запад'; inputs[0].dispatchEvent(new Event('change')); await wait(400);
+  list.querySelectorAll('.project-region-go')[0].click(); await wait(300);
+  if (st.projectRegionActive !== a.id) throw new Error('Не открыт первый регион');
+  setCamera(a.camera.cx + 17, a.camera.cy + 23, 2.1);
+  list.querySelectorAll('.project-region-go')[1].click(); await wait(500);
+  if (st.projectRegionActive !== b.id) throw new Error('Не открыт второй регион');
+  list.querySelectorAll('.project-region-go')[0].click(); await wait(300);
+  if (Math.abs(st.view.zoom - 2.1) > 0.001) throw new Error('Камера первого региона не восстановилась');
+  exit.click(); await wait(500);
+  if (st.projectRegionActive) throw new Error('Не вышли из региона');
+  window.__stilusAction('project-open');
+  for (let i = 0; i < 600 && (!st.chunkProject || st.projectRegions.length !== 2); i++) await wait(100);
+  while (document.getElementById('busy').classList.contains('show')) await wait(100);
+  if (st.projectRegions.length !== 2 || st.projectRegions[0].name !== 'Запад') throw new Error('Регионы не загрузились');
+  list.querySelectorAll('.project-region-go')[0].click(); await wait(300);
+  if (Math.abs(st.view.zoom - 2.1) > 0.001) throw new Error('Камера не пережила открытие проекта');
+  return { ok: true, regions: st.projectRegions.map(r => ({ name:r.name, x0:r.x0, y0:r.y0, x1:r.x1, y1:r.y1, zoom:r.camera.zoom })) };
+})()
