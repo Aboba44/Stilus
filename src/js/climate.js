@@ -1094,6 +1094,7 @@
     seaTempAt,
     temperatureAt,
     altitudeOf,
+    ALT_BASE,
     BIOME,
     BIOME_LABELS,
     MAX_ALT

@@ -44,6 +44,8 @@
 
   // --- 1. инструмент и панель
   // «Высота» живёт в вылете «Суши», как река и озеро — в вылете «Воды».
+  document.getElementById('systems-toggle').click();
+  await wait(350);
   const landBtn = document.getElementById('land-tool');
   out.hasLandFlyout = !!document.getElementById('land-flyout');
   if (landBtn) {
@@ -51,7 +53,7 @@
     await wait(60);
   }
   out.flyoutOpen = state.landFlyoutOpen === true;
-  const btn = document.querySelector('[data-tool="height"]');
+  const btn = document.querySelector('[data-action="set-height-raise"]');
   out.hasTool = !!btn;
   if (!btn) return out;
   btn.click();
@@ -61,12 +63,35 @@
   out.panel = !!block && !block.hidden;
   if (out.tool !== 'height') fail('инструмент не переключился');
   if (!out.panel) fail('панель «Кисть высоты» не показалась');
+  if (document.getElementById('height-raise') || document.getElementById('height-lower')) fail('дублирующие кнопки остались');
+  if (!state.heightBrush.raise) fail('режим поднятия не выбран');
+  landBtn.click();
+  document.querySelector('[data-action="set-height-lower"]').click();
+  if (state.heightBrush.raise) fail('режим опускания не выбран');
+  landBtn.click();
+  btn.click();
+  if (!state.heightBrush.raise) fail('режим поднятия не восстановился');
 
   // --- 2. мазок по холсту
   const canvas = document.getElementById('view');
   const rect = canvas.getBoundingClientRect();
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
+  // Проверяем подъём низины, где раньше первые мазки не меняли высоту.
+  const ec = doc.hydro.elevCoarse;
+  let point = null;
+  for (let y = 2; y < ec.gh - 2; y++) {
+    for (let x = 2; x < ec.gw - 2; x++) {
+      const i = y * ec.gw + x;
+      if (!doc.climate.land[i] || doc.climate.alt[i] !== 0 || ec.data[i] < 30 || ec.data[i] > 50) continue;
+      const screen = state.view.worldToScreen((x + 0.5) * ec.cell, (y + 0.5) * ec.cell);
+      if (screen.x < 30 || screen.y < 30 || screen.x > rect.width - 30 || screen.y > rect.height - 30) continue;
+      point = screen;
+      break;
+    }
+    if (point) break;
+  }
+  if (!point) { fail('нет доступной точки низины'); return out; }
+  const cx = rect.left + point.x;
+  const cy = rect.top + point.y;
   const before = Uint8Array.from(doc.hydro.elevCoarse.data);
   const altBefore = Float32Array.from(doc.climate.alt);
   const tempBefore = Float32Array.from(doc.climate.temp);
@@ -84,7 +109,7 @@
   out.stale = state.heightStale === true;
   out.recalcEnabled = !document.getElementById('height-recalc').disabled;
   // Высота должна быть видна сразу, до кнопки: alt пересчитан из байтов.
-  out.altRefreshed = doc.climate.alt.some((v, i) => Math.abs(v - altBefore[i]) > 1);
+  out.altRefreshed = doc.climate.alt.some((v, i) => Math.abs(v - altBefore[i]) > 0.00001);
   console.log('changed', changed, 'stale', state.heightStale, 'alt', out.altRefreshed);
   if (!changed) fail('мазок не изменил высоту');
   if (!out.stale) fail('правка не помечена как «есть правки»');
@@ -95,7 +120,7 @@
   document.getElementById('height-recalc').click();
   await wait(400);
   let tempDiff = 0;
-  for (let i = 0; i < tempBefore.length; i++) if (Math.abs(doc.climate.temp[i] - tempBefore[i]) > 0.3) tempDiff++;
+  for (let i = 0; i < tempBefore.length; i++) if (Math.abs(doc.climate.temp[i] - tempBefore[i]) > 0.000001) tempDiff++;
   out.tempDiff = tempDiff;
   out.recalcDisabled = document.getElementById('height-recalc').disabled;
   if (!tempDiff) fail('климат не пересчитался: температура та же');

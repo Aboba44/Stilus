@@ -99,6 +99,21 @@ const fail = (m) => fails.push(m);
   const R = 60;
   const AMOUNT = 12;
 
+  // Низина: первый подъём проходит порог высот, с плавным краем.
+  ec.data.fill(40);
+  doc.stampHeight({ x: landX, y: landY, radius: R, amount: 4, softness: 0.6, landOnly: true, liftLowland: true });
+  const centreLowland = ec.data[idx(landX, landY)];
+  let edgeLowland = 40;
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    const distance = Math.hypot((gx + 0.5) * cell - landX, (gy + 0.5) * cell - landY);
+    if (distance > R * 0.7 && distance < R * 0.9) edgeLowland = Math.max(edgeLowland, ec.data[gy * gw + gx]);
+  }
+  if (centreLowland <= 56) fail('первый мазок не поднял низину выше порога');
+  if (!(edgeLowland > 40 && edgeLowland < centreLowland)) fail('край подъёма низины не плавный');
+  doc.stampHeight({ x: landX, y: landY, radius: R, amount: -4, softness: 0.6, landOnly: true, liftLowland: true });
+  if (!(ec.data[idx(landX, landY)] < centreLowland)) fail('опускание низины не сработало');
+  ec.data.set(snap);
+
   // ---------------------------------------------------- 1. подъём
   const rect = doc.stampHeight({ x: landX, y: landY, radius: R, amount: AMOUNT, softness: 0.6, landOnly: true });
   if (!rect) fail('мазок ничего не изменил');

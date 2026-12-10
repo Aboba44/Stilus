@@ -27,7 +27,8 @@
       }
       $('forest-help').textContent = !species.length ? T('Выберите деревья в библиотеке ниже.') :
         drawing ? T('Обведите лес и отпустите кнопку мыши.') :
-          draft ? T('Проверьте лес и нажмите «Применить лес».') : T('Обведите участок или щёлкните по существующему лесу.');
+          draft?.polygon.length >= 6 ? T('Проверьте лес и нажмите «Применить лес».') :
+            bridge.method?.() === 'brush' ? T('Зажмите ЛКМ и рисуйте кистью · [ ] — размер · Esc — отмена') : T('Обведите участок или щёлкните по существующему лесу.');
       $('forest-apply').disabled = drawing || !draft || draft.polygon.length < 6 || !species.length;
       $('forest-delete').disabled = !selected;
     }
@@ -68,6 +69,24 @@
       selected = null; drawing = true;
       draft = { id: crypto.randomUUID(), version: 1, name: T('Лес'), layer: layer.id,
         polygon: [p.x, p.y], ...values() };
+      sync(); bridge.draw();
+    }
+    function beginShape(world) {
+      checkDoc();
+      const existing = hit(world);
+      if (!draft && existing) { open(existing); return false; }
+      if (!doc || !species.length) { sync(); return false; }
+      const layer = bridge.newLayer();
+      if (!layer) return false;
+      selected = null;
+      draft = { id: crypto.randomUUID(), version: 1, name: T('Лес'), layer: layer.id,
+        polygon: [], ...values() };
+      sync(); return true;
+    }
+    function finishShape(points) {
+      if (!draft) return;
+      draft.polygon = points.flat();
+      if (!F.read(draft)) draft = null;
       sync(); bridge.draw();
     }
     function move(world) {
@@ -140,7 +159,7 @@
       if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { $('forest-delete').click(); return true; }
       return false;
     }
-    return { reset, sync, cancel, addAsset, open, hit, down, move, up, key, drawLayer, overlay,
+    return { reset, sync, cancel, addAsset, open, hit, down, move, up, key, drawLayer, overlay, beginShape, finishShape,
       renameRel(oldRel, newRel) {
         species = species.map(s => s.rel === oldRel ? { ...s, rel: newRel } : s);
         if (draft) draft.species = draft.species.map(s => s.rel === oldRel ? { ...s, rel: newRel } : s);

@@ -621,7 +621,16 @@
       }
 
       // выделение лассо: контур без заливки, чтобы под ним читалась карта
-      if (state.region && state.region.pts && state.region.pts.length > 1) {
+      if (state.region?.radius && state.region.pts?.length) {
+        const rp = state.region.pts;
+        ctx.save(); ctx.beginPath(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.lineWidth = state.region.radius * 2; ctx.strokeStyle = 'rgba(240, 200, 120, 0.3)';
+        ctx.moveTo(rp[0][0],rp[0][1]);
+        for (let i=1;i<rp.length;i++) ctx.lineTo(rp[i][0],rp[i][1]);
+        if (rp.length===1) { ctx.arc(rp[0][0],rp[0][1],state.region.radius,0,Math.PI*2); ctx.fillStyle=ctx.strokeStyle; ctx.fill(); }
+        else ctx.stroke();
+        ctx.restore();
+      } else if (state.region && state.region.pts && state.region.pts.length > 1) {
         const rp = state.region.pts;
         ctx.beginPath();
         ctx.moveTo(rp[0][0], rp[0][1]);

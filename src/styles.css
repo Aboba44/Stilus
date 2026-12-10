@@ -133,6 +133,15 @@ body {
   width: 15px; height: 15px; fill: none; stroke: currentColor;
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
+.draw-method { position: relative; flex: none; -webkit-app-region: no-drag; }
+.draw-method-popup {
+  position: absolute; top: 100%; right: 0; z-index: 100;
+  display: flex; gap: 3px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+  box-shadow: var(--shadow); -webkit-app-region: no-drag;
+}
+.draw-method-popup[hidden] { display: none; }
+.draw-method .icon-btn:disabled { opacity: .4; cursor: default; }
 
 .divider { width: 1px; height: 18px; background: var(--line); margin: 0 5px; flex: none; }
 
@@ -299,7 +308,7 @@ body {
 .tools-drawer {
   zoom: var(--panel-scale, 1);
   position: absolute; top: 0; left: var(--tools-left, 8px); z-index: 6;
-  width: max-content; max-width: calc(100% - 16px); padding: 3px 5px;
+  width: 460px; max-width: calc(100% - 16px); padding: 3px 5px;
   display: flex; flex-direction: row; flex-wrap: wrap; gap: 2px;
   border: 1px solid var(--line); border-radius: 0 0 8px 8px;
   background-color: var(--panel);
@@ -318,7 +327,7 @@ body {
 }
 
 .tools-drawer > * {
-  flex: 0 0 auto; min-width: 57px;
+  flex: 1 1 78px; min-width: 78px;
   opacity: 0; transform: translateY(-6px);
   transition: opacity .18s ease, transform .26s cubic-bezier(.2, .9, .2, 1);
 }
@@ -332,13 +341,13 @@ body {
   transition: background .15s, color .15s, border-color .15s;
 }
 .tool svg { width: 18px; height: 18px; fill: currentColor; opacity: .9; }
-#systems-drawer .tool { min-width: 88px; }
 .tool:hover { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
 .tool.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); box-shadow: inset 0 -2px var(--accent); }
 .tool:disabled { opacity: .4; cursor: default; background: transparent; color: var(--text-dim); }
 
 .tool-group { position: relative; }
 .tool-parent { width: 100%; }
+#systems-drawer .tool { width: 100%; min-width: 0; }
 .tool-caret {
   position: absolute; top: 7px; right: 5px;
   width: 4px; height: 4px;
@@ -398,6 +407,22 @@ body {
 #biome-edit summary { cursor: pointer; }
 #biome-edit label { display: grid; gap: 4px; margin: 8px 0; }
 #biome-edit select { width: 100%; }
+.biome-list { display: grid; gap: 2px; }
+.biome-lock { appearance: none; display: grid; place-items: center; width: 29px; height: 29px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text-dim); cursor: pointer; }
+.biome-lock:hover { color: var(--text); border-color: var(--line-strong); }
+.biome-lock[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); }
+.biome-lock svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.biome-lock .lock-open, .biome-lock[aria-pressed="false"] .lock-closed { display: none; }
+.biome-lock[aria-pressed="false"] .lock-open { display: block; }
+.biome-list-heading { margin: 14px 0 6px; color: var(--text-faint); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.biome-list-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 29px;
+  padding: 4px 7px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--text-dim); font: inherit; text-align: left; cursor: pointer;
+}
+.biome-list-item:hover { background: var(--hover); color: var(--text); }
+.biome-list-item[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+.biome-swatch { width: 15px; height: 15px; flex: none; border: 1px solid #ffffff55; border-radius: 4px; }
 .biome-tip {
   position: absolute;
   z-index: 2;
@@ -428,10 +453,6 @@ body {
 .height-legend-title { color: var(--text); font-size: 11px; font-weight: 600; margin-bottom: 5px; }
 .height-legend-bar { height: 10px; border-radius: 3px; border: 1px solid var(--line); }
 .height-legend-ticks { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
-
-/* Кисть высоты: две кнопки режима рядом. */
-.height-modes { display: flex; gap: 6px; margin-bottom: 8px; }
-.height-modes .btn { flex: 1; }
 
 .busy {
   position: absolute; inset: 0; display: none; place-items: center; gap: 10px;
@@ -718,6 +739,7 @@ kbd {
 .browser-foot #browser-shown { flex: none; font-variant-numeric: tabular-nums; }
 
 .field { display: block; margin-bottom: 11px; }
+.field[hidden], #biome-block label[hidden] { display: none; }
 #city-wall-field[hidden] { display: none; }
 .field > span {
   display: flex; justify-content: space-between; font-size: 11.5px;
@@ -1598,9 +1620,9 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 .ui-settings .controls-hint { margin-top: 2px; }
 
 /* Простой режим: инструменты уровня мира спрятаны, данные не тронуты */
-body.simple-mode #systems-toggle,
 body.simple-mode #tectonics-tool,
 body.simple-mode #climate-tool,
+body.simple-mode #biome-tool,
 body.simple-mode #land-flyout,
 body.simple-mode #land-tool .tool-caret {
   display: none !important;

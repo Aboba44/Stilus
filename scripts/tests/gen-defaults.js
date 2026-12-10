@@ -58,8 +58,8 @@ for (const [key, v] of Object.entries(shape)) {
 
 if (defaults.type !== 'clusters') fails.push(`тип по умолчанию «${defaults.type}», ожидался clusters`);
 if (defaults.widthKm !== 40000) fails.push(`widthKm по умолчанию ${defaults.widthKm}, ожидалось 40000`);
-if (!ranges.widthKm || ranges.widthKm[0] !== 4000 || ranges.widthKm[1] !== 80000) {
-  fails.push('widthKm: предел должен быть 4000…80000');
+if (!ranges.widthKm || ranges.widthKm[0] !== 1000 || ranges.widthKm[1] !== 1000000) {
+  fails.push('widthKm: предел должен быть 1000…1000000');
 }
 
 const report = {

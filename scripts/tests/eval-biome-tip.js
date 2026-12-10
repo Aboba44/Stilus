@@ -38,7 +38,7 @@
   if (seen.size < 2) fail('Не проверены два разных биома');
   canvas.dispatchEvent(new PointerEvent('pointerleave'));
   if (!tip.hidden) fail('Подсказка осталась за пределами холста');
-  document.getElementById('biome-edit').open = true;
+  window.__stilusAction('edit-biomes');
   await new Promise(resolve => setTimeout(resolve, 50));
   const cl = doc.climate;
   let target;
@@ -55,7 +55,10 @@
       { pointerId: 1, button: 0, clientX: rect.left+p.x, clientY: rect.top+p.y }));
   };
   const before = doc.atlasBiomeAt(x,y), id = (before+1)%cl.biomeLabels.length;
-  document.getElementById('biome-choice').value = String(id);
+  const biomeButton = document.querySelector('#biome-builtins [data-biome-id="' + id + '"]');
+  if (!biomeButton || !biomeButton.querySelector('.biome-swatch')) fail('Нет биома с цветом в списке');
+  biomeButton.click();
+  if (biomeButton.getAttribute('aria-pressed') !== 'true') fail('Выбранный биом не отмечен');
   click();
   if (doc.atlasBiomeAt(x,y) !== id) fail('Кисть не назначила биом');
   const mode = document.getElementById('biome-mode');
@@ -80,6 +83,9 @@
   field('biome-description').value = 'Хвойный лес на серебристой почве.';
   field('biome-apply').click();
   const custom = Number(field('biome-choice').value);
+  const customButton = document.querySelector('#biome-custom [data-biome-id="' + custom + '"]');
+  if (!customButton || !customButton.textContent.includes('Серебряная тайга')) fail('Авторский биом отсутствует в отдельной группе');
+  if (customButton.querySelector('.biome-swatch').style.backgroundColor !== 'rgb(113, 68, 187)') fail('Цвет авторского биома в списке');
   click();
   if (doc.atlasBiomeAt(x,y) !== custom || tip.textContent !== 'Серебряная тайга') fail('Имя авторского биома на карте');
   const sample = () => {
@@ -92,6 +98,7 @@
   field('biome-color').value = '#dfa336';
   field('biome-apply').click();
   if (sample() === oldColor) fail('Цвет нарисованного участка не изменился');
+  if (document.querySelector('#biome-custom [data-biome-id="' + custom + '"] .biome-swatch').style.backgroundColor !== 'rgb(223, 163, 54)') fail('Цвет в списке не обновился');
   window.__stilusAction('save');
   for (let i=0;i<300 && state.dirty;i++) await new Promise(resolve=>setTimeout(resolve,50));
   window.__stilusAction('open');
@@ -99,11 +106,18 @@
   if (state.doc===doc || state.doc.atlasBiomeAt(x,y)!==custom) fail('Повторное открытие ручного биома');
   const savedBiome = state.doc.customBiomes.get(custom);
   if (savedBiome?.description !== 'Хвойный лес на серебристой почве.' || savedBiome.color !== '#dfa336') fail('Свойства после открытия');
-  window.__stilusAction('edit-climate');
-  field('biome-edit').open = true;
+  window.__stilusAction('edit-biomes');
   mode.value = 'pick';
   const screen = state.view.worldToScreen(x,y);
   canvas.dispatchEvent(new PointerEvent('pointerdown', {button:0,clientX:rect.left+screen.x,clientY:rect.top+screen.y}));
   if (Number(field('biome-choice').value)!==custom || mode.value!=='paint') fail('Пипетка после открытия');
-  return { biomes: [...seen], custom: savedBiome.name };
+  field('biome-lock').click();
+  if (field('biome-lock').getAttribute('aria-pressed') !== 'false') fail('Замок не открылся');
+  const beforeLockSave = state.doc;
+  window.__stilusAction('save');
+  for (let i=0;i<300 && state.dirty;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  window.__stilusAction('open');
+  for (let i=0;i<600 && state.doc===beforeLockSave;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  if (state.doc === beforeLockSave || state.doc.biomePaintLocked !== false) fail('Открытый замок не сохранился');
+  return { biomes: [...seen], custom: savedBiome.name, lockSaved: true };
 })();

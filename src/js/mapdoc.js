@@ -275,6 +275,7 @@
   class MapDoc {
     constructor(width, height, palette) {
       this.biomePaint = new Map();
+      this.biomePaintLocked = true;
       this.customBiomes = new Map();
       this.biomePaintCell = 4;
       this.cities = [];
@@ -729,29 +730,40 @@
       const data = ec.data;
       const mask = this.mask;
       const mw = this.w;
-      const x0 = Math.max(0, Math.floor((x - radius) / cell));
-      const y0 = Math.max(0, Math.floor((y - radius) / cell));
-      const x1 = Math.min(gw - 1, Math.ceil((x + radius) / cell));
-      const y1 = Math.min(gh - 1, Math.ceil((y + radius) / cell));
+      const polygon = opts.polygon;
+      const box = polygon ? window.AF.Region.bboxOf(polygon, this.w, this.h) : null;
+      if (polygon && !box) return null;
+      const x0 = Math.max(0, Math.floor((box ? box.x0 : x-radius) / cell));
+      const y0 = Math.max(0, Math.floor((box ? box.y0 : y-radius) / cell));
+      const x1 = Math.min(gw - 1, Math.ceil((box ? box.x1 : x+radius) / cell));
+      const y1 = Math.min(gh - 1, Math.ceil((box ? box.y1 : y+radius) / cell));
       let changed = false;
       for (let gy = y0; gy <= y1; gy++) {
         for (let gx = x0; gx <= x1; gx++) {
           const cx = (gx + 0.5) * cell;
           const cy = (gy + 0.5) * cell;
           const d = Math.hypot(cx - x, cy - y);
-          if (d > radius) continue;
+          if (polygon ? !window.AF.Region.pointInPoly(polygon, cx, cy) : d > radius) continue;
           // Маска — по центру клетки: поднимать море можно, если галочка снята.
-          if (landOnly && mask) {
+          let isLand = true;
+          if (mask) {
             const px = Math.min(mw - 1, Math.max(0, cx | 0));
             const py = Math.min(this.h - 1, Math.max(0, cy | 0));
-            if (mask[py * mw + px] <= 127) continue;
+            isLand = mask[py * mw + px] > 127;
           }
+          if (landOnly && !isLand) continue;
           // Край: при softness = 0 — жёсткий, иначе плавное затухание.
-          let w = 1 - d / radius;
-          if (soft > 0.01) w = clamp(w / Math.max(0.02, soft), 0, 1);
+          let w = polygon ? 1 : 1 - d / radius;
+          if (!polygon && soft > 0.01) w = clamp(w / Math.max(0.02, soft), 0, 1);
           w = w * w * (3 - 2 * w);
           const i = gy * gw + gx;
-          const v = data[i] + amount * w;
+          let v = data[i] + amount * w;
+          const climate = window.AF && window.AF.Climate;
+          if (opts.liftLowland && isLand && amount > 0 && w > 0 && climate) {
+            const threshold = climate.ALT_BASE * 255 / (ec.max > 0 ? ec.max : 1);
+            const lifted = threshold + amount;
+            v = Math.max(v, data[i] + (lifted - data[i]) * w);
+          }
           const nv = v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
           if (nv !== data[i]) {
             data[i] = nv;
@@ -760,6 +772,7 @@
         }
       }
       if (!changed) return null;
+      if (box) return box;
       return {
         x0: Math.max(0, Math.floor(x - radius)),
         y0: Math.max(0, Math.floor(y - radius)),
@@ -1970,7 +1983,7 @@
           const rect = hydroStroke(province.pts, [width * 0.55], layer, outW, outH, wx0, wy0, stride, 1.2, true, color, true);
           if (rect) bb = hydroUnion(bb, rect.x0, rect.y0, rect.x1, rect.y1);
         }
-        for (const part of parts) {
+        for (const part of parts.flatMap(p => window.AF.DrawShapes ? window.AF.DrawShapes.boundaries(p) : [p])) {
           if (!Array.isArray(part) || part.length < 3) continue;
           // на дальнем плане контур упрощается по stride, а не по зуму камеры:
           // тайл и монолит решают одинаково

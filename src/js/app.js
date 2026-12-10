@@ -334,6 +334,9 @@
     citySel: null,
     drawing: false,
     drawingMode: 'land',
+    drawMethod: 'brush',
+    drawPicker: false,
+    areaDraw: null,
     panning: false,
     strokeBefore: null,
     strokeRect: null,
@@ -352,6 +355,7 @@
     // Панель «Климат»: ползунки экватора, тепла и влажности. Открывается
     // кнопкой в шапке, как редактор плит, и занимает правую панель целиком.
     climatePanel: false,
+    biomePanel: false,
     // тянут ли линию экватора мышью (только при открытой панели «Климат»)
     equatorDrag: false,
     // Ручная вода: ширина новой реки, выбранная фича и незаконченный жест.
@@ -559,15 +563,17 @@
 
   function drawScene() {
     if (!state.doc || !state.view) return;
+    if (!canChooseDrawMethod()) cancelAreaDraw();
     // живой черновой слой есть у кисти, у перетаскивания воды и у ползунка ширины
     const liveScratch = state.drawing || !!state.waterDrag || !!state.waterWidthEdit || !!state.marshEdit ||
       !!state.countryDrag || !!state.countryStyleEdit || !!state.regionDrag;
     if (!liveScratch) state.view.clearScratch();
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     if (state.climatePanel) updateBiomeTip(world);
-    const showBrush = !state.tectonicsOverview && !state.plateEdit && state.pointer.inside && !state.panning && !state.spaceDown &&
+    syncDrawMethod();
+    const showBrush = !state.drawPicker && !paintWithArea() && !state.tectonicsOverview && !state.plateEdit && state.pointer.inside && !state.panning && !state.spaceDown &&
       (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' ||
-        state.tool === 'height' || state.tool === 'river-erase');
+        state.tool === 'height' || state.tool === 'river-erase' || ['marsh','country','forest'].includes(state.tool));
     let ghost = null;
     if (state.tool === 'stamp' && state.selectedAsset && state.selectedAsset.img && state.pointer.inside) {
       const mult = assetSizeMulOf(state.selectedAsset);
@@ -594,7 +600,8 @@
       ghost,
       selected: state.tool === 'select' ? state.sel : [],
       marquee: state.marquee,
-      region: state.region || state.regionDraw
+      region: state.areaDraw ? { pts: state.areaDraw.pts, draw: state.areaDraw.method !== 'rectangle',
+        radius: state.areaDraw.method === 'brush' ? state.areaDraw.radius : null } : state.region || state.regionDraw
         ? { pts: state.region ? state.region.pts : state.regionDraw, draw: !!state.regionDraw }
         : null,
       workRegion: activeProjectRegion(),
@@ -604,8 +611,8 @@
       citySite: state.tool === 'city' && !state.plateEdit && !state.climatePanel ? state.citySite : null,
       citySel: state.tool === 'select' && !state.plateEdit && !state.climatePanel ? state.citySel : null,
       cityImage: cityAssetImage,
-      brush: state.climatePanel && $('biome-edit').open ? (
-        state.pointer.inside && !state.panning && $('biome-mode').value !== 'pick'
+      brush: state.climatePanel && state.biomePanel ? (
+        !state.drawPicker && !paintWithArea() && state.pointer.inside && !state.panning && $('biome-mode').value !== 'pick'
           ? { x: world.x, y: world.y, radius: Number($('biome-diameter').value) / 2, visible: true, mode: 'land' }
           : null) : showBrush ? {
         x: world.x,
@@ -793,6 +800,8 @@
     state.sel = [];
     state.marquee = null;
     // выделение лассо живёт в координатах старой карты — на новой оно мусор
+    state.areaDraw = null;
+    state.drawPicker = false;
     state.region = null;
     state.regionSel = null;
     state.regionDraw = null;
@@ -1426,6 +1435,24 @@
   // панель целиком. Ползунки пересобирают климат из уже сохранённой грубой
   // высоты (дёшево), реки меняются отдельной кнопкой: они зависят от осадков.
 
+  function syncBiomeLock() {
+    const button = $('biome-lock');
+    const locked = state.doc?.biomePaintLocked !== false;
+    const label = locked ? T('Ручные биомы защищены при пересчёте климата') : T('Ручные биомы сбрасываются при пересчёте климата');
+    button.setAttribute('aria-pressed', String(locked));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  function resetUnlockedBiomePaint(doc) {
+    if (doc.biomePaintLocked !== false || !doc.biomePaint?.size) return;
+    finishBiomeStroke();
+    const before = new Map(doc.biomePaint);
+    doc.biomePaint.clear();
+    pushUndo({ type: 'biome-paint', before, value: undefined });
+    setDirty(true);
+  }
+
   /** Климат из грубой высоты документа: без рек и без геометрии. */
   function rebuildClimateNow() {
     const doc = state.doc;
@@ -1449,6 +1476,7 @@
       });
       if (!built) return false;
       doc.setClimate(built.climate);
+      resetUnlockedBiomePaint(doc);
       if (doc.hydro) {
         doc.hydro.climate = built.climate;
         doc.hydro.elevCoarse = built.elevCoarse;
@@ -1508,8 +1536,10 @@
       el.climateToggle.disabled = !has;
       el.climateToggle.title = has ? T('Климат: экватор, тепло, влажность') : T('У этой карты климата нет');
     }
+    if (el.biomeTool) el.biomeTool.disabled = !has;
+    if (has && state.climatePanel) syncBiomeLock();
     if (!el.climateBlock) return;
-    el.climateBlock.hidden = !(has && state.climatePanel);
+    el.climateBlock.hidden = !(has && state.climatePanel && !state.biomePanel);
     if (has && state.climatePanel) syncBiomeChoices();
     if (!has) return;
     const eq = Math.round(clamp(cp.equator == null ? 0.5 : Number(cp.equator), 0.15, 0.85) * 100);
@@ -1534,7 +1564,7 @@
     }
   }
 
-  function openClimatePanel() {
+  function openClimatePanel(biomes = false) {
     if (state.chunkProject) {
       alert(T('В проекте-чанках климат пока не правится: бета — только просмотр.'));
       return;
@@ -1544,9 +1574,12 @@
       alert(T('У этой карты климата нет: он появляется у новых миров (галочка «Климат» на стартовом экране).'));
       return;
     }
+    if (state.climatePanel && state.biomePanel && !biomes) finishBiomeStroke();
+    cancelAreaDraw();
     if (state.plateEdit) closePlateEditor();
     if (state.tectonicsOverview) closeTectonicsOverview();
     state.climatePanel = true;
+    state.biomePanel = biomes;
     // Экватор — диагностическая линия, по умолчанию выключена. Пока открыта
     // панель климата, она нужна: по ней тянут мышью.
     if (state.visibility.equator !== true) {
@@ -1557,27 +1590,45 @@
       markViewCustom();
     }
     if (el.climateToggle) {
-      el.climateToggle.classList.add('active');
-      el.climateToggle.setAttribute('aria-pressed', 'true');
+      el.climateToggle.classList.toggle('active', !biomes);
+      el.climateToggle.setAttribute('aria-pressed', String(!biomes));
+    }
+    if (el.biomeTool) {
+      el.biomeTool.classList.toggle('active', biomes);
+      el.biomeTool.setAttribute('aria-pressed', String(biomes));
     }
     syncPanelModes();
     syncClimatePanel();
   }
 
   function closeClimatePanel() {
+    cancelAreaDraw();
     if (!state.climatePanel) return;
     finishBiomeStroke();
-    $('biome-edit').open = false;
     state.climatePanel = false;
+    state.biomePanel = false;
     if (el.climateToggle) {
       el.climateToggle.classList.remove('active');
       el.climateToggle.setAttribute('aria-pressed', 'false');
+    }
+    if (el.biomeTool) {
+      el.biomeTool.classList.remove('active');
+      el.biomeTool.setAttribute('aria-pressed', 'false');
     }
     syncPanelModes();
     syncClimatePanel();
   }
 
   let biomeStroke = null;
+
+  function syncBiomeRestore() {
+    const button = $('biome-restore');
+    if (!button) return;
+    const active = $('biome-mode').value === 'restore';
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('btn-accent', active);
+    button.classList.toggle('btn-ghost', !active);
+  }
 
   function finishBiomeStroke() {
     if (!biomeStroke) return;
@@ -1619,6 +1670,26 @@
     drawScene();
   }
 
+  function fillBiomeArea(draft) {
+    const doc = state.doc, cell = doc.biomePaintCell, columns = Math.ceil(doc.w / cell);
+    const rect = Region.bboxOf(draft.pts, doc.w, doc.h), before = new Map();
+    if (!rect) return;
+    for (let y = Math.max(0, Math.floor(rect.y0/cell)); y < Math.ceil(rect.y1/cell); y++)
+      for (let x = Math.max(0, Math.floor(rect.x0/cell)); x < Math.ceil(rect.x1/cell); x++) {
+        const wx = Math.min(doc.w-1, x*cell+cell/2), wy = Math.min(doc.h-1, y*cell+cell/2);
+        if (!Region.pointInPoly(draft.pts, wx, wy) || doc.mask[Math.floor(wy)*doc.w+Math.floor(wx)] < 128) continue;
+        const key = y*columns+x, old = doc.biomePaint.get(key);
+        if (old === draft.value) continue;
+        before.set(key, old);
+        if (draft.value === undefined) doc.biomePaint.delete(key); else doc.biomePaint.set(key, draft.value);
+      }
+    if (before.size) {
+      pushUndo({ type: 'biome-paint', before, value: draft.value }); setDirty(true); updateMeta();
+      state.view.invalidateRect({ x0: rect.x0-cell, y0: rect.y0-cell, x1: rect.x1+cell, y1: rect.y1+cell });
+    }
+    drawScene();
+  }
+
   function syncBiomeChoices(selected = Number($('biome-choice').value)) {
     const choice = $('biome-choice');
     choice.replaceChildren();
@@ -1626,6 +1697,33 @@
     for (const [id, biome] of state.doc.customBiomes) choice.add(new Option(biome.name, id));
     choice.value = String(selected);
     if (choice.selectedIndex < 0) choice.selectedIndex = 0;
+    const builtins = $('biome-builtins');
+    const custom = $('biome-custom');
+    builtins.replaceChildren();
+    custom.replaceChildren();
+    const tints = state.doc.biomeTints();
+    for (const option of choice.options) {
+      const id = Number(option.value);
+      const biome = state.doc.customBiomes.get(id);
+      const color = biome ? biome.color : '#' + tints[id].map(v => v.toString(16).padStart(2, '0')).join('');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'biome-list-item';
+      button.dataset.biomeId = String(id);
+      button.setAttribute('aria-pressed', String(option.selected));
+      const swatch = document.createElement('span');
+      swatch.className = 'biome-swatch';
+      swatch.style.backgroundColor = color;
+      swatch.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.textContent = option.textContent;
+      button.append(swatch, name);
+      button.addEventListener('click', () => {
+        choice.value = String(id);
+        choice.onchange();
+      });
+      (biome ? custom : builtins).append(button);
+    }
     $('biome-properties').hidden = !state.doc.customBiomes.has(Number(choice.value));
   }
 
@@ -1645,7 +1743,11 @@
     const form = $('biome-form');
     choice.onchange = () => {
       $('biome-mode').value = 'paint';
+      syncBiomeRestore();
       $('biome-properties').hidden = !state.doc.customBiomes.has(Number(choice.value));
+      for (const button of document.querySelectorAll('.biome-list-item')) {
+        button.setAttribute('aria-pressed', String(button.dataset.biomeId === choice.value));
+      }
       form.hidden = true;
     };
     function editBiome(create) {
@@ -1660,6 +1762,11 @@
       $('biome-name').focus();
     }
     $('biome-create').onclick = () => editBiome(true);
+    $('biome-lock').onclick = () => {
+      state.doc.biomePaintLocked = !state.doc.biomePaintLocked;
+      syncBiomeLock();
+      setDirty(true);
+    };
     $('biome-properties').onclick = () => editBiome(false);
     $('biome-cancel').onclick = () => { form.hidden = true; };
     $('biome-apply').onclick = () => {
@@ -1680,7 +1787,11 @@
       updateMeta();
     };
     $('biome-diameter').oninput = e => { $('biome-size').textContent = e.target.value + ' пикс.'; drawScene(); };
-    $('biome-edit').ontoggle = () => { finishBiomeStroke(); drawScene(); };
+    $('biome-restore').onclick = () => {
+      finishBiomeStroke(); cancelAreaDraw(); state.drawPicker = false;
+      $('biome-mode').value = $('biome-mode').value === 'restore' ? 'paint' : 'restore';
+      syncBiomeRestore(); syncPanelModes(); updateHint(); drawScene();
+    };
     // Тяжёлое изменение (экватор, тепло, влажность) — по отпусканию ползунка:
     // пересборка климата стоит 0.1–0.4 с, на каждый пиксель драга это много.
     const heavy = () => {
@@ -1717,6 +1828,7 @@
       });
     }
     if (el.climateClose) el.climateClose.addEventListener('click', () => closeClimatePanel());
+    $('biome-close').addEventListener('click', () => closeClimatePanel());
   }
 
   async function rebuildHydro() {
@@ -2841,10 +2953,10 @@
     // Перо: сглаживание задаёт, сколько изгибов руки остаётся, а шероховатость
     // добавляет дрожание уже после сглаживания — иначе оно бы его съело.
     const brush = state.countryBrush;
-    const passes = brush.smooth >= 60 ? 2 : brush.smooth >= 25 ? 1 : 0;
+    const passes = draft.parts ? 0 : brush.smooth >= 60 ? 2 : brush.smooth >= 25 ? 1 : 0;
     pts = Hydro.smoothClosed(pts, passes);
     pts = Hydro.simplifyClosed(pts, 0.5 + (brush.smooth / 100) * 2.5);
-    if (brush.rough > 0 && pts.length >= 3) {
+    if (!draft.parts && brush.rough > 0 && pts.length >= 3) {
       const shortSide = Math.min(doc.w, doc.h);
       const amp = (brush.rough / 100) * Math.max(1.5, Math.min(24, shortSide * 0.004));
       const wave = Math.max(20, shortSide * 0.02);
@@ -2855,9 +2967,9 @@
       return;
     }
     // Части страны: обычно одна, но обхват берега может вернуть архипелаг.
-    let parts = [pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])];
+    let parts = draft.parts || [pts.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])];
     let coast = 0;
-    if (state.coastSnap && CoastSnap && doc.mask) {
+    if (!draft.brushArea && state.coastSnap && CoastSnap && doc.mask) {
       const snapped = CoastSnap.snap(parts, doc.mask, doc.w, doc.h);
       // null — на контуре и внутри нет воды: ручную линию не трогаем.
       // Пустой список — вода есть, суши нет: оставляем как нарисовано.
@@ -4514,6 +4626,18 @@
     return (up ? 1 : -1) * b.strength * HEIGHT_STEP;
   }
 
+  function fillHeightArea(draft) {
+    const doc = state.doc, ec = doc.hydro?.elevCoarse;
+    if (!ec?.data) return;
+    state.heightStroke = { before: Uint8Array.from(ec.data), invert: draft.invert, rect: null };
+    const rect = doc.stampHeight({ polygon: draft.pts, amount: heightAmount(),
+      landOnly: state.heightBrush.landOnly, liftLowland: true });
+    state.heightStroke.rect = rect;
+    commitHeightStroke();
+    if (rect) requestFlush(rect);
+    drawScene();
+  }
+
   function startHeightStroke(world, invert) {
     const doc = state.doc;
     const ec = doc && doc.hydro && doc.hydro.elevCoarse;
@@ -4544,7 +4668,8 @@
         radius: b.size / 2,
         amount: heightAmount(),
         softness: b.soft,
-        landOnly: b.landOnly
+        landOnly: b.landOnly,
+        liftLowland: true
       });
       if (rect) {
         st.rect = unionRect(st.rect, rect);
@@ -4600,7 +4725,7 @@
    * Пересчёт климата из правленых высот. Реки и горы не пересобираются: для
    * них есть отдельные шаги, иначе один мазок тянул бы за собой весь мир.
    */
-  function recalcClimateFromHeights() {
+  function recalcClimateFromHeights(resetBiomes = false) {
     const doc = state.doc;
     const ec = doc && doc.hydro && doc.hydro.elevCoarse;
     if (!ec || !ec.data || !doc.world) return false;
@@ -4618,6 +4743,7 @@
     if (!out || !out.climate) return false;
     doc.hydro.elevCoarse = out.elevCoarse || ec;
     doc.setClimate(out.climate);
+    if (resetBiomes) resetUnlockedBiomePaint(doc);
     state.heightStale = false;
     if (state.view) {
       state.view.resetTiles();
@@ -4641,8 +4767,6 @@
       el.heightState.textContent = T('OK');
     }
     if (el.heightRecalc) el.heightRecalc.disabled = !ready || !state.heightStale;
-    if (el.heightRaise) el.heightRaise.classList.toggle('active', b.raise);
-    if (el.heightLower) el.heightLower.classList.toggle('active', !b.raise);
   }
 
   function startPaint(world, mode, pressure) {
@@ -4677,6 +4801,229 @@
   }
 
   // ------------------------------------------------------------------ лассо
+
+  function areaTool() {
+    return state.climatePanel && state.biomePanel ? 'biome' : state.tool;
+  }
+
+  // Способ рисования независим от содержимого области.
+  function canChooseDrawMethod() {
+    return state.hasMap && !state.chunkProject && !state.plateEdit && !state.tectonicsOverview &&
+      (!state.climatePanel || state.biomePanel) &&
+      ['land', 'water', 'lake', 'marsh', 'country', 'forest', 'height', 'biome'].includes(areaTool());
+  }
+
+  function paintWithArea() {
+    return canChooseDrawMethod() && state.drawMethod !== 'brush';
+  }
+
+  function canPickDrawingSample() {
+    return canChooseDrawMethod() && areaTool() !== 'height';
+  }
+
+  function pickDrawingSample(point) {
+    const doc = state.doc;
+    if (!doc?.mask || point.x < 0 || point.y < 0 || point.x >= doc.w || point.y >= doc.h) return false;
+    const land = doc.mask[Math.floor(point.y)*doc.w+Math.floor(point.x)] >= 128;
+    const tool = areaTool();
+    if (['land','water','lake'].includes(tool)) {
+      setTool(land ? 'land' : 'water');
+    } else if (tool === 'biome') {
+      const id = doc.atlasBiomeAt(point.x, point.y);
+      if (!land || id < 0) return false;
+      $('biome-choice').value = String(id); $('biome-choice').onchange();
+      $('biome-mode').value = 'paint';
+    } else if (tool === 'country') {
+      const hit = countryHitAt(point, { pick: 0.01 });
+      if (!hit) return false;
+      selectCountry(hit.country.id);
+    } else if (tool === 'marsh') {
+      const marsh = doc.hydro?.marshes?.findLast(m => pointInPolygon(point.x, point.y, m.pts));
+      if (!marsh) return false;
+      selectWater({ kind: 'marsh', id: marsh.id });
+    } else if (tool === 'forest') {
+      const forest = forestEditor.hit(point);
+      if (!forest) return false;
+      forestEditor.open(forest);
+    } else return false;
+    state.drawPicker = false;
+    syncPanelModes(); updateHint(); drawScene();
+    return true;
+  }
+
+  function setDrawMethodOpen(open) {
+    const popup = $('draw-method-popup'), toggle = $('draw-method-toggle');
+    if (!popup || !toggle) return;
+    open = !!open && canChooseDrawMethod();
+    popup.hidden = !open;
+    popup.inert = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function syncDrawMethod() {
+    syncBiomeRestore();
+    if (!canPickDrawingSample()) state.drawPicker = false;
+    const current = state.drawPicker ? 'pick' : state.drawMethod;
+    for (const button of document.querySelectorAll('[data-draw-method]')) {
+      const active = button.dataset.drawMethod === current;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+      button.disabled = button.dataset.drawMethod === 'pick' ? !canPickDrawingSample() : !canChooseDrawMethod();
+    }
+    const toggle = $('draw-method-toggle');
+    if (toggle) {
+      toggle.disabled = !canChooseDrawMethod();
+      const selected = document.querySelector(`[data-draw-method="${current}"]`);
+      if (selected && toggle.dataset.method !== current) {
+        toggle.replaceChildren(selected.querySelector('svg').cloneNode(true));
+        toggle.dataset.method = current;
+      }
+      const label = T('Способ рисования') + ': ' + (selected?.title || '');
+      toggle.title = label; toggle.setAttribute('aria-label', label);
+      if (toggle.disabled) setDrawMethodOpen(false);
+    }
+    const vectorBrush = canChooseDrawMethod() && !paintWithArea() && ['marsh','country','forest'].includes(areaTool());
+    for (const id of ['brush-strength','brush-soft']) if ($(id)) $(id).closest('.field').hidden = vectorBrush;
+    for (const id of ['country-rough','country-smooth']) if ($(id)) $(id).closest('.field').hidden = state.tool === 'country' && vectorBrush;
+    for (const id of ['height-size','height-soft']) if ($(id)) $(id).closest('.field').hidden = state.tool === 'height' && paintWithArea();
+    if ($('biome-diameter')) $('biome-diameter').closest('label').hidden = areaTool() === 'biome' && paintWithArea();
+    const note = document.querySelector('#country-block .panel-note.country-draw-only');
+    if (note) note.textContent = vectorBrush && state.tool === 'country'
+      ? T('Кисть добавляет территорию выбранной стране. Для отдельной страны нажмите «Новая страна».')
+      : T('Обведите территорию и отпустите кнопку мыши.');
+    if (el.statusTool) el.statusTool.textContent = areaTool() === 'biome' ? T('Биомы') : paintWithArea()
+      ? T(state.tool === 'land' ? 'Суша' : state.tool === 'water' ? 'Вода' : TOOL_NAMES[state.tool])
+      : T(TOOL_NAMES[state.tool] || state.tool);
+  }
+
+  function setDrawMethod(method) {
+    if (!canChooseDrawMethod() || !['brush', 'lasso', 'rectangle', 'pick'].includes(method) ||
+      (method === 'pick' && !canPickDrawingSample())) return;
+    if (state.heightStroke) commitHeightStroke();
+    else if (state.drawing) { state.drawing = false; commitStroke(); }
+    finishBiomeStroke();
+    cancelAreaDraw();
+    cancelMarshDraw();
+    cancelCountryDraw();
+    state.drawPicker = method === 'pick';
+    if (!state.drawPicker) {
+      state.drawMethod = method;
+      if (areaTool() === 'biome' && $('biome-mode').value === 'pick') $('biome-mode').value = 'paint';
+    }
+    setDrawMethodOpen(false);
+    if (state.tool === 'forest') forestEditor?.sync();
+    syncPanelModes();
+    updateHint();
+    drawScene();
+  }
+
+  function cancelAreaDraw() {
+    const forest = state.areaDraw?.tool === 'forest';
+    state.areaDraw = null;
+    if (forest) forestEditor?.cancel();
+  }
+
+  function startAreaDraw(world, e, tool = areaTool()) {
+    if (tool === 'forest' && !forestEditor.beginShape(world)) return;
+    state.areaDraw = { pts: [], method: state.drawMethod, tool, pointerId: e.pointerId,
+      radius: activeBrush().size / 2, mode: tool === 'water' || tool === 'lake' ? 'water' : 'land',
+      country: tool === 'country' && state.drawMethod === 'brush' ? state.countrySel : null,
+      invert: !!e.altKey, value: tool === 'biome' ? ($('biome-mode').value === 'restore' ? undefined : Number($('biome-choice').value)) : null };
+    appendAreaPoint(world, e.shiftKey);
+    try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+    drawScene();
+  }
+
+  function appendAreaPoint(world, square = false) {
+    const pts = state.areaDraw.pts, doc = state.doc;
+    if (pts.length >= 16000) return;
+    const point = [clamp(world.x, 0, doc.w), clamp(world.y, 0, doc.h)];
+    if (state.areaDraw.method === 'rectangle') {
+      const draft = state.areaDraw;
+      const a = draft.anchor ||= point;
+      draft.cursor = { x: world.x, y: world.y };
+      let [x, y] = point;
+      if (square) {
+        const sx = world.x < a[0] ? -1 : 1, sy = world.y < a[1] ? -1 : 1;
+        const size = Math.min(Math.max(Math.abs(x-a[0]), Math.abs(y-a[1])),
+          sx > 0 ? doc.w-a[0] : a[0], sy > 0 ? doc.h-a[1] : a[1]);
+        x = a[0] + sx*size; y = a[1] + sy*size;
+      }
+      draft.pts = [[a[0],a[1]], [x,a[1]], [x,y], [a[0],y]];
+      return;
+    }
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(point[0] - last[0], point[1] - last[1]) >= 2 / Math.max(.05, state.view.zoom)) pts.push(point);
+  }
+
+  function finishAreaDraw() {
+    const draft = state.areaDraw, doc = state.doc;
+    state.areaDraw = null;
+    const emptyRectangle = draft?.method === 'rectangle' &&
+      (draft.pts[0][0] === draft.pts[2][0] || draft.pts[0][1] === draft.pts[2][1]);
+    if (!draft || (draft.method !== 'brush' && draft.pts.length < 3) || emptyRectangle) {
+      if (draft?.tool === 'forest') forestEditor.cancel();
+      drawScene(); return;
+    }
+    const country = draft.country == null ? null : countryById(draft.country);
+    const parts = draft.method === 'brush' ? window.AF.DrawShapes.stroke(draft.pts, draft.radius, doc.w, doc.h, {
+      parts: country?.parts, mask: draft.tool === 'country' && state.coastSnap ? doc.mask : null
+    }) : [draft.pts];
+    if (!parts.length) { if (draft.tool === 'forest') forestEditor.cancel(); drawScene(); return; }
+    if (draft.tool === 'forest') { forestEditor.finishShape(parts[0]); return; }
+    if (draft.tool === 'marsh') {
+      const before = cloneHydro(doc.hydro), hydro = ensureHydro(doc);
+      for (const pts of parts) hydro.marshes.push({ id: nextHydroId(hydro.marshes), pts,
+        density: state.marshDensity / 100, source: 'hand', name: null });
+      updateHydroStats(hydro);
+      commitHydro(before, Region.bboxOf(parts.flat(), doc.w, doc.h));
+      state.waterSel = { kind: 'marsh', id: hydro.marshes.at(-1).id };
+      syncWaterPanel(); syncMarshPanel(); drawScene(); return;
+    }
+    if (draft.tool === 'country') {
+      if (country) {
+        const before = cloneCountries(countryList(doc));
+        const previous = countryBoundsOf(country);
+        country.parts = parts;
+        clipCountryToNeighbors(country, countryList(doc));
+        country.source = 'hand';
+        commitCountries(before, unionRect(previous, countryBoundsOf(country)));
+        syncCountryPanel(); drawScene();
+      } else {
+        state.countryDraw = { pts: parts[0], parts: draft.method !== 'lasso' ? parts : undefined,
+          brushArea: draft.method === 'brush', before: cloneCountries(countryList(doc)) };
+        finishCountryDraw();
+      }
+      return;
+    }
+    if (draft.tool === 'biome') { fillBiomeArea(draft); return; }
+    if (draft.tool === 'height') { fillHeightArea(draft); return; }
+    const rect = Region.bboxOf(draft.pts, doc.w, doc.h);
+    if (!rect) { drawScene(); return; }
+    const coverage = Region.coverage(draft.pts, rect);
+    const before = extractRect(doc.mask, rect, doc.w);
+    const after = before.slice();
+    let changed = false;
+    for (let i = 0; i < after.length; i++) {
+      after[i] = draft.mode === 'land' ? Math.max(before[i], coverage[i]) : Math.round(before[i] * (255 - coverage[i]) / 255);
+      if (after[i] !== before[i]) changed = true;
+    }
+    if (changed) {
+      restoreRect(doc.mask, rect, after, doc.w);
+      const entry = { type: 'mask', rect, before, after };
+      const hydro = draft.mode === 'water' ? pruneHydroToLand(null) : null;
+      if (hydro) entry.hydro = hydro;
+      state.undo.push(entry);
+      if (state.undo.length > 40) state.undo.shift();
+      state.redo.length = 0;
+      markHydroStale();
+      requestFlush(rect);
+      setDirty(true);
+      updateMeta();
+    }
+    updateHint();
+    drawScene();
+  }
 
   /**
    * Доля листа под выделением, в процентах.
@@ -4991,7 +5338,11 @@
 
   function onPointerDown(e) {
     trackPointer(e);
-    if (state.climatePanel && $('biome-edit').open && e.button === 0 && !state.spaceDown) {
+    if (state.areaDraw) { e.preventDefault(); return; }
+    if (state.drawPicker && canPickDrawingSample() && e.button === 0 && !state.spaceDown && !state.panning) {
+      pickDrawingSample(worldFromEvent(e)); e.preventDefault(); return;
+    }
+    if (state.climatePanel && state.biomePanel && e.button === 0 && !state.spaceDown) {
       if (biomeStroke) return;
       const point = worldFromEvent(e), doc = state.doc, mode = $('biome-mode').value;
       if (point.x < 0 || point.y < 0 || point.x >= doc.w || point.y >= doc.h) return;
@@ -5003,6 +5354,10 @@
           $('biome-mode').value = 'paint';
         }
       } else {
+        if (paintWithArea()) {
+          startAreaDraw(point, e, 'biome');
+          e.preventDefault(); return;
+        }
         biomeStroke = { doc, pointer: e.pointerId, last: point, before: new Map(),
           value: mode === 'restore' ? undefined : Number($('biome-choice').value),
           radius: Number($('biome-diameter').value)/2 };
@@ -5087,6 +5442,12 @@
       }
     }
 
+    if (canChooseDrawMethod() && !state.climatePanel &&
+      (['marsh','forest'].includes(state.tool) || (state.tool === 'country' && state.countryDraw?.provinceOf == null) ||
+        (state.tool === 'height' && paintWithArea()))) {
+      startAreaDraw(world, e);
+      e.preventDefault(); return;
+    }
     if (state.tool === 'forest' && !state.plateEdit && !state.climatePanel) {
       forestEditor.down(world);
       try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
@@ -5397,12 +5758,22 @@
 
     const mode = state.tool === 'water' || state.tool === 'lake' ? 'water' : 'land';
     try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+    if (paintWithArea()) {
+      startAreaDraw(world, e);
+      e.preventDefault();
+      return;
+    }
     startPaint(world, mode, pressure);
     e.preventDefault();
   }
 
   function onPointerMove(e) {
     trackPointer(e);
+    if (state.areaDraw) {
+      if (e.pointerId === state.areaDraw.pointerId) appendAreaPoint(worldFromEvent(e), e.shiftKey);
+      drawScene();
+      return;
+    }
     if (biomeStroke && biomeStroke.pointer === e.pointerId) {
       paintBiomeSegment(worldFromEvent(e));
       return;
@@ -5569,6 +5940,12 @@
   }
 
   function onPointerUp(e) {
+    if (state.areaDraw) {
+      if (e.pointerId !== state.areaDraw.pointerId) return;
+      if (e.type === 'pointercancel') { cancelAreaDraw(); drawScene(); }
+      else { appendAreaPoint(worldFromEvent(e), e.shiftKey); finishAreaDraw(); }
+      return;
+    }
     if (biomeStroke && biomeStroke.pointer === e.pointerId) {
       if (e.type === 'pointerup') paintBiomeSegment(worldFromEvent(e));
       finishBiomeStroke();
@@ -9298,7 +9675,6 @@
     const simple = state.ui.mode === 'simple';
     document.body.classList.toggle('simple-mode', simple);
     if (!simple) return;
-    if (state.systemsOpen) setToolsOpen(null);
     // если человек был в «продвинутом» редакторе — выходим в обычную кисть
     if (state.plateEdit) closePlateEditor();
     if (state.climatePanel) closeClimatePanel();
@@ -10971,6 +11347,16 @@
       hint = T('Обзор тектоники');
     } else if (state.showPlates && plates && plates.length) {
       hint = T('Плиты: {n} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка', { n: plates.length });
+    } else if (state.drawPicker && canPickDrawingSample()) {
+      hint = T('Щёлкните по образцу · после выбора вернётся рисование · Esc — отмена');
+    } else if (canChooseDrawMethod() && state.drawMethod === 'rectangle') {
+      hint = T('Тяните рамку от угла к углу · Shift — квадрат · Esc — отмена');
+    } else if (paintWithArea()) {
+      hint = T('Обведите область · отпустите — залить · Esc — отмена');
+    } else if (areaTool() === 'biome') {
+      hint = T('ЛКМ — рисовать биом · диаметр справа');
+    } else if (canChooseDrawMethod() && ['marsh','country','forest'].includes(areaTool())) {
+      hint = T('Зажмите ЛКМ и рисуйте кистью · [ ] — размер · Esc — отмена');
     } else if (state.tool === 'lasso') {
       if (state.region) {
         hint = T('Выделено {p}% листа · тяните мышью — материк переедет · Del — залить водой · Esc — снять', {
@@ -11041,6 +11427,7 @@
   const PANEL_BLOCKS = {
     plates: 'plate-block',
     climate: 'climate-block',
+    biome: 'biome-block',
     brush: 'brush-block',
     lakeBrush: 'lake-block',
     height: 'height-block',
@@ -11079,7 +11466,9 @@
     // кисти, вода и символы отвлекают от того, что сейчас меняется.
     const keys = new Set((state.plateEdit || state.tectonicsOverview)
       ? ['plates']
-      : (state.climatePanel ? ['climate'] : (PANEL_BY_TOOL[state.tool] || [])));
+      : (state.climatePanel ? [state.biomePanel ? 'biome' : 'climate'] : (PANEL_BY_TOOL[state.tool] || [])));
+    if (paintWithArea() || state.drawPicker) { keys.delete('brush'); keys.delete('lakeBrush'); }
+    else if (canChooseDrawMethod() && ['marsh','country','forest'].includes(areaTool())) keys.add('brush');
     if (!state.plateEdit && state.tool === 'select') {
       if (state.citySel && !state.climatePanel) keys.add('citySelection');
       if (state.waterSel) keys.add(state.waterSel.kind === 'marsh' ? 'marsh' : 'water');
@@ -11125,12 +11514,10 @@
       toggle.setAttribute('aria-expanded', String(open));
     }
     positionToolsDrawer();
-    if (!state.toolsOpen) {
-      setWaterFlyout(false);
-      setLandFlyout(false);
-      setStampFlyout(false);
-      setUtilityFlyout(false);
-    }
+    setWaterFlyout(false);
+    setLandFlyout(false);
+    setStampFlyout(false);
+    setUtilityFlyout(false);
   }
 
   function setWaterFlyout(open) {
@@ -11173,6 +11560,10 @@
 
   /** Группа — не инструмент: перед выбором подпункта активный инструмент снимается. */
   function toggleToolGroup(kind) {
+    if (kind === 'land' && state.ui.mode === 'simple') {
+      setTool('land');
+      return;
+    }
     const flyout = kind === 'water' ? el.waterFlyout : kind === 'land' ? el.landFlyout :
       kind === 'stamp' ? el.stampFlyout : el.utilityFlyout;
     const open = !flyout.classList.contains('open');
@@ -11192,6 +11583,7 @@
   function setTool(tool) {
     // В проекте-чанках работают только кисти суши/воды и перемещение.
     if (state.chunkProject && !['pan', 'land', 'water', 'lake', 'forest'].includes(tool)) return;
+    cancelAreaDraw();
     if (state.tool === 'forest' && tool !== 'forest') forestEditor?.cancel();
     if (tool !== 'stamp') state.pendingStamp = null;
     if (tool !== 'river-erase') state.riverErase = null;
@@ -11322,6 +11714,7 @@
       },
       mask: maskB64,
       biomePaint: doc.biomePaint?.size ? Array.from(doc.biomePaint) : undefined,
+      biomePaintLocked: doc.biomePaintLocked !== false,
       customBiomes: doc.customBiomes?.size ? Array.from(doc.customBiomes) : undefined,
       world: doc.world
         ? {
@@ -12130,6 +12523,8 @@
   }
 
   function openMapData(res) {
+    state.drawPicker = false;
+    state.areaDraw = null;
     if (state.tectonicsOverview) closeTectonicsOverview();
     leaveChunkProject();
     if (state.plateEdit) closePlateEditor();
@@ -12165,6 +12560,7 @@
           // На случай, если main всё ещё считает открытым старый проект.
           if (window.api.closeProject) window.api.closeProject();
           doc = new MapDoc(data.w, data.h, data.palette);
+          doc.biomePaintLocked = data.biomePaintLocked !== false;
           doc.seed = data.seed | 0;
           doc.rebuildColors();
           const mask = await window.api.inflate(data.mask);
@@ -13930,6 +14326,7 @@
   function bind() {
     forestEditor = window.AF.createForestEditor({
       t: T, doc: () => state.doc, tool: () => state.tool, zoom: () => state.view?.zoom || 1,
+      method: () => state.drawMethod,
       image: cityAssetImage, draw: drawScene, region: activeProjectRegion,
       newLayer: layerForNewObject,
       editable: id => layerEditable(layerById(id)),
@@ -13972,6 +14369,31 @@
 
   /** Шапка, панель инструментов, кнопки действий и окна. */
   function bindToolbar() {
+    $('country-new').onclick = () => { cancelAreaDraw(); cancelCountryDraw(); selectCountry(null); syncPanelModes(); drawScene(); };
+    const methodGroup = document.querySelector('.draw-method');
+    const methodToggle = $('draw-method-toggle'), methodPopup = $('draw-method-popup');
+    methodGroup.addEventListener('pointerenter', () => setDrawMethodOpen(true));
+    methodGroup.addEventListener('pointerleave', () => {
+      if (!methodPopup.contains(document.activeElement)) setDrawMethodOpen(false);
+    });
+    methodToggle.addEventListener('click', () => setDrawMethodOpen(methodPopup.hidden));
+    methodGroup.addEventListener('focusout', e => {
+      if (!methodGroup.contains(e.relatedTarget)) setDrawMethodOpen(false);
+    });
+    methodGroup.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); setDrawMethodOpen(false); methodToggle.focus();
+      } else if (e.key === 'ArrowDown' && e.target === methodToggle && !methodToggle.disabled) {
+        e.preventDefault(); setDrawMethodOpen(true); methodPopup.querySelector('.active').focus();
+      }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!methodGroup.contains(e.target)) setDrawMethodOpen(false);
+    });
+    document.querySelectorAll('[data-draw-method]').forEach(button =>
+      button.addEventListener('click', () => {
+        setDrawMethod(button.dataset.drawMethod); methodToggle.focus();
+      }));
     const openCityEditor = window.AF.CityEditor.bind((original, plan) => {
       const index = state.doc.cities.indexOf(original);
       if (index >= 0) commitCityChange({ ...original, plan }, index, false, original);
@@ -14034,7 +14456,7 @@
     // Клик мимо «Воды»/«Суши» и их вылетов убирает вылет, но не сам ящик.
     document.addEventListener('pointerdown', (e) => {
       if (!state.waterFlyoutOpen && !state.landFlyoutOpen && !el.stampFlyout.classList.contains('open') && !el.utilityFlyout.classList.contains('open')) return;
-      if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle')) return;
+      if (e.target.closest('.tool-group') || e.target.closest('#tools-toggle') || e.target.closest('#systems-toggle')) return;
       setUtilityFlyout(false);
       setStampFlyout(false);
       setWaterFlyout(false);
@@ -14113,7 +14535,7 @@
       el.lakeSoftVal.textContent = el.lakeSoft.value + '%';
     });
 
-    // Кисть высоты: размер, сила, мягкость, режим и «только суша».
+    // Кисть высоты: размер, сила, мягкость и «только суша».
     if (el.heightSize) {
       el.heightSize.addEventListener('input', () => {
         state.heightBrush.size = Number(el.heightSize.value);
@@ -14131,16 +14553,8 @@
       el.heightLandOnly.addEventListener('change', () => {
         state.heightBrush.landOnly = !!el.heightLandOnly.checked;
       });
-      el.heightRaise.addEventListener('click', () => {
-        state.heightBrush.raise = true;
-        syncHeightPanel();
-      });
-      el.heightLower.addEventListener('click', () => {
-        state.heightBrush.raise = false;
-        syncHeightPanel();
-      });
       el.heightRecalc.addEventListener('click', () => {
-        if (recalcClimateFromHeights()) setDirty(true);
+        if (recalcClimateFromHeights(true)) setDirty(true);
       });
     }
 
@@ -14555,6 +14969,12 @@
 
   /** Горячие клавиши (keydown/keyup). */
   function bindHotkeys() {
+    for (const type of ['keydown','keyup']) window.addEventListener(type, e => {
+      const draft = state.areaDraw;
+      if (e.key === 'Shift' && draft?.method === 'rectangle' && draft.cursor) {
+        appendAreaPoint(draft.cursor, type === 'keydown'); drawScene();
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (el.worldSketch?.open || $('city-editor').open) return;
       if (el.worldProgress && !el.worldProgress.hidden) {
@@ -14728,6 +15148,12 @@
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
+      if (e.key === 'Escape' && state.drawPicker) {
+        e.preventDefault(); state.drawPicker = false; syncPanelModes(); updateHint(); drawScene(); return;
+      }
+      if (e.key === 'Escape' && state.areaDraw) {
+        e.preventDefault(); cancelAreaDraw(); drawScene(); return;
+      }
       if (forestEditor?.key(e)) { e.preventDefault(); return; }
 
       if (e.key === 'Escape' && state.tool === 'city') {
@@ -15980,6 +16406,9 @@
       case 'toggle-mountains': toggleMountains(); break;
       case 'edit-plates': openTectonicsOverview(); break;
       case 'edit-climate': openClimatePanel(); break;
+      case 'edit-biomes':
+        openClimatePanel(true);
+        break;
       case 'refresh-assets': loadAssets(); break;
       case 'import-assets': importAssetsDialog(); break;
       case 'reveal-assets': window.api.revealAssets(); break;
@@ -16090,6 +16519,7 @@
     el.tectonicsEdit = $('tectonics-edit');
     el.tectonicsOverviewClose = $('tectonics-overview-close');
     el.climateToggle = $('climate-tool');
+    el.biomeTool = $('biome-tool');
     el.climateBlock = $('climate-block');
     el.climateHint = $('climate-hint');
     el.climateEquator = $('climate-equator');
@@ -16144,8 +16574,6 @@
     el.heightSoft = $('height-soft');
     el.heightSoftVal = $('height-soft-val');
     el.heightLandOnly = $('height-land-only');
-    el.heightRaise = $('height-raise');
-    el.heightLower = $('height-lower');
     el.heightRecalc = $('height-recalc');
     el.heightState = $('height-state');
     el.lakeCount = $('lake-count');

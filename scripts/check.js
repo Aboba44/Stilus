@@ -46,6 +46,7 @@ const CHECKS = [
   { name: 'prefs', file: 'scripts/tests/prefs.js', tags: ['fast'], note: 'реестр настроек и сброс к умолчаниям' },
   { name: 'controls', file: 'scripts/tests/controls.js', tags: ['fast'], note: 'мышь: пределы и формула колеса' },
   { name: 'tools', file: 'scripts/tests/tools.js', tags: ['fast'], note: 'память инструментов и пределы ползунков' },
+  { name: 'draw-shapes', file: 'scripts/tests/draw-shapes.js', tags: ['fast'], note: 'область кисти: повторы, дырки, берег и формат' },
   { name: 'ui', file: 'scripts/tests/ui.js', tags: ['fast'], note: 'режим интерфейса и масштаб' },
   { name: 'worldtypes', file: 'scripts/tests/worldtypes.js', tags: ['fast', 'gen'], note: 'свои типы мира: разбор, пределы, имена' },
   { name: 'gen-defaults', file: 'scripts/tests/gen-defaults.js', tags: ['fast', 'gen'], note: 'у умолчаний генерации один источник правды' },
