@@ -221,7 +221,7 @@
       const outW = Math.max(1, Math.ceil((w / this.zoom) / stride));
       const outH = Math.max(1, Math.ceil((h / this.zoom) / stride));
       const img = this.ctx.createImageData(outW, outH);
-      doc.renderInto(img, outW, outH, origin.x, origin.y, stride, 1 / this.zoom);
+      doc.renderInto(img, outW, outH, origin.x, origin.y, stride, 1 / this.zoom, this.previewOcean);
       const sctx = this.scratch.getContext('2d');
       if (outW === w && outH === h) {
         sctx.putImageData(img, sx, sy);
@@ -272,7 +272,7 @@
       canvas.height = size;
       const tctx = canvas.getContext('2d');
       const img = tctx.createImageData(size, size);
-      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride, 1 / this.zoom);
+      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride, 1 / this.zoom, this.previewOcean);
       tctx.putImageData(img, 0, 0);
       this.lastTileMs = performance.now() - t0;
       this.renderedTiles++;
@@ -475,6 +475,12 @@
     draw(doc, state) {
       const ctx = this.ctx;
       const { vw, vh, dpr, zoom } = this;
+      // При увеличении тайлы остаются на mip 0, но у атласа появляются
+      // местные ветви. Меняем тайлы только при переходе на другой уровень.
+      const atlasPixel = state.previewOcean || doc.visibility?.oceanFlow ? window.AF.OceanAtlas.pixelSize(1,1/zoom) : 1;
+      if (this.atlasPixel !== undefined && (this.atlasPixel !== atlasPixel || this.previewOcean !== state.previewOcean)) this.resetTiles();
+      this.previewOcean = state.previewOcean;
+      this.atlasPixel = atlasPixel;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, vw, vh);
@@ -530,6 +536,52 @@
 
       ctx.imageSmoothingEnabled = zoom < 3;
       this.#drawMap(ctx, doc, zoom);
+      if (state.seasonOverlay) {
+        const cl = doc.climate;
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(state.seasonOverlay, 0, 0, doc.w/cl.cell, doc.h/cl.cell, 0, 0, doc.w, doc.h);
+        ctx.restore();
+      }
+      if (state.climateInspection) {
+        const cl=doc.climate, rect=this.visibleWorldRect(doc);
+        const step=Math.max(1,Math.round(56/(zoom*cl.cell)));
+        ctx.save(); ctx.beginPath();
+        if (state.climateInspection.wind) {
+          for (let y=step*Math.ceil(rect.y0/(step*cl.cell));y<cl.gh && y*cl.cell<rect.y1;y+=step) {
+            for (let x=step*Math.ceil(rect.x0/(step*cl.cell));x<cl.gw && x*cl.cell<rect.x1;x+=step) {
+              const i=y*cl.gw+x;
+              const cx=(x+0.5)*cl.cell, cy=(y+0.5)*cl.cell;
+              if (!cl.land[i] || cx>=doc.w || cy>=doc.h || doc.mask[Math.floor(cy)*doc.w+Math.floor(cx)]<128) continue;
+              const wind=window.AF.Climate.windAt(cl,i,state.climateInspection.month);
+              const speed=Math.hypot(wind.x,wind.y);
+              if (speed<0.025) continue;
+              const u=wind.x/speed/zoom, v=wind.y/speed/zoom;
+              ctx.moveTo(cx-8*u,cy-8*v); ctx.lineTo(cx+8*u,cy+8*v);
+              ctx.lineTo(cx+3*u+3*v,cy+3*v-3*u); ctx.moveTo(cx+8*u,cy+8*v);
+              ctx.lineTo(cx+3*u-3*v,cy+3*v+3*u);
+            }
+          }
+          ctx.strokeStyle='#243743'; ctx.lineWidth=3/zoom; ctx.stroke();
+          ctx.strokeStyle='#f0f6ef'; ctx.lineWidth=1.4/zoom; ctx.stroke();
+        }
+        const path=state.climateInspection.path;
+        if (path?.length>1) {
+          ctx.beginPath(); ctx.moveTo(...path[0]);
+          for (let j=1;j<path.length;j++) ctx.lineTo(...path[j]);
+          ctx.strokeStyle='#253840'; ctx.lineWidth=4/zoom; ctx.stroke();
+          ctx.strokeStyle='#ffde82'; ctx.lineWidth=2.2/zoom; ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if (state.seasonPoint) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(state.seasonPoint.x, state.seasonPoint.y, 5 / zoom, 0, 2 * Math.PI);
+        ctx.lineWidth = 3 / zoom; ctx.strokeStyle = '#23323b'; ctx.stroke();
+        ctx.lineWidth = 1.5 / zoom; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.restore();
+      }
 
       for (const city of doc.cities || []) {
         if (Math.abs(city.x - this.cx) > (vw / zoom + city.size) / 2 ||

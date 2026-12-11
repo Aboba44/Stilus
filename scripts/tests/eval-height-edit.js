@@ -95,6 +95,7 @@
   const before = Uint8Array.from(doc.hydro.elevCoarse.data);
   const altBefore = Float32Array.from(doc.climate.alt);
   const tempBefore = Float32Array.from(doc.climate.temp);
+  const rainBefore = doc.climate.precip.slice(), climateSeed = doc.climate.seed;
   const ev = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
     clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1,
     pointerId: 7, pointerType: 'mouse', bubbles: true
@@ -134,6 +135,8 @@
   for (let i = 0; i < before.length; i++) if (doc.hydro.elevCoarse.data[i] !== before[i]) { same = false; break; }
   out.undoRestored = same;
   if (!same) fail('undo не вернул исходные высоты');
+  if (doc.climate.seed !== climateSeed || !rainBefore.every((v,i) => v === doc.climate.precip[i]))
+    fail('После отмены высот не восстановились осадки');
   document.querySelector('[data-action="redo"]').click();
   await wait(500);
   let redone = true;

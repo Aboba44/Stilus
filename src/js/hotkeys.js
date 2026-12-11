@@ -59,7 +59,7 @@
     { id: 'tool-height', group: 'Инструменты', label: 'Высота', keys: ['Shift+G'], selector: '[data-tool="height"]' },
     { id: 'tool-marsh', group: 'Инструменты', label: 'Болото', keys: ['M'], selector: '[data-tool="marsh"]' },
     { id: 'tool-country', group: 'Инструменты', label: 'Границы стран', keys: ['C'], selector: '[data-tool="country"]' },
-    { id: 'tool-lasso', group: 'Инструменты', label: 'Лассо', keys: ['Q'], selector: '[data-tool="lasso"]' },
+    { id: 'tool-lasso', group: 'Инструменты', label: 'Выделение области', keys: ['Q'], selector: '[data-tool="lasso"]' },
     { id: 'tool-stamp', group: 'Инструменты', label: 'Символ', keys: ['S'], selector: '[data-tool="stamp"]' },
     { id: 'tool-text', group: 'Инструменты', label: 'Надпись', keys: ['T'], selector: '[data-tool="text"]' },
     { id: 'tool-select', group: 'Инструменты', label: 'Правка символов и надписей', keys: ['V'], selector: '[data-tool="select"]' },

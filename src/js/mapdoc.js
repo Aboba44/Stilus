@@ -328,7 +328,7 @@
       // в документе сессии и намеренно не попадают ни в `.wmap`, ни в историю.
       // Течения и экватор — диагностические слои: по умолчанию выключены,
       // иначе новая карта сразу покрыта стрелками и пунктиром.
-      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, ice: true, equator: false, heights: false, contours: false, relief: false };
+      this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true, climate: true, currents: false, oceanFlow: false, ice: true, equator: false, heights: false, contours: false, relief: false };
 
       // буферы переиспользуются между кадрами
       this._buf = { ww: 0, wh: 0, land: null, dist: null, sd: null, scratch: null };
@@ -881,7 +881,7 @@
       const gw = cl.gw;
       const gh = cl.gh;
       const n = gw * gh;
-      let a = new Float32Array(cl.sst);
+      let a = new Float32Array(cl.iceSurface || cl.sst);
       let b = new Float32Array(n);
       for (let pass = 0; pass < 2; pass++) {
         for (let y = 0; y < gh; y++) {
@@ -1053,12 +1053,30 @@
       return { weights, winners };
     }
 
+    biomeMismatch(biome, i) {
+      const ranges = biome.conditions;
+      if (!ranges) return null;
+      for (const key of ['temp', 'precip', 'alt', 'coldTemp', 'warmTemp', 'warmRain', 'coldRain', 'minSoil']) {
+        const range = ranges[key];
+        if (!range) continue;
+        const value = this.climate[key] ? this.climate[key][i] : window.AF.Climate.seasonalValue(this.climate, i, key);
+        if (!Number.isFinite(value)) return { key, unavailable: true };
+        if (range.min != null && value < range.min) return { key, value, bound: range.min, low: true };
+        if (range.max != null && value > range.max) return { key, value, bound: range.max, low: false };
+      }
+      return null;
+    }
+
     atlasBiomeAt(x, y) {
       const manual = this.paintedBiomeAt(x, y);
       if (manual !== undefined) return manual;
       const cl = this.climate;
       const atlas = this._biomeAtlas;
       if (!cl || !atlas) return -1;
+      if (this.generatedBiomes) {
+        const generated = this.generatedBiomes[Math.floor(y / cl.cell) * cl.gw + Math.floor(x / cl.cell)];
+        if (generated) return generated;
+      }
       const u = clamp(x / cl.cell - 0.5, 0, cl.gw - 1);
       const v = clamp(y / cl.cell - 0.5, 0, cl.gh - 1);
       const ix = Math.floor(u), iy = Math.floor(v);
@@ -1095,6 +1113,24 @@
       const n = cl.gw * cl.gh;
       const out = new Uint8Array(n * 3);
       const ctx = this.#climateColorContext(cl);
+      const enabled = [...this.customBiomes].filter(([, biome]) => biome.generate);
+      const rules = JSON.stringify(enabled.map(([id, b]) => [id, b.generate, b.conditions, b.libraryId]));
+      if (!enabled.length) this.generatedBiomes = null;
+      if (enabled.length && (this._generatedClimate !== cl || this._generatedRules !== rules || !this.generatedBiomes)) {
+        this.generatedBiomes = new Uint32Array(n);
+        for (const [id, biome] of enabled) {
+          let seed = this.world?.seed ?? this.seed;
+          for (const ch of biome.libraryId || String(id)) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+          for (let i = 0; i < n; i++) {
+            if (!cl.land[i] || this.generatedBiomes[i]) continue;
+            if (this.biomeMismatch(biome, i)) continue;
+            if (biome.generate === 'all' || noise2((i % cl.gw) / 14, Math.floor(i / cl.gw) / 14, seed) > 0.58)
+              this.generatedBiomes[i] = id;
+          }
+        }
+      }
+      this._generatedClimate = cl;
+      this._generatedRules = rules;
       if (!this._biomeAtlas && cl.land) this._biomeAtlas = this.#buildBiomeAtlas(cl);
       this._atlasColors = ctx.tints.map(rgb => rgb.map((v, c) =>
         Math.floor(ctx.land[c] + (v - ctx.land[c]) * ctx.strength)));
@@ -1443,7 +1479,7 @@
       if (!this.visibility) this.visibility = { land: true, water: true, rivers: true, marshes: true, countries: true };
       if (!flags) return;
       let relight = false;
-      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains']) {
+      for (const key of ['land', 'water', 'rivers', 'marshes', 'countries', 'climate', 'currents', 'oceanFlow', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains']) {
         if (flags[key] === undefined) continue;
         const value = flags[key] !== false;
         // «Высоты» меняют не прозрачность, а палитру суши: цвета надо
@@ -1465,16 +1501,20 @@
      * климата; рисуется в мировых координатах, поэтому шва на стыке тайлов нет.
      * Слой чисто видовой: в `.wmap` ничего не добавляется.
      */
-    #buildCurrentLayer(outW, outH, wx0, wy0, stride) {
+    #buildCurrentLayer(outW, outH, wx0, wy0, stride, screenPx, oceanFlow) {
       const cl = this.climate;
+      const field = cl?.ocean;
       const cur = cl && cl.currents;
       const sst = cl && cl.sst;
+      const iceSurface = cl && (cl.iceSurface || sst);
       const F = window.AF && window.AF.Climate;
       const n = outW * outH;
       if (!this._curLayer || this._curLayer.length !== n * 4) this._curLayer = new Uint8ClampedArray(n * 4);
       const layer = this._curLayer;
       layer.fill(0);
-      if (!cur || !sst || !F || !F.seaTempAt) return { layer, bb: null };
+      if (oceanFlow)
+        return window.AF.OceanAtlas.draw(this, layer, outW, outH, wx0, wy0, stride, screenPx);
+      if ((!field && (!cur || !sst)) || !F) return { layer, bb: null };
       const c = this.colors;
       const gw = cl.gw;
       const gh = cl.gh;
@@ -1483,10 +1523,11 @@
       // море не превращалось в частокол.
       const stepOut = stride > 6 ? 96 : stride > 2 ? 84 : 72;
       const step = stepOut * stride;
-      const gx0 = Math.floor(wx0 / step) * step;
-      const gy0 = Math.floor(wy0 / step) * step;
-      const endX = wx0 + outW * stride;
-      const endY = wy0 + outH * stride;
+      const pad = 16 * stride;
+      const gx0 = Math.ceil((wx0 - pad) / step) * step;
+      const gy0 = Math.ceil((wy0 - pad) / step) * step;
+      const endX = wx0 + outW * stride + pad;
+      const endY = wy0 + outH * stride + pad;
       let bb = null;
       const plot = (px, py, r0, g0, b0, a) => {
         if (px < 0 || py < 0 || px >= outW || py >= outH) return;
@@ -1520,17 +1561,18 @@
           const gy = Math.floor(wy / cell);
           if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
           const i = gy * gw + gx;
-          if (cl.land[i]) continue;
-          const dx = cur.cx[i];
-          const dy = cur.cy[i];
-          const mag = Math.sqrt(dx * dx + dy * dy);
-          if (!(mag > 0.15)) continue;
+          if (field ? !field.kind[i] || field.kind[i] === window.AF.OceanFlow.LAKE : cl.land[i]) continue;
+          const dx = field ? (field.east[i] + (gx ? field.east[i - 1] : 0)) * 0.5 : cur.cx[i];
+          const dy = field ? (field.south[i] + (gy ? field.south[i - gw] : 0)) * 0.5 : cur.cy[i];
+          const mag = Math.hypot(dx, dy);
+          if (mag < 0.15) continue;
           // под паковым льдом стрелки не рисуем: в атласе их там нет
-          if (sst[i] < -3.2) continue;
-          const lat = F.latitudeAt(gy, gh, cl.equator);
+          if (iceSurface[i] < -3.2) continue;
+          const lat = F.latitudeAt(gy, gh, cl.equator, cl.band);
           // В v1 тепло не доходило до воды, поэтому для старых карт его тут нет.
-          const seaHeat = cl.version === 2 ? cl.heat : 0;
-          const anom = sst[i] - F.seaTempAt(lat, seaHeat);
+          const seaHeat = cl.version >= 2 ? cl.heat : 0;
+          const normal = cl.ocean ? F.surfaceTemperature(cl,i,-1,true) : F.seaTempAt(lat, seaHeat);
+          const anom = sst ? sst[i] - normal : 0;
           const col = anom >= 0 ? c.currentWarm : c.currentCold;
           const alpha = 0.42;
           const px = Math.round((wx - wx0) / stride);
@@ -2001,7 +2043,7 @@
       return { layer, bb: bb || HYDRO_EMPTY };
     }
 
-    renderInto(img, outW, outH, wx0, wy0, stride, screenPx) {
+    renderInto(img, outW, outH, wx0, wy0, stride, screenPx, previewOcean = false) {
       if (outW <= 0 || outH <= 0) return;
       if (!this.sdfHalf) this.rebuildSdfAll();
       const shoreW = Math.max(6, this.palette.shore || 40);
@@ -2009,11 +2051,11 @@
       // Кусок карты (см. WorldDoc) держит только свой прямоугольник, поэтому
       // ему задают смещение — иначе шум, рваный край и текстуры поедут
       // относительно мира и на стыке появится шов.
-      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW, screenPx);
+      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW, screenPx, previewOcean);
     }
 
     /** Цвет по знаковому расстоянию (берётся из кэша поля). */
-    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW, screenPx) {
+    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW, screenPx, previewOcean) {
       const W = this.w;
       const H = this.h;
       const mask = this.mask;
@@ -2094,6 +2136,7 @@
       // Видимость базовых слоёв: суша, вода, реки и болота скрываются
       // независимо. Это только просмотр — маска и гидросеть не меняются.
       const vis = this.visibility || {};
+      const oceanFlow = previewOcean || vis.oceanFlow;
       const showLand = vis.land !== false;
       const showWater = vis.water !== false;
       const showRivers = vis.rivers !== false;
@@ -2133,8 +2176,8 @@
       const hasHydro = !!(showRivers && hydro && hydro.visible !== false &&
         ((hydro.rivers && hydro.rivers.length) || (hydro.lakes && hydro.lakes.length)));
       const hydroData = hasHydro ? this.#buildHydroLayer(outW, outH, wx0, wy0, stride) : null;
-      const curData = vis.currents !== false && this.climate && this.climate.currents
-        ? this.#buildCurrentLayer(outW, outH, wx0, wy0, stride)
+      const curData = showWater && this.climate && (oceanFlow || (vis.currents !== false && (this.climate.currents || this.climate.ocean)))
+        ? this.#buildCurrentLayer(outW, outH, wx0, wy0, stride, screenPx, oceanFlow)
         : null;
       // Болото строится даже если рек на карте нет: это отдельный слой.
       const marshList = showMarshes && hydro && hydro.visible !== false && Array.isArray(hydro.marshes) ? hydro.marshes : null;
@@ -2248,6 +2291,7 @@
           const dw = depth * depth * (3 - 2 * depth);
           const shelf = 1 - dw;
           const shallowW = shelf * shelf;
+          let atlasIce = 0;
           let r = sDeep[0] + (sShallow[0] - sDeep[0]) * shallowW;
           let g = sDeep[1] + (sShallow[1] - sDeep[1]) * shallowW;
           let b = sDeep[2] + (sShallow[2] - sDeep[2]) * shallowW;
@@ -2390,6 +2434,7 @@
                   floe = clamp((fv - thr) / 0.02, 0, 1);
                 }
                 const conc = floe > plate ? floe : plate;
+                if (oceanFlow) atlasIce = conc;
                 if (conc > 0.01) {
                   // Плита однородная по толщине: раньше у кромки был градиент
                   // «тонкого льда» на 25 px, и на юге, где льда много, кромка
@@ -2502,11 +2547,11 @@
                     (temp[cBase + 1] < -3 ? cw10 : 0) +
                     (temp[cBase + climGw] < -3 ? cw01 : 0) +
                     (temp[cBase + climGw + 1] < -3 ? cw11 : 0);
-                  if (cold < 1 || this.paintedBiomeAt(x, y) !== undefined) {
+                  if (cold < 1 || this.generatedBiomes || this.paintedBiomeAt(x, y) !== undefined) {
                     const id = this.atlasBiomeAt(x, y);
                     const color = this._atlasColors[id] || this._customAtlasColors.get(id);
                     if (color) {
-                      const snow = this.paintedBiomeAt(x, y) === undefined ? cold : 0;
+                      const snow = !this.customBiomes.has(id) && this.paintedBiomeAt(x, y) === undefined ? cold : 0;
                       const shade = wShade * (1 - snow);
                       lr0 = lr0 * snow + color[0] * shade;
                       lg0 = lg0 * snow + color[1] * shade;
@@ -2615,7 +2660,7 @@
             if (ox >= cb.x0 && ox < cb.x1 && oy >= cb.y0 && oy < cb.y1) {
               const ca = curData.layer[p + 3];
               if (ca) {
-                const k = ca * INV;
+                const k = ca * INV * (1-atlasIce);
                 r += (curData.layer[p] - r) * k;
                 g += (curData.layer[p + 1] - g) * k;
                 b += (curData.layer[p + 2] - b) * k;

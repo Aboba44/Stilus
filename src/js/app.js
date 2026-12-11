@@ -231,6 +231,7 @@
     // выдвижной ящик инструментов у правой панели и вылет «Река/Озеро»
     toolsOpen: false,
     systemsOpen: false,
+    climateOpen: false,
     waterFlyoutOpen: false,
     landFlyoutOpen: false,
     textureCache: new Map(),
@@ -355,6 +356,7 @@
     // Панель «Климат»: ползунки экватора, тепла и влажности. Открывается
     // кнопкой в шапке, как редактор плит, и занимает правую панель целиком.
     climatePanel: false,
+    climateSection: 'world',
     biomePanel: false,
     // тянут ли линию экватора мышью (только при открытой панели «Климат»)
     equatorDrag: false,
@@ -571,7 +573,7 @@
     const world = state.view.screenToWorld(state.pointer.x, state.pointer.y);
     if (state.climatePanel) updateBiomeTip(world);
     syncDrawMethod();
-    const showBrush = !state.drawPicker && !paintWithArea() && !state.tectonicsOverview && !state.plateEdit && state.pointer.inside && !state.panning && !state.spaceDown &&
+    const showBrush = !state.climatePanel && !state.drawPicker && !paintWithArea() && !state.tectonicsOverview && !state.plateEdit && state.pointer.inside && !state.panning && !state.spaceDown &&
       (state.tool === 'land' || state.tool === 'water' || state.tool === 'lake' ||
         state.tool === 'height' || state.tool === 'river-erase' || ['marsh','country','forest'].includes(state.tool));
     let ghost = null;
@@ -587,6 +589,10 @@
       };
     }
     state.view.draw(state.doc, {
+      previewOcean: state.climatePanel && state.climateSection === 'currents',
+      seasonOverlay: state.climatePanel && !state.biomePanel ? window.AF.SeasonView.overlay : null,
+      seasonPoint: state.climatePanel && !state.biomePanel ? window.AF.SeasonView.point : null,
+      climateInspection: state.climatePanel && !state.biomePanel ? window.AF.SeasonView.inspection : null,
       forestLayer: forestEditor?.drawLayer,
       forestOverlay: forestEditor?.overlay,
       grid: state.grid,
@@ -625,6 +631,7 @@
     });
     el.statusCoords.textContent = `${Math.round(world.x)}, ${Math.round(world.y)}`;
     syncHeightLegend();
+    syncOceanLegend();
 
     // карта доотрисовывается порциями: интерфейс не замирает на большом зуме.
     // во время мазка очередь не трогаем — приоритет у отклика кисти.
@@ -783,6 +790,14 @@
     await new Promise((r) => setTimeout(r, 20));
 
     const doc = new MapDoc(w, h, palette || state.palette);
+    if (!skipWorld && state.layers.climate) {
+      let id = 65536;
+      for (const select of $('start-biome-options').querySelectorAll('select')) {
+        if (!select.value) continue;
+        const biome = readLibraryBiome(select.dataset.libraryId);
+        if (biome) doc.customBiomes.set(id++, { ...biome, generate: select.value });
+      }
+    }
     doc.volcanoImage = cityAssetImage;
     if (skipWorld) {
       doc.world = { seed: null, params: { manual: true, widthKm: state.gen.widthKm }, plates: null, hotspots: null, river: null };
@@ -900,7 +915,7 @@
   }
 
   async function undo() {
-    if (state.generating || !state.undo.length) return;
+    if (state.generating || climateRebuildBusy || !state.undo.length) return;
     const entry = state.undo.pop();
     await applyEntry(entry, true);
     state.redo.push(entry);
@@ -909,7 +924,7 @@
   }
 
   async function redo() {
-    if (state.generating || !state.redo.length) return;
+    if (state.generating || climateRebuildBusy || !state.redo.length) return;
     const entry = state.redo.pop();
     await applyEntry(entry, false);
     state.undo.push(entry);
@@ -920,6 +935,10 @@
   async function applyEntry(entry, reverse) {
     const doc = state.doc;
     if (!doc) return;
+    if (entry.type === 'climate') {
+      restoreClimateSnapshot(reverse ? entry.before : entry.after);
+      return;
+    }
     if (entry.type === 'custom-biome') {
       applyCustomBiome(doc, entry.id, reverse ? entry.before : entry.after);
       return;
@@ -1204,7 +1223,7 @@
           heat: clamp(state.gen.climateHeat, -10, 10),
           wet: clamp(state.gen.climateWet / 100, 0.4, 1.8),
           band: clamp(state.gen.climateBand / 100, 0.4, 2.5),
-          v: 2
+          v: window.AF.Climate.VERSION, seasonVersion: window.AF.Climate.SEASON_VERSION, tilt: 23.5
         };
       }
       // Озёрность — параметр гидросети, а не климата: порог впадины.
@@ -1257,6 +1276,10 @@
     const params = doc && doc.world && doc.world.params;
     const c = params && params.climate;
     return c && typeof c === 'object' ? c : null;
+  }
+
+  function climateSeed(doc) {
+    return doc.climate?.seed ?? doc.world?.seed ?? doc.seed;
   }
 
   // У карт, сохранённых до появления ползунка, остаётся исходный порог впадины.
@@ -1444,21 +1467,21 @@
     button.title = label;
   }
 
-  function resetUnlockedBiomePaint(doc) {
+  function resetUnlockedBiomePaint(doc, recordUndo = true) {
     if (doc.biomePaintLocked !== false || !doc.biomePaint?.size) return;
     finishBiomeStroke();
     const before = new Map(doc.biomePaint);
     doc.biomePaint.clear();
-    pushUndo({ type: 'biome-paint', before, value: undefined });
+    if (recordUndo) pushUndo({ type: 'biome-paint', before, value: undefined });
     setDirty(true);
   }
 
   /** Климат из грубой высоты документа: без рек и без геометрии. */
-  function rebuildClimateNow() {
+  function rebuildClimateNow(recordBiomeUndo = true) {
     const doc = state.doc;
     const cp = worldClimate(doc);
     if (!doc || !cp || !Hydro || !Hydro.buildClimate) return false;
-    const ec = doc.hydro && doc.hydro.elevCoarse;
+    const ec = doc.hydro?.elevCoarse ?? doc.climate?.elevCoarse;
     if (!ec) {
       alert(T('У этой карты нет сохранённой высоты рельефа — климат не из чего пересобрать.'));
       return false;
@@ -1468,7 +1491,7 @@
         mask: doc.mask,
         w: doc.w,
         h: doc.h,
-        seed: doc.seed,
+        seed: climateSeed(doc),
         cell: ec.cell,
         elev: ec.data,
         max: ec.max,
@@ -1476,8 +1499,9 @@
       });
       if (!built) return false;
       doc.setClimate(built.climate);
-      resetUnlockedBiomePaint(doc);
+      resetUnlockedBiomePaint(doc, recordBiomeUndo);
       if (doc.hydro) {
+        if (built.climate.seasons?.snow && doc.hydro.rivers?.length) doc.hydroStale = true;
         doc.hydro.climate = built.climate;
         doc.hydro.elevCoarse = built.elevCoarse;
       }
@@ -1503,6 +1527,79 @@
     return cp;
   }
 
+  // Один жест ползунка — один шаг истории. Поля климата при пересчёте
+  // заменяются целиком: снимок разделяет их массивы, копируя только параметры.
+  let climateEdit = null;
+  let climateRebuildBusy = false;
+
+  function climateSnapshot(withHydro = false) {
+    const doc = state.doc;
+    const snap = {
+      params: { ...worldClimate(doc) },
+      climate: doc.climate ? { ...doc.climate } : null,
+      generatedBiomes: doc.generatedBiomes,
+      biomePaint: doc.biomePaintLocked === false ? new Map(doc.biomePaint) : null,
+      hydroStale: doc.hydroStale
+    };
+    if (withHydro) {
+      const h = doc.hydro;
+      snap.hydro = h ? { ...h, ...cloneHydro(h),
+        elevCoarse: h.elevCoarse ? { ...h.elevCoarse, data: h.elevCoarse.data.slice() } : null } : null;
+    }
+    return snap;
+  }
+
+  function beginClimateEdit(withHydro = false) {
+    if (!climateEdit || climateEdit.doc !== state.doc) {
+      climateEdit = { doc: state.doc, before: climateSnapshot(withHydro), withHydro };
+    }
+  }
+
+  function finishClimateEdit(force = false) {
+    const edit = climateEdit;
+    climateEdit = null;
+    if (!edit || edit.doc !== state.doc) return;
+    const after = climateSnapshot(edit.withHydro);
+    if (!force && sameJson(edit.before.params, after.params) &&
+        sameJson(edit.before.biomePaint ? [...edit.before.biomePaint] : null,
+          after.biomePaint ? [...after.biomePaint] : null)) return;
+    pushUndo({ type: 'climate', before: edit.before, after });
+    setDirty(true);
+    updateMeta();
+  }
+
+  function restoreClimateSnapshot(snap) {
+    const doc = state.doc, params = worldClimate(doc);
+    climateEdit = null;
+    for (const key of Object.keys(params)) delete params[key];
+    Object.assign(params, snap.params);
+    if ('hydro' in snap) {
+      const h = snap.hydro;
+      doc.setHydro(h ? { ...h, ...cloneHydro(h),
+        elevCoarse: h.elevCoarse ? { ...h.elevCoarse, data: h.elevCoarse.data.slice() } : null } : null);
+      state.waterSel = null; state.waterNodeSel = null; state.waterIssues = null;
+      state.waterWidthEdit = null; state.marshEdit = null;
+    }
+    doc.setClimate(snap.climate ? { ...snap.climate } : null);
+    if (snap.generatedBiomes?.length === doc.generatedBiomes?.length && snap.generatedBiomes)
+      doc.generatedBiomes = snap.generatedBiomes;
+    if (doc.hydro) doc.hydro.climate = doc.climate;
+    if (snap.biomePaint) doc.biomePaint = new Map(snap.biomePaint);
+    doc.hydroStale = snap.hydroStale;
+    state.view.resetTiles(); state.view.clearScratch();
+    syncClimatePanel(); syncWaterPanel(); syncMarshPanel();
+    updateHint(); drawScene();
+  }
+
+  function applyClimateSliders() {
+    beginClimateEdit();
+    if (readClimateSliders() && rebuildClimateNow(false)) finishClimateEdit();
+    else {
+      const before = climateEdit.before;
+      restoreClimateSnapshot(before);
+    }
+  }
+
   function updateBiomeTip(world) {
     const tip = el.biomeTip;
     const doc = state.doc;
@@ -1516,7 +1613,20 @@
     const water = doc.mask[Math.floor(world.y) * doc.w + Math.floor(world.x)] < 128;
     const biome = water ? -1 : doc.atlasBiomeAt(world.x, world.y);
     const label = water ? 'Вода' : biome >= 0 ? cl.biomeLabels[biome] : 'Биом не определён';
-    const name = doc.customBiomes.get(biome)?.name ?? T(label);
+    let name = doc.customBiomes.get(biome)?.name ?? T(label);
+    if (!state.biomePanel) name = window.AF.SeasonView.tip(world.x, world.y) || name;
+    const selected = state.biomePanel && !water && doc.customBiomes.get(Number($('biome-choice').value));
+    if (selected?.conditions && Object.keys(selected.conditions).length && $('biome-form').hidden &&
+        !state.drawPicker && $('biome-mode').value === 'paint') {
+      const i = Math.floor(world.y / cl.cell) * cl.gw + Math.floor(world.x / cl.cell);
+      const miss = cl.land[i] && doc.biomeMismatch(selected, i);
+      const status = !cl.land[i] ? 'Нет данных об условиях' : miss?.unavailable ?
+        T(miss.key === 'minSoil' && cl.seasons ? 'Для проверки обновите модель климата' : 'Для проверки включите сезонность') : miss
+        ? T(ENV_FIELDS[miss.key][0]) + ': ' + Math.round(miss.value) + ' ' + T(ENV_FIELDS[miss.key][1]) +
+          ', нужно ' + (miss.low ? 'от ' : 'до ') + miss.bound
+        : 'Условия подходят';
+      name += ' · ' + selected.name + ' — ' + status;
+    }
     if (tip.textContent !== name) tip.textContent = name;
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(x + 14, el.canvas.clientWidth - tip.offsetWidth)) + 'px';
@@ -1532,14 +1642,24 @@
     const doc = state.doc;
     const cp = worldClimate(doc);
     const has = !!cp;
-    if (el.climateToggle) {
-      el.climateToggle.disabled = !has;
-      el.climateToggle.title = has ? T('Климат: экватор, тепло, влажность') : T('У этой карты климата нет');
+    const available = has && !state.chunkProject;
+    el.climateMenuToggle.disabled = !available;
+    if (!available && state.climateOpen) setToolsOpen(null);
+    for (const button of el.climateDrawer.querySelectorAll('[data-climate-section]')) {
+      const selected = available && state.climatePanel && button.dataset.climateSection === state.climateSection;
+      button.disabled = !available;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
     }
-    if (el.biomeTool) el.biomeTool.disabled = !has;
+    const parameters = state.climateSection === 'world';
+    $('climate-heading').dataset.i18n = climateSectionName();
+    $('climate-heading').textContent = T(climateSectionName());
+    $('climate-parameters').hidden = $('climate-parameter-note').hidden = !parameters;
+    $('climate-maps').hidden = parameters;
     if (has && state.climatePanel) syncBiomeLock();
     if (!el.climateBlock) return;
     el.climateBlock.hidden = !(has && state.climatePanel && !state.biomePanel);
+    window.AF.SeasonView.sync(has && state.climatePanel ? doc : null, state.climateSection);
     if (has && state.climatePanel) syncBiomeChoices();
     if (!has) return;
     const eq = Math.round(clamp(cp.equator == null ? 0.5 : Number(cp.equator), 0.15, 0.85) * 100);
@@ -1564,7 +1684,12 @@
     }
   }
 
-  function openClimatePanel(biomes = false) {
+  function climateSectionName() {
+    return el.climateDrawer.querySelector('[data-climate-section="' + state.climateSection + '"] span').dataset.i18n;
+  }
+
+  function openClimatePanel(section = 'world') {
+    const biomes = section === 'biomes';
     if (state.chunkProject) {
       alert(T('В проекте-чанках климат пока не правится: бета — только просмотр.'));
       return;
@@ -1580,25 +1705,25 @@
     if (state.tectonicsOverview) closeTectonicsOverview();
     state.climatePanel = true;
     state.biomePanel = biomes;
+    state.climateSection = section;
+    if (state.climateOpen) {
+      setToolsOpen(null);
+      el.climateMenuToggle.focus();
+    }
     // Экватор — диагностическая линия, по умолчанию выключена. Пока открыта
     // панель климата, она нужна: по ней тянут мышью.
-    if (state.visibility.equator !== true) {
+    if (section === 'world' && state.visibility.equator !== true) {
       state.visibility.equator = true;
       if (state.doc) state.doc.setVisibility(state.visibility);
       if (state.view) state.view.resetTiles();
       drawScene();
       markViewCustom();
     }
-    if (el.climateToggle) {
-      el.climateToggle.classList.toggle('active', !biomes);
-      el.climateToggle.setAttribute('aria-pressed', String(!biomes));
-    }
-    if (el.biomeTool) {
-      el.biomeTool.classList.toggle('active', biomes);
-      el.biomeTool.setAttribute('aria-pressed', String(biomes));
-    }
     syncPanelModes();
     syncClimatePanel();
+    syncDrawMethod();
+    updateHint();
+    drawScene();
   }
 
   function closeClimatePanel() {
@@ -1607,16 +1732,11 @@
     finishBiomeStroke();
     state.climatePanel = false;
     state.biomePanel = false;
-    if (el.climateToggle) {
-      el.climateToggle.classList.remove('active');
-      el.climateToggle.setAttribute('aria-pressed', 'false');
-    }
-    if (el.biomeTool) {
-      el.biomeTool.classList.remove('active');
-      el.biomeTool.setAttribute('aria-pressed', 'false');
-    }
     syncPanelModes();
     syncClimatePanel();
+    syncDrawMethod();
+    updateHint();
+    drawScene();
   }
 
   let biomeStroke = null;
@@ -1737,10 +1857,95 @@
     drawScene();
   }
 
+  const ENV_FIELDS = {
+    temp: ['Среднегодовая температура', '°C'], precip: ['Годовые осадки', 'мм/год'], alt: ['Высота', 'м'],
+    coldTemp: ['Самый холодный месяц', '°C'], warmTemp: ['Самый тёплый месяц', '°C'],
+    warmRain: ['Осадки тёплого полугодия', 'мм'], coldRain: ['Осадки холодного полугодия', 'мм'],
+    minSoil: ['Влажность почвы в самый сухой месяц', '%']
+  };
+  const LIBRARY_PREFIX = 'stilus.biome.';
+
+  function readLibraryBiome(key) {
+    try {
+      const item = JSON.parse(localStorage.getItem(LIBRARY_PREFIX + key));
+      return item?.libraryId === key && typeof item.name === 'string' && /^#[0-9a-f]{6}$/i.test(item.color) ? item : null;
+    } catch { return null; }
+  }
+
+  function renderStartBiomes() {
+    const list = $('start-biome-options');
+    list.replaceChildren();
+    for (const key of Object.keys(localStorage).filter(k => k.startsWith(LIBRARY_PREFIX)).sort()) {
+      const item = readLibraryBiome(key.slice(LIBRARY_PREFIX.length));
+      if (!item) continue;
+      const label = document.createElement('label'), select = document.createElement('select');
+      select.dataset.libraryId = item.libraryId;
+      select.add(new Option('Не подключать', ''));
+      select.add(new Option('Пятнами', 'patches'));
+      select.add(new Option('Вся подходящая территория', 'all'));
+      label.append(item.name + ' ', select);
+      list.append(label);
+    }
+    $('start-biome-library').hidden = !list.children.length;
+  }
+
   function bindClimatePanel() {
     if (!el.climateBlock) return;
+    window.AF.SeasonView.bind(() => { updateHint(); drawScene(); }, (x,y) => {
+      if (state.visibility.rivers === false) return null;
+      const hit = nearestRiverHit(state.doc,[x,y],Math.max(2,5/state.view.zoom));
+      return hit && state.doc.hydro.rivers.find(r => r.id === hit.id);
+    });
+    $('atlas-inspect').onclick = () => {
+      openClimatePanel('currents');
+      if (!window.AF.SeasonView.inspection) $('climate-inspect').click();
+    };
+    function setSeasonTilt(tilt) {
+      const doc = state.doc, cl = doc?.climate, cp = worldClimate(doc);
+      if (!cl || !cp || !Number.isFinite(tilt) || cl.seasons?.tilt === tilt) return;
+      beginClimateEdit();
+      cp.seasonVersion = cl.seasons?.version ?? window.AF.Climate.SEASON_VERSION;
+      cp.tilt = tilt;
+      doc.setClimate(window.AF.Climate.withSeasonTilt(cl, tilt, cp.seasonVersion));
+      if (doc.climate.seasons.snow && doc.hydro?.rivers?.length) doc.hydroStale = true;
+      if (doc.hydro) doc.hydro.climate = doc.climate;
+      resetUnlockedBiomePaint(doc, false);
+      finishClimateEdit();
+      state.view.resetTiles();
+      syncClimatePanel();
+      drawScene();
+    }
+    $('season-enable').onclick = () => setSeasonTilt(23.5);
+    $('climate-upgrade').onclick = () => {
+      const cp = worldClimate(state.doc);
+      if (!cp || climateRebuildBusy) return;
+      beginClimateEdit();
+      cp.v = window.AF.Climate.VERSION;
+      if (state.doc.climate.seasons) cp.seasonVersion = window.AF.Climate.SEASON_VERSION;
+      if (rebuildClimateNow(false)) finishClimateEdit();
+      else restoreClimateSnapshot(climateEdit.before);
+    };
+    $('season-tilt').onchange = e => {
+      if (e.target.value !== '' && e.target.reportValidity()) setSeasonTilt(e.target.valueAsNumber);
+    };
     const choice = $('biome-choice');
     const form = $('biome-form');
+    for (const [key, [label, unit]] of Object.entries(ENV_FIELDS)) {
+      const row = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = T(label) + ' (' + T(unit) + ')';
+      row.append(legend);
+      for (const end of ['min', 'max']) {
+        const field = document.createElement('label'), input = document.createElement('input');
+        input.id = 'biome-' + key + '-' + end;
+        input.type = 'number'; input.step = 'any';
+        if (['precip','coldRain','warmRain'].includes(key)) input.min = '0';
+        if (key === 'minSoil') { input.min = '0'; input.max = '100'; }
+        field.append(end === 'min' ? 'От' : 'До', input);
+        row.append(field);
+      }
+      $('biome-ranges').append(row);
+    }
     choice.onchange = () => {
       $('biome-mode').value = 'paint';
       syncBiomeRestore();
@@ -1749,6 +1954,7 @@
         button.setAttribute('aria-pressed', String(button.dataset.biomeId === choice.value));
       }
       form.hidden = true;
+      updateHint();
     };
     function editBiome(create) {
       const id = Number(choice.value);
@@ -1758,6 +1964,12 @@
       $('biome-color').value = source?.color ?? ('#' + state.doc.biomeTints()[id]
         .map(v => v.toString(16).padStart(2, '0')).join(''));
       $('biome-description').value = source?.description ?? '';
+      $('biome-library-save').checked = false;
+      for (const key of Object.keys(ENV_FIELDS)) for (const end of ['min', 'max']) {
+        const field = $('biome-' + key + '-' + end);
+        field.setCustomValidity('');
+        field.value = source?.conditions?.[key]?.[end] ?? '';
+      }
       form.hidden = false;
       $('biome-name').focus();
     }
@@ -1779,14 +1991,30 @@
         while (doc.customBiomes.has(id)) id++;
       }
       const before = doc.customBiomes.get(id);
-      const after = { name, color: $('biome-color').value, description: $('biome-description').value.trim() };
+      const conditions = {};
+      for (const key of Object.keys(ENV_FIELDS)) {
+        const min = $('biome-' + key + '-min'), max = $('biome-' + key + '-max');
+        max.setCustomValidity(min.value && max.value && min.valueAsNumber > max.valueAsNumber ? 'Верхняя граница ниже нижней' : '');
+        for (const field of [min, max]) if (!field.validity.valid) {
+          field.closest('details').open = true; field.reportValidity(); return;
+        }
+        if (min.value || max.value) conditions[key] = { min: min.value ? min.valueAsNumber : null, max: max.value ? max.valueAsNumber : null };
+      }
+      const after = { ...before, name, color: $('biome-color').value, description: $('biome-description').value.trim(), conditions };
+      if ($('biome-library-save').checked) {
+        after.libraryId ||= crypto.randomUUID();
+        try {
+          const { generate, ...definition } = after;
+          localStorage.setItem(LIBRARY_PREFIX + after.libraryId, JSON.stringify(definition));
+        } catch { alert('Не удалось сохранить биом в личной библиотеке.'); return; }
+      }
       applyCustomBiome(doc, id, after);
       $('biome-mode').value = 'paint';
       pushUndo({ type: 'custom-biome', id, before, after });
       setDirty(true);
       updateMeta();
     };
-    $('biome-diameter').oninput = e => { $('biome-size').textContent = e.target.value + ' пикс.'; drawScene(); };
+    $('biome-diameter').oninput = e => { $('biome-size').textContent = e.target.value + ' px'; drawScene(); };
     $('biome-restore').onclick = () => {
       finishBiomeStroke(); cancelAreaDraw(); state.drawPicker = false;
       $('biome-mode').value = $('biome-mode').value === 'restore' ? 'paint' : 'restore';
@@ -1794,13 +2022,11 @@
     };
     // Тяжёлое изменение (экватор, тепло, влажность) — по отпусканию ползунка:
     // пересборка климата стоит 0.1–0.4 с, на каждый пиксель драга это много.
-    const heavy = () => {
-      if (!readClimateSliders()) return;
-      if (rebuildClimateNow()) setDirty(true);
-    };
+    const heavy = () => applyClimateSliders();
     for (const input of [el.climateEquator, el.climateBand, el.climateHeat, el.climateWet]) {
       if (!input) continue;
       input.addEventListener('input', () => {
+        beginClimateEdit();
         readClimateSliders();
         syncClimatePanel();
       });
@@ -1809,29 +2035,44 @@
     if (el.climateStrength) {
       // Сила цвета — только вид: пересобираются цвета биомов, а не климат.
       el.climateStrength.addEventListener('input', () => {
+        beginClimateEdit();
         const cp = readClimateSliders();
         const doc = state.doc;
         if (!cp || !doc || !doc.climate) return;
-        syncClimatePanel();
         doc.climate.strength = cp.strength;
         doc.setClimate(doc.climate);
+        syncClimatePanel();
         if (state.view) state.view.resetTiles();
         drawScene();
         setDirty(true);
       });
+      el.climateStrength.addEventListener('change', () => finishClimateEdit());
     }
     if (el.climateApply) {
-      el.climateApply.addEventListener('click', () => {
-        if (!readClimateSliders()) return;
-        rebuildClimateNow();
-        rebuildHydro();
+      el.climateApply.addEventListener('click', async () => {
+        if (climateRebuildBusy) return;
+        finishClimateEdit();
+        beginClimateEdit(true);
+        climateRebuildBusy = true;
+        try {
+          if (!readClimateSliders() || !rebuildClimateNow(false)) {
+            restoreClimateSnapshot(climateEdit.before);
+            return;
+          }
+          await rebuildHydro(state.doc.climate);
+          syncClimatePanel();
+          finishClimateEdit(true);
+        } finally {
+          climateEdit = null;
+          climateRebuildBusy = false;
+        }
       });
     }
     if (el.climateClose) el.climateClose.addEventListener('click', () => closeClimatePanel());
     $('biome-close').addEventListener('click', () => closeClimatePanel());
   }
 
-  async function rebuildHydro() {
+  async function rebuildHydro(runoffClimate = null) {
     if (state.chunkProject) {
       alert(T('В проекте-чанках реки пока не пересчитываются: бета — только просмотр.'));
       return;
@@ -1854,6 +2095,9 @@
         h: doc.h,
         seed: terrainSeed(doc),
         rivers: density,
+        climateSeed: climateSeed(doc),
+        cell: runoffClimate?.cell,
+        runoffClimate,
         widthKm: worldWidthKm(doc),
         tectonics: worldTectonics(doc),
         tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
@@ -2015,6 +2259,8 @@
   function markHydroStale() {
     const doc = state.doc;
     if (!doc) return;
+    window.AF.OceanFlow.invalidate(doc);
+    if (state.visibility.oceanFlow) state.view?.resetTiles();
     doc._terrain = null;
     if (!doc.hydro || doc.hydroStale) return;
     doc.hydroStale = true;
@@ -4731,10 +4977,10 @@
     if (!ec || !ec.data || !doc.world) return false;
     const params = doc.world.params && doc.world.params.climate;
     const out = Hydro.buildClimate({
-      mask: (doc.hydro && doc.hydro.carvedMask) || doc.mask,
+      mask: doc.mask,
       w: doc.w,
       h: doc.h,
-      seed: doc.seed,
+      seed: climateSeed(doc),
       cell: ec.cell,
       elev: ec.data,
       max: ec.max,
@@ -4742,7 +4988,9 @@
     });
     if (!out || !out.climate) return false;
     doc.hydro.elevCoarse = out.elevCoarse || ec;
+    doc.hydro.climate = out.climate;
     doc.setClimate(out.climate);
+    if (out.climate.seasons?.snow && doc.hydro.rivers?.length) doc.hydroStale = true;
     if (resetBiomes) resetUnlockedBiomePaint(doc);
     state.heightStale = false;
     if (state.view) {
@@ -4891,7 +5139,8 @@
     if (note) note.textContent = vectorBrush && state.tool === 'country'
       ? T('Кисть добавляет территорию выбранной стране. Для отдельной страны нажмите «Новая страна».')
       : T('Обведите территорию и отпустите кнопку мыши.');
-    if (el.statusTool) el.statusTool.textContent = areaTool() === 'biome' ? T('Биомы') : paintWithArea()
+    if (el.statusTool) el.statusTool.textContent = state.climatePanel && !state.biomePanel ? T(climateSectionName())
+      : areaTool() === 'biome' ? T('Биомы') : paintWithArea()
       ? T(state.tool === 'land' ? 'Суша' : state.tool === 'water' ? 'Вода' : TOOL_NAMES[state.tool])
       : T(TOOL_NAMES[state.tool] || state.tool);
   }
@@ -5338,6 +5587,21 @@
 
   function onPointerDown(e) {
     trackPointer(e);
+    if (state.climatePanel && !state.biomePanel && e.button === 0 && !state.spaceDown) {
+      const world = worldFromEvent(e);
+      if (window.AF.SeasonView.select(world.x, world.y)) drawScene();
+      else if (state.climateSection === 'world' && state.doc?.climate) {
+        const eq = state.doc.equatorAt();
+        const tolerance = 10 / Math.max(0.05, state.view.zoom);
+        if (eq != null && state.doc.visibility?.equator !== false && Math.abs(world.y - eq * state.doc.h) <= tolerance) {
+          beginClimateEdit();
+          state.equatorDrag = true;
+          try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+        }
+      }
+      e.preventDefault();
+      return;
+    }
     if (state.areaDraw) { e.preventDefault(); return; }
     if (state.drawPicker && canPickDrawingSample() && e.button === 0 && !state.spaceDown && !state.panning) {
       pickDrawingSample(worldFromEvent(e)); e.preventDefault(); return;
@@ -5424,22 +5688,6 @@
       }
       e.preventDefault();
       return;
-    }
-
-    // Экватор правится прямо на карте, пока открыта панель «Климат»:
-    // тянем пунктир вверх/вниз, климат пересобирается по отпусканию.
-    if (state.climatePanel && state.doc && state.doc.climate) {
-      const eq = state.doc.equatorAt();
-      const visEq = !state.doc.visibility || state.doc.visibility.equator !== false;
-      if (eq != null && visEq) {
-        const tol = 10 / Math.max(0.05, state.view.zoom);
-        if (Math.abs(world.y - eq * state.doc.h) <= tol) {
-          state.equatorDrag = true;
-          try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
-          e.preventDefault();
-          return;
-        }
-      }
     }
 
     if (canChooseDrawMethod() && !state.climatePanel &&
@@ -5956,8 +6204,7 @@
     }
     if (state.equatorDrag) {
       state.equatorDrag = false;
-      readClimateSliders();
-      if (rebuildClimateNow()) setDirty(true);
+      applyClimateSliders();
       updateHint();
       drawScene();
       return;
@@ -9675,6 +9922,7 @@
     const simple = state.ui.mode === 'simple';
     document.body.classList.toggle('simple-mode', simple);
     if (!simple) return;
+    if (state.climateOpen) setToolsOpen(null);
     // если человек был в «продвинутом» редакторе — выходим в обычную кисть
     if (state.plateEdit) closePlateEditor();
     if (state.climatePanel) closeClimatePanel();
@@ -9839,7 +10087,7 @@
     const pct = (v) => String(Math.round(Number(v) * 100));
     if (el.brushSize) {
       el.brushSize.value = String(state.brush.size);
-      if (el.sizeVal) el.sizeVal.textContent = String(state.brush.size);
+      if (el.sizeVal) el.sizeVal.textContent = String(state.brush.size) + ' px';
       el.brushStrength.value = pct(state.brush.strength);
       if (el.strengthVal) el.strengthVal.textContent = pct(state.brush.strength) + '%';
       el.brushSoft.value = pct(state.brush.soft);
@@ -9847,7 +10095,7 @@
     }
     if (el.lakeSize) {
       el.lakeSize.value = String(state.lakeBrush.size);
-      el.lakeSizeVal.textContent = String(state.lakeBrush.size);
+      el.lakeSizeVal.textContent = String(state.lakeBrush.size) + ' px';
       el.lakeRough.value = pct(state.lakeBrush.rough);
       el.lakeRoughVal.textContent = pct(state.lakeBrush.rough) + '%';
       el.lakeDetail.value = String(state.lakeBrush.detail);
@@ -9859,7 +10107,7 @@
     }
     if (el.heightSize) {
       el.heightSize.value = String(state.heightBrush.size);
-      el.heightSizeVal.textContent = String(state.heightBrush.size);
+      el.heightSizeVal.textContent = String(state.heightBrush.size) + ' px';
       el.heightStrength.value = pct(state.heightBrush.strength);
       el.heightStrengthVal.textContent = pct(state.heightBrush.strength) + '%';
       el.heightSoft.value = pct(state.heightBrush.soft);
@@ -10533,7 +10781,7 @@
       const disabled = opts.disabled ? ' disabled' : '';
       rows.push(
         `<button type="button" class="${cls.join(' ')}" data-vis-kind="${kind}" ` +
-        `data-vis-key="${escapeHtml(key)}"${disabled}>` +
+        `data-vis-key="${escapeHtml(key)}"${opts.hint ? ' title="' + escapeHtml(opts.hint) + '"' : ''}${disabled}>` +
         `<span class="vis-eye">${on ? VIS_EYE : VIS_EYE_OFF}</span>` +
         `<span class="vis-name">${escapeHtml(label)}</span>${count}</button>`
       );
@@ -10556,6 +10804,8 @@
     push('base', 'relief', T('Отмывка рельефа'), hasClimate && v.relief === true, { disabled: !hasClimate });
     // Течения — тоже вид: стрелки по воде из полей климата.
     push('base', 'currents', T('Течения'), hasClimate && v.currents !== false, { disabled: !hasClimate });
+    push('base', 'oceanFlow', T('Атлас течений'), hasClimate && v.oceanFlow === true,
+      { disabled: !hasClimate, hint: T('Стрелки показывают направление, цвет — отклонение от годовой широтной нормы.') });
     // Лёд — тоже вид: паковый лёд у полюсов и лёд на озёрах/реках.
     push('base', 'ice', T('Лёд'), hasClimate && v.ice !== false, { disabled: !hasClimate });
     // Экватор — подсказка редактора мира (пунктир на карте).
@@ -10606,6 +10856,20 @@
   // положение на шкале — доля суши ниже (см. `MapDoc.heightRamp`), поэтому
   // метры на делениях неравномерные: так и должно быть.
   let heightLegendKey = '';
+  let oceanLegendColors = null;
+  function syncOceanLegend() {
+    const box = el.oceanLegend, doc = state.doc;
+    if (!box) return;
+    box.hidden = !doc?.climate || !(state.visibility.oceanFlow || (state.climatePanel && state.climateSection === 'currents')) || state.visibility.water === false;
+    if (box.hidden) return;
+    $('atlas-inspect').hidden = !!state.chunkProject;
+    if (oceanLegendColors !== doc.colors) {
+      oceanLegendColors = doc.colors;
+      const inks = window.AF.OceanAtlas.colors(doc.colors);
+      for (const key of ['cold','neutral','warm']) box.style.setProperty('--ocean-'+key,'rgb('+inks[key].join(',')+')');
+    }
+    el.oceanUnknown.hidden = !window.AF.OceanAtlas.hasUnratedWater(doc);
+  }
   function syncHeightLegend() {
     if (!el.heightLegend) return;
     const doc = state.doc;
@@ -10639,6 +10903,8 @@
     const v = state.visibility;
     if (kind === 'base' && Object.prototype.hasOwnProperty.call(v, key)) {
       v[key] = !v[key];
+      if (key === 'oceanFlow' && v[key]) v.currents = false;
+      if (key === 'currents' && v[key]) v.oceanFlow = false;
       applyBaseVisibility();
     } else if (kind === 'mountains') {
       toggleMountains();
@@ -10662,6 +10928,7 @@
 
   function showAllVisibility() {
     for (const key of Object.keys(state.visibility)) state.visibility[key] = true;
+    state.visibility.currents = false;
     state.hiddenGroups = [];
     if (state.doc) {
       state.doc.setVisibility(state.visibility);
@@ -11310,7 +11577,7 @@
     height: 'Высота',
     marsh: 'Болото',
     country: 'Страны',
-    lasso: 'Лассо',
+    lasso: 'Выделение области',
     stamp: 'Символ',
     text: 'Надпись',
     ruler: 'Линейка',
@@ -11345,6 +11612,11 @@
       hint = T('Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит');
     } else if (state.tectonicsOverview) {
       hint = T('Обзор тектоники');
+    } else if (state.climatePanel && !state.biomePanel) {
+      hint = window.AF.SeasonView.inspection ? T('Выберите точку в море или на суше.') :
+        window.AF.SeasonView.overlay ? T('Нажмите на карту, чтобы посмотреть год в этой точке.') :
+        state.climateSection !== 'world' ? T('Выберите вид карты или нажмите «Что здесь?».') :
+        T('Климат: параметры справа · тяните экватор на карте · Ctrl+Z — отмена');
     } else if (state.showPlates && plates && plates.length) {
       hint = T('Плиты: {n} · оранжевая — континентальная · синяя — океаническая · красная — горячая точка', { n: plates.length });
     } else if (state.drawPicker && canPickDrawingSample()) {
@@ -11354,7 +11626,9 @@
     } else if (paintWithArea()) {
       hint = T('Обведите область · отпустите — залить · Esc — отмена');
     } else if (areaTool() === 'biome') {
-      hint = T('ЛКМ — рисовать биом · диаметр справа');
+      hint = $('biome-mode').value === 'restore'
+        ? T('ЛКМ — вернуть биом по климату · размер справа')
+        : T('ЛКМ — рисовать биом · размер справа');
     } else if (canChooseDrawMethod() && ['marsh','country','forest'].includes(areaTool())) {
       hint = T('Зажмите ЛКМ и рисуйте кистью · [ ] — размер · Esc — отмена');
     } else if (state.tool === 'lasso') {
@@ -11461,6 +11735,8 @@
     pan: []
   };
 
+  let panelContext = null;
+
   function syncPanelModes() {
     // В редакторе плит правая панель показывает только плиты: иначе
     // кисти, вода и символы отвлекают от того, что сейчас меняется.
@@ -11469,8 +11745,8 @@
       : (state.climatePanel ? [state.biomePanel ? 'biome' : 'climate'] : (PANEL_BY_TOOL[state.tool] || [])));
     if (paintWithArea() || state.drawPicker) { keys.delete('brush'); keys.delete('lakeBrush'); }
     else if (canChooseDrawMethod() && ['marsh','country','forest'].includes(areaTool())) keys.add('brush');
-    if (!state.plateEdit && state.tool === 'select') {
-      if (state.citySel && !state.climatePanel) keys.add('citySelection');
+    if (!state.plateEdit && !state.climatePanel && state.tool === 'select') {
+      if (state.citySel) keys.add('citySelection');
       if (state.waterSel) keys.add(state.waterSel.kind === 'marsh' ? 'marsh' : 'water');
       if (state.countrySel) keys.add('country');
       if (state.labelSel) keys.add('labels');
@@ -11479,12 +11755,18 @@
       const block = document.getElementById(PANEL_BLOCKS[key]);
       if (block) block.hidden = !keys.has(key);
     }
+    const context = state.plateEdit ? 'plate-editor' : state.tectonicsOverview ? 'tectonics'
+      : state.climatePanel ? state.climateSection : state.tool;
+    if (context !== panelContext) {
+      document.querySelector('.panel').scrollTop = 0;
+      panelContext = context;
+    }
   }
 
   function positionToolsDrawer() {
-    if (!state.toolsOpen && !state.systemsOpen) return;
-    const drawer = state.systemsOpen ? el.systemsDrawer : el.toolsDrawer;
-    const toggle = state.systemsOpen ? el.systemsToggle : el.toolsToggle;
+    if (!state.toolsOpen && !state.systemsOpen && !state.climateOpen) return;
+    const drawer = state.climateOpen ? el.climateDrawer : state.systemsOpen ? el.systemsDrawer : el.toolsDrawer;
+    const toggle = state.climateOpen ? el.climateMenuToggle : state.systemsOpen ? el.systemsToggle : el.toolsToggle;
     const workspace = drawer.parentElement;
     const bounds = workspace.getBoundingClientRect();
     const scale = bounds.width / workspace.offsetWidth || 1;
@@ -11503,10 +11785,12 @@
   function setToolsOpen(panel) {
     state.toolsOpen = panel === 'map';
     state.systemsOpen = panel === 'systems';
+    state.climateOpen = panel === 'climate';
     el.side.classList.toggle('tools-open', state.toolsOpen);
     for (const [toggle, drawer, open] of [
       [el.toolsToggle, el.toolsDrawer, state.toolsOpen],
-      [el.systemsToggle, el.systemsDrawer, state.systemsOpen]
+      [el.systemsToggle, el.systemsDrawer, state.systemsOpen],
+      [el.climateMenuToggle, el.climateDrawer, state.climateOpen]
     ]) {
       drawer.classList.toggle('open', open);
       drawer.inert = !open;
@@ -11680,9 +11964,13 @@
    * клетку. Климат от неё детерминирован, поэтому поля в `.wmap` не пишутся.
    */
   async function terrainCoarsePayload(doc) {
-    const ec = doc && doc.hydro && doc.hydro.elevCoarse;
+    const ec = doc.hydro?.elevCoarse ?? doc.climate?.elevCoarse;
     if (!ec || !ec.data || !ec.data.length) return null;
     return {
+      climateLand: !doc.climate?.ocean && (doc.climate?.seasons || doc.climate?.version >= 4)
+        ? await window.api.deflate(doc.climate.land) : undefined,
+      oceanLinks: doc.climate?.ocean ? await window.api.deflate(doc.climate.ocean.links) : undefined,
+      climateSeed: doc.climate?.seed,
       cell: ec.cell,
       max: ec.max,
       w: ec.gw,
@@ -11716,6 +12004,7 @@
       biomePaint: doc.biomePaint?.size ? Array.from(doc.biomePaint) : undefined,
       biomePaintLocked: doc.biomePaintLocked !== false,
       customBiomes: doc.customBiomes?.size ? Array.from(doc.customBiomes) : undefined,
+      generatedBiomeGrid: doc.generatedBiomes ? await window.api.deflate(new Uint8Array(doc.generatedBiomes.buffer)) : undefined,
       world: doc.world
         ? {
             seed: doc.world.seed,
@@ -12124,7 +12413,8 @@
         rivers: Math.max(0.1, doc.world?.params?.rivers || state.gen.rivers / 100),
         climate: worldClimate(doc) || {
           equator: state.gen.climateEq / 100, heat: state.gen.climateHeat,
-          wet: state.gen.climateWet / 100, band: state.gen.climateBand / 100, v: 2
+          wet: state.gen.climateWet / 100, band: state.gen.climateBand / 100,
+          v: window.AF.Climate.VERSION, seasonVersion: window.AF.Climate.SEASON_VERSION, tilt: 23.5
         },
         widthKm: worldWidthKm(doc),
         lakes: doc.world?.params?.lakes ?? state.gen.lakes
@@ -12329,23 +12619,30 @@
     if (!tc || !cp || !window.AF.Climate || !doc.levelMask) return null;
     const w = doc.w;
     const h = doc.h;
-    let L = 1;
-    while (Math.ceil(w / L) * Math.ceil(h / L) > 4e6) L *= 2;
-    const level = Math.round(Math.log2(L));
-    if (level >= doc.levels) return null;
-    const lm = doc.levelMask(level);
     const cell = Number(tc.cell) || 0;
     const gw = Number(tc.w) || 0;
     const gh = Number(tc.h) || 0;
     if (!cell || !gw || !gh) return null;
-    const land = new Uint8Array(gw * gh);
-    for (let gy = 0; gy < gh; gy++) {
-      const wy = Math.min(h - 1, Math.floor(gy * cell + cell * 0.5));
-      const ly = Math.min(lm.h - 1, Math.floor(wy / L));
-      for (let gx = 0; gx < gw; gx++) {
-        const wx = Math.min(w - 1, Math.floor(gx * cell + cell * 0.5));
-        const lx = Math.min(lm.w - 1, Math.floor(wx / L));
-        land[gy * gw + gx] = lm.data[ly * lm.w + lx] >= 128 ? 1 : 0;
+    const oceanLinks = Number(cp.v) >= 4 && tc.oceanLinks ? new Uint8Array(await window.api.inflate(tc.oceanLinks)) : null;
+    const oceanLand = window.AF.OceanFlow.landFromLinks(oceanLinks,gw,gh);
+    let land = oceanLand, raster = null;
+    if (!land && Number(cp.v) >= 4 && tc.climateLand) {
+      const savedLand = new Uint8Array(await window.api.inflate(tc.climateLand));
+      if (savedLand.length === gw * gh) land = savedLand;
+    }
+    if (!land) {
+      let scale = 1;
+      while (Math.ceil(w / scale) * Math.ceil(h / scale) > 4e6) scale *= 2;
+      const level = Math.log2(scale);
+      if (level >= doc.levels) return null;
+      raster = { ...doc.levelMask(level), worldW: w, worldH: h, scale };
+      land = new Uint8Array(gw * gh);
+      for (let gy = 0; gy < gh; gy++) {
+        const ly = Math.floor(Math.min(h - 1, (gy + 0.5) * cell) / scale);
+        for (let gx = 0; gx < gw; gx++) {
+          const lx = Math.floor(Math.min(w - 1, (gx + 0.5) * cell) / scale);
+          land[gy * gw + gx] = raster.data[ly * raster.w + lx] >= 128 ? 1 : 0;
+        }
       }
     }
     const src = await window.api.inflate(tc.elev);
@@ -12359,8 +12656,10 @@
       gw,
       gh,
       land,
+      raster,
+      oceanLinks: oceanLand ? oceanLinks : null,
       elev,
-      seed: doc.world.seed | 0,
+      seed: Number.isInteger(tc.climateSeed) ? tc.climateSeed : doc.world.seed,
       params: cp
     });
     if (!climate) return null;
@@ -12571,7 +12870,9 @@
             if (Number.isSafeInteger(id) && id >= 65536 && typeof biome?.name === 'string' &&
                 biome.name.trim() && /^#[0-9a-f]{6}$/i.test(biome.color)) {
               doc.customBiomes.set(id, { name: biome.name, color: biome.color,
-                description: typeof biome.description === 'string' ? biome.description : '' });
+                description: typeof biome.description === 'string' ? biome.description : '',
+                conditions: biome.conditions ?? {}, libraryId: typeof biome.libraryId === 'string' ? biome.libraryId : undefined,
+                generate: ['all','patches'].includes(biome.generate) ? biome.generate : undefined });
             }
           }
           if (Array.isArray(data.biomePaint)) {
@@ -12645,11 +12946,15 @@
           } else if (tc && cp && Hydro && Hydro.buildClimate) {
             try {
               const elev = await window.api.inflate(tc.elev);
+              const climateLand = tc.climateLand
+                ? new Uint8Array(await window.api.inflate(tc.climateLand)) : null;
               const built = Hydro.buildClimate({
                 mask: doc.mask,
+                climateLand,
+                oceanLinks: tc.oceanLinks ? new Uint8Array(await window.api.inflate(tc.oceanLinks)) : null,
                 w: doc.w,
                 h: doc.h,
-                seed: doc.world.seed,
+                seed: Number.isInteger(tc.climateSeed) ? tc.climateSeed : doc.world.seed,
                 cell: tc.cell,
                 elev,
                 max: tc.max,
@@ -12657,6 +12962,11 @@
               });
               if (built) {
                 doc.setClimate(built.climate);
+                if (data.generatedBiomeGrid && doc.generatedBiomes) {
+                  const bytes = new Uint8Array(await window.api.inflate(data.generatedBiomeGrid));
+                  if (bytes.byteLength === doc.generatedBiomes.byteLength)
+                    new Uint8Array(doc.generatedBiomes.buffer).set(bytes);
+                }
                 if (doc.hydro) {
                   doc.hydro.climate = built.climate;
                   doc.hydro.elevCoarse = built.elevCoarse;
@@ -13683,6 +13993,7 @@
   }
 
   function showStart() {
+    renderStartBiomes();
     if (state.plateEdit) closePlateEditor();
     if (!state.seed) state.seed = randomSeed();
     // сначала показываем экран, потом считаем предпросмотр: у скрытого блока
@@ -14449,6 +14760,13 @@
       setTool(tool);
     }));
 
+    el.climateMenuToggle.addEventListener('click', () => setToolsOpen(state.climateOpen ? null : 'climate'));
+    for (const button of el.climateDrawer.querySelectorAll('[data-climate-section]:not([data-action])')) {
+      button.addEventListener('click', () => openClimatePanel(button.dataset.climateSection));
+    }
+    document.addEventListener('pointerdown', e => {
+      if (state.climateOpen && !el.climateDrawer.contains(e.target) && !el.climateMenuToggle.contains(e.target)) setToolsOpen(null);
+    });
     el.toolsToggle.addEventListener('click', () => setToolsOpen(state.toolsOpen ? null : 'map'));
     el.systemsToggle.addEventListener('click', () => setToolsOpen(state.systemsOpen ? null : 'systems'));
     el.utilityTool.addEventListener('click', () => toggleToolGroup('utility'));
@@ -14500,7 +14818,7 @@
   function bindBrushes() {
     el.brushSize.addEventListener('input', () => {
       state.brush.size = Number(el.brushSize.value);
-      el.sizeVal.textContent = String(state.brush.size);
+      el.sizeVal.textContent = String(state.brush.size) + ' px';
       drawScene();
     });
     el.brushStrength.addEventListener('input', () => {
@@ -14515,7 +14833,7 @@
     // Кисть озера: размер, изрезанность берега, детализация, сила, мягкость.
     el.lakeSize.addEventListener('input', () => {
       state.lakeBrush.size = Number(el.lakeSize.value);
-      el.lakeSizeVal.textContent = String(state.lakeBrush.size);
+      el.lakeSizeVal.textContent = String(state.lakeBrush.size) + ' px';
       drawScene();
     });
     el.lakeRough.addEventListener('input', () => {
@@ -14539,7 +14857,7 @@
     if (el.heightSize) {
       el.heightSize.addEventListener('input', () => {
         state.heightBrush.size = Number(el.heightSize.value);
-        el.heightSizeVal.textContent = String(state.heightBrush.size);
+        el.heightSizeVal.textContent = String(state.heightBrush.size) + ' px';
         drawScene();
       });
       el.heightStrength.addEventListener('input', () => {
@@ -14882,6 +15200,7 @@
 
   /** Стартовый экран: лист,seed, пустой лист, создание и открытие. */
   function bindStartScreen() {
+    renderStartBiomes();
     el.startCreate.addEventListener('click', () => startNewMap());
     el.startOpen.addEventListener('click', () => openMap());
     el.startCancel.addEventListener('click', () => hideStart());
@@ -15148,6 +15467,12 @@
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
+      if (e.key === 'Escape' && state.climateOpen) {
+        setToolsOpen(null); el.climateMenuToggle.focus(); e.preventDefault(); return;
+      }
+      if (e.key === 'Escape' && window.AF.SeasonView.closeLayer()) {
+        updateHint(); drawScene(); e.preventDefault(); return;
+      }
       if (e.key === 'Escape' && state.drawPicker) {
         e.preventDefault(); state.drawPicker = false; syncPanelModes(); updateHint(); drawScene(); return;
       }
@@ -15417,10 +15742,10 @@
       el.riverEraseSizeVal.textContent = b.size + ' px';
     } else if (state.tool === 'lake') {
       el.lakeSize.value = String(b.size);
-      el.lakeSizeVal.textContent = String(b.size);
+      el.lakeSizeVal.textContent = String(b.size) + ' px';
     } else {
       el.brushSize.value = String(b.size);
-      el.sizeVal.textContent = String(b.size);
+      el.sizeVal.textContent = String(b.size) + ' px';
     }
     drawScene();
     // колесо и [ ] меняют размер без pointerup — сохраняем здесь
@@ -16407,7 +16732,7 @@
       case 'edit-plates': openTectonicsOverview(); break;
       case 'edit-climate': openClimatePanel(); break;
       case 'edit-biomes':
-        openClimatePanel(true);
+        openClimatePanel('biomes');
         break;
       case 'refresh-assets': loadAssets(); break;
       case 'import-assets': importAssetsDialog(); break;
@@ -16518,8 +16843,8 @@
     el.tectonicsOverview = $('tectonics-overview');
     el.tectonicsEdit = $('tectonics-edit');
     el.tectonicsOverviewClose = $('tectonics-overview-close');
-    el.climateToggle = $('climate-tool');
-    el.biomeTool = $('biome-tool');
+    el.climateMenuToggle = $('climate-toggle');
+    el.climateDrawer = $('climate-drawer');
     el.climateBlock = $('climate-block');
     el.climateHint = $('climate-hint');
     el.climateEquator = $('climate-equator');
@@ -16747,6 +17072,8 @@
     el.visibilityAll = $('visibility-all');
     el.mapMode = $('map-mode');
     el.heightLegend = $('height-legend');
+    el.oceanLegend = $('ocean-legend');
+    el.oceanUnknown = $('ocean-unknown');
     el.biomeTip = $('biome-tip');
     el.heightLegendBar = $('height-legend-bar');
     el.heightLegendTicks = $('height-legend-ticks');
@@ -16820,7 +17147,7 @@
     el.brushSize.value = String(state.brush.size);
     el.brushStrength.value = String(Math.round(state.brush.strength * 100));
     el.brushSoft.value = String(Math.round(state.brush.soft * 100));
-    el.sizeVal.textContent = String(state.brush.size);
+    el.sizeVal.textContent = String(state.brush.size) + ' px';
     el.strengthVal.textContent = Math.round(state.brush.strength * 100) + '%';
     el.softVal.textContent = Math.round(state.brush.soft * 100) + '%';
     const lb = state.lakeBrush;
@@ -16829,7 +17156,7 @@
     el.lakeDetail.value = String(lb.detail);
     el.lakeStrength.value = String(Math.round(lb.strength * 100));
     el.lakeSoft.value = String(Math.round(lb.soft * 100));
-    el.lakeSizeVal.textContent = String(lb.size);
+    el.lakeSizeVal.textContent = String(lb.size) + ' px';
     el.lakeRoughVal.textContent = Math.round(lb.rough * 100) + '%';
     el.lakeDetailVal.textContent = String(lb.detail);
     el.lakeStrengthVal.textContent = Math.round(lb.strength * 100) + '%';

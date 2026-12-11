@@ -79,7 +79,7 @@ function edgeRows(doc, img, W, H, half, band) {
     let found = -1;
     let wasIce = false;
     for (let yy = 0; yy < band; yy++) {
-      const i = ((half > 0 ? yy : band - 1 - yy) * W + x) * 4;
+      const i = ((half > 0 ? yy : H - 1 - yy) * W + x) * 4;
       const p = [img.data[i], img.data[i + 1], img.data[i + 2]];
       const di = dist(p, ice);
       const isIce = di < dist(p, deep) && di < dist(p, land);
@@ -173,14 +173,19 @@ function straightRun(rows) {
   doc.setVisibility({ ...doc.visibility, ice: false });
   const noIce = render(doc, W, H);
   let iceLeft = 0;
+  let openWater = 0;
   for (let y = 0; y < 120; y++) {
     for (let x = 0; x < W; x += 3) {
-      if (doc.mask[y * W + x] > 127) continue;
+      // Проверяем открытую воду: антиалиасинг светлой суши у кромки
+      // даёт пиксели ближе к цвету льда даже при выключенном слое.
+      if (doc.sampleSdf(x, y) > -2 || doc.mask[y * W + x] > 127) continue;
+      openWater++;
       const i = (y * W + x) * 4;
       const p = [noIce.data[i], noIce.data[i + 1], noIce.data[i + 2]];
       if (dist(p, c.ice) < dist(p, c.seaDeep)) iceLeft++;
     }
   }
+  if (!openWater) fail('нет открытой воды для проверки переключателя льда');
   if (iceLeft > 0) fail(`галочка «Лёд» выключена, а лёд остался: ${iceLeft} px`);
 
   if (fails.length) {

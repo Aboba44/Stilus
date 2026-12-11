@@ -33,7 +33,7 @@ global.document = {
     })
   })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js', 'mountains.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const { WorldGen, WorldTypes, Hydro, Climate } = global.window.AF;
@@ -428,41 +428,44 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
         }
         if (Number.isFinite(mn) && mx - mn < 3) fail(`${c.type}: на широте ${lat}° вода меняется лишь на ${(mx - mn).toFixed(1)} °C`);
       }
-      // берег, куда воздух приходит с холодной воды, должен быть суше
+      // На рельефе той же старой карты проверяем результат явного обновления.
+      // Сохранённая v1 остаётся воспроизводимой, текущая модель должна
+      // давать более сухой берег у холодного течения.
+      const ec = hydro.elevCoarse;
+      const updated = Hydro.buildClimate({
+        w: W, h: H, seed: c.seed, cell: ec.cell, elev: ec.data, max: ec.max,
+        climateLand: cl.land, params: { ...params, v: Climate.VERSION }
+      }).climate;
       const cold = [];
       const warm = [];
       for (let gy = 0; gy < cl.gh; gy++) {
         const lat = Climate.latitudeAt(gy, cl.gh, cl.equator);
         const a = Math.abs(lat);
         if (a < 18 || a > 38) continue;
-        const sign = lat >= 0 ? 1 : -1;
-        const u = Climate.zonalWind(a);
-        const v = sign * 0.3;
-        const len = Math.hypot(u, v) || 1;
-        const ux = u / len;
-        const uy = v / len;
-        const target = 27 - 40 * Math.pow(a / 90, 1.1);
+        // Источник морской поправки — последняя вода по зональному ветру.
+        const dir = Climate.zonalWind(a) >= 0 ? 1 : -1;
+        const target = Climate.seaTempAt(lat);
         for (let gx = 0; gx < cl.gw; gx++) {
           const i = gy * cl.gw + gx;
           if (!cl.land[i]) continue;
           let oceanAt = -1;
           for (let step = 1; step <= 30; step++) {
-            const xx = Math.round(gx - ux * step);
-            const yy = Math.round(gy - uy * step);
-            if (xx < 0 || yy < 0 || xx >= cl.gw || yy >= cl.gh) break;
-            const j = yy * cl.gw + xx;
+            const xx = gx - dir * step;
+            if (xx < 0 || xx >= cl.gw) break;
+            const j = gy * cl.gw + xx;
             if (!cl.land[j]) { oceanAt = j; break; }
           }
           if (oceanAt < 0) continue;
-          const anom = cl.sst[oceanAt] - target;
-          if (anom < -2) cold.push(cl.precip[i]);
-          else if (anom > 2) warm.push(cl.precip[i]);
+          const anom = updated.sst[oceanAt] - target;
+          if (anom < -2) cold.push(updated.precip[i]);
+          else if (anom > 2) warm.push(updated.precip[i]);
         }
       }
       const avg = (arr) => (arr.length ? arr.reduce((x, y) => x + y, 0) / arr.length : 0);
       const ratio = avg(warm) > 0 ? avg(cold) / avg(warm) : 1;
       console.log(`  ${c.type}: берег у холодной воды ${avg(cold).toFixed(0)} мм, у тёплой ${avg(warm).toFixed(0)} мм (${(ratio * 100).toFixed(0)}%)`);
-      if (cold.length > 200 && warm.length > 50 && ratio > 0.75) {
+      if (cold.length <= 200 || warm.length <= 50) fail(`${c.type}: слишком мало береговых клеток для сравнения`);
+      if (ratio > 0.75) {
         fail(`${c.type}: холодное течение почти не сушит берег (${(ratio * 100).toFixed(0)}%)`);
       }
     }

@@ -99,13 +99,14 @@
   await wait(400);
   eq(drawer.inert, true, 'панель карты закрыта');
   eq(systemsDrawer.inert, false, 'панель систем открыта');
-  eq([...systemsDrawer.children].map(b => b.querySelector(':scope > .tool')?.id || b.id).join(','), 'land-tool,water-tool,climate-tool,biome-tool,tectonics-tool', 'состав систем');
+  eq([...systemsDrawer.children].map(b => b.querySelector(':scope > .tool')?.id || b.id).join(','), 'land-tool,water-tool,tectonics-tool', 'состав систем');
   for (const id of ['land-tool', 'water-tool']) {
     const button = document.getElementById(id);
     button.click();
     eq(button.getAttribute('aria-expanded'), 'true', id + ' раскрывается');
     button.click();
   }
+  document.getElementById('climate-toggle').click();
   document.getElementById('biome-tool').click();
   eq(window.__stilus.climatePanel && window.__stilus.biomePanel, true, 'открытие редактора биомов');
   eq(document.getElementById('biome-block').hidden, false, 'панель биомов видна');
@@ -117,15 +118,18 @@
   doc.biomePaint.set(1, 1);
   doc.biomePaint.set(2, customId);
   eq(lock.getAttribute('aria-pressed'), 'true', 'замок закрыт по умолчанию');
+  document.getElementById('climate-toggle').click();
   document.getElementById('climate-tool').click();
   const heat = document.getElementById('climate-heat');
   const recalc = () => { heat.value = heat.value === '0' ? '1' : '0'; heat.dispatchEvent(new Event('change', {bubbles:true})); };
   recalc();
   eq(doc.biomePaint.get(1), 1, 'защищён встроенный биом');
   eq(doc.biomePaint.get(2), customId, 'защищён авторский биом');
+  document.getElementById('climate-toggle').click();
   document.getElementById('biome-tool').click();
   lock.click();
   eq(lock.getAttribute('aria-pressed'), 'false', 'замок открыт');
+  document.getElementById('climate-toggle').click();
   document.getElementById('climate-tool').click();
   recalc();
   eq(doc.biomePaint.size, 0, 'ручные биомы сброшены');
@@ -137,11 +141,13 @@
   document.querySelector('[data-action="redo"]').click();
   await wait(100);
   eq(doc.biomePaint.size, 0, 'повтор сброса');
+  document.getElementById('climate-toggle').click();
   document.getElementById('climate-tool').click();
   eq(window.__stilus.climatePanel, true, 'открытие климата');
   eq(document.getElementById('biome-block').hidden, true, 'панель биомов скрыта');
   eq(document.getElementById('climate-block').hidden, false, 'панель климата видна');
   document.getElementById('climate-close').click();
+  systems.click();
   document.getElementById('tectonics-tool').click();
   eq(window.__stilus.tectonicsOverview, true, 'открытие обзора тектоники');
   document.getElementById('tectonics-overview-close').click();

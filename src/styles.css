@@ -331,6 +331,14 @@ body {
   opacity: 0; transform: translateY(-6px);
   transition: opacity .18s ease, transform .26s cubic-bezier(.2, .9, .2, 1);
 }
+#climate-drawer {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr .9fr 1.15fr .8fr;
+}
+#climate-drawer .tool { min-width: 0; padding-inline: 2px; }
+#climate-drawer svg {
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
 .tools-drawer.open > * { opacity: 1; transform: none; }
 
 .tool {
@@ -403,9 +411,24 @@ body {
 .fly-tool.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
 
 .stage { position: relative; overflow: hidden; background: var(--stage); }
+.climate-seasons { min-width: 0; margin: 10px 0; padding: 8px; border: 1px solid var(--line); }
+#season-controls label:not(.field) { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 6px; }
+#season-chart { width: 100%; height: auto; }
+#season-ramp { height: 8px; border-radius: 3px; }
+#season-scale { display: flex; justify-content: space-between; font-size: 11px; }
+#season-values table { width: 100%; font-variant-numeric: tabular-nums; }
+#season-values td { text-align: right; }
+#climate-inspect[aria-pressed="true"] { border-color: var(--accent); }
+#climate-inspection { white-space: pre-line; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+#river-months:not([hidden]) { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: 1px; margin-bottom: 8px; }
+#river-months button { display: flex; flex-direction: column; justify-content: end; align-items: center; height: 52px;
+  border: 0; padding: 0; background: transparent; color: var(--text-dim); font-size: 10px; cursor: pointer; }
+#river-months button i { width: 75%; background: #6298a6; }
+#river-months button[aria-pressed="true"] { color: var(--text); font-weight: bold; }
+#river-months button[aria-pressed="true"] i { background: var(--accent); }
 #biome-edit { margin: 8px 0; }
 #biome-edit summary { cursor: pointer; }
-#biome-edit label { display: grid; gap: 4px; margin: 8px 0; }
+#biome-edit label:not(.field) { display: grid; gap: 4px; margin: 8px 0; }
 #biome-edit select { width: 100%; }
 .biome-list { display: grid; gap: 2px; }
 .biome-lock { appearance: none; display: grid; place-items: center; width: 29px; height: 29px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text-dim); cursor: pointer; }
@@ -441,15 +464,33 @@ body {
 .stage.edit-tool canvas { cursor: default; }
 .stage.plate-edit canvas { cursor: default; }
 
-/* Легенда высот: включается режимом «Высоты», в `.wmap` не пишется. */.height-legend {
+/* Легенды видимых слоёв карты. */
+.map-legends {
   position: absolute; left: 14px; bottom: 14px; z-index: 4;
-  width: 168px; padding: 8px 10px 6px;
+  display: grid; justify-items: start; gap: 6px; max-width: calc(100% - 28px); pointer-events: none;
+}
+.height-legend, .ocean-legend {
+  padding: 8px 10px 6px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
   color: var(--text-dim); font-size: 11px; line-height: 1.3;
   pointer-events: none; user-select: none;
 }
-.height-legend[hidden] { display: none; }
+.height-legend { width: 168px; }
+.height-legend[hidden], .ocean-legend[hidden] { display: none; }
+.ocean-scale { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.ocean-legend-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+#atlas-inspect { pointer-events: auto; font-size: inherit; padding: 2px 6px; }
+.ocean-scale > span { display: inline-flex; align-items: center; gap: 4px; }
+.ocean-scale i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; }
+.ocean-cold { background: var(--ocean-cold); }
+.ocean-neutral { background: var(--ocean-neutral); }
+.ocean-warm { background: var(--ocean-warm); }
+.ocean-legend-note { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+.ocean-arrow { position: relative; width: 20px; height: 1px; background: currentColor; }
+.ocean-arrow::after { content: ''; position: absolute; right: 0; top: 50%; width: 5px; height: 5px; border: solid currentColor; border-width: 1px 1px 0 0; transform: translateY(-50%) rotate(45deg); }
+.ocean-arrow.strong { margin-left: 7px; height: 3px; }
+.ocean-arrow.strong::after { width: 7px; height: 7px; border-width: 2px 2px 0 0; }
 .height-legend-title { color: var(--text); font-size: 11px; font-weight: 600; margin-bottom: 5px; }
 .height-legend-bar { height: 10px; border-radius: 3px; border: 1px solid var(--line); }
 .height-legend-ticks { display: flex; justify-content: space-between; margin-top: 3px; font-variant-numeric: tabular-nums; }
@@ -1621,7 +1662,8 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 
 /* Простой режим: инструменты уровня мира спрятаны, данные не тронуты */
 body.simple-mode #tectonics-tool,
-body.simple-mode #climate-tool,
+body.simple-mode #climate-toggle,
+body.simple-mode #climate-drawer,
 body.simple-mode #biome-tool,
 body.simple-mode #land-flyout,
 body.simple-mode #land-tool .tool-caret {

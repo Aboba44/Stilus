@@ -801,6 +801,41 @@
 
   // ------------------------------------------------------------ озёра
 
+  // Слой местного стока хранится в десятых долях мм. Площадь клетки общая
+  // для всей сети и сокращается при переводе в доли годового расхода.
+  function riverSeasonality(source, flow, lakes, land, transit, stations) {
+    const n = land.length, next = flow.recv.slice(), incoming = new Uint32Array(n);
+    const outlets = new Map(lakes.map(lake => [lake.id,lake.outlet]));
+    for (let i = 0; i < n; i++) {
+      if (!land[i]) continue;
+      if (next[i] < 0) next[i] = outlets.get(flow.sink[i]) ?? -1;
+      if (next[i] >= 0) incoming[next[i]]++;
+    }
+    const order = new Int32Array(n);
+    let count = 0;
+    for (let i = 0; i < n; i++) if (land[i] && !incoming[i]) order[count++] = i;
+    for (let k = 0; k < count; k++) {
+      const j = next[order[k]];
+      if (j < 0) continue;
+      if (--incoming[j] === 0) order[count++] = j;
+    }
+    const work = new Float64Array(n);
+    const series = stations.map(() => []);
+    for (let m = 0; m < 12; m++) {
+      work.fill(0);
+      for (let k = 0; k < count; k++) {
+        const i = order[k], j = next[i];
+        work[i] += source[i*12+m];
+        if (j >= 0) work[j] += work[i] * (transit ? transit[i] : 1);
+      }
+      stations.forEach((i,s) => series[s].push(work[i]));
+    }
+    return series.map(values => {
+      const total = values.reduce((sum,x) => sum+x,0);
+      return values.map(x => total ? +(100*x/total).toFixed(3) : 0);
+    });
+  }
+
   function findDepressions(elev, filled, land, gw, gh, minCells) {
     const n = gw * gh;
     const DEPTH = 0.002;
@@ -2553,8 +2588,9 @@
           gw,
           gh,
           land,
+          raster: { w, h, data: mask, scale: 1 },
           elev,
-          seed,
+          seed: opts.climateSeed ?? seed,
           params: opts.climate === true ? null : opts.climate
         });
       } catch (err) {
@@ -2657,7 +2693,14 @@
     // поднятием), поэтому дождевая тень ложится туда же, где стоят горы.
     // При `climate = 0/undefined` не считается вовсе — старые карты побитово
     // прежние. Ошибка не должна валить воду: без климата карта остаётся рабочей.
-    if (opts.climate && AF.Climate) {
+    // Панель только что пересчитала климат из сохранённых высот. Используем
+    // этот же дождь для стока и сохраняем его рельеф для открытия .wmap.
+    const runoffClimate = opts.runoffClimate;
+    let monthlyRunoff = null;
+    if (runoffClimate?.elevCoarse && runoffClimate.cell === cell && runoffClimate.gw === gw && runoffClimate.gh === gh) {
+      hydro.climate = runoffClimate;
+      hydro.elevCoarse = runoffClimate.elevCoarse;
+    } else if (opts.climate && AF.Climate) {
       try {
         // Рельеф для климата квантуется в 1 байт и хранится в карте. Климат
         // считается от ОДНИХ И ТЕХ ЖЕ данных и при генерации, и при открытии
@@ -2676,13 +2719,16 @@
           elevQ[i] = (q / 255) * emax;
         }
         hydro.elevCoarse = { max: emax, cell, gw, gh, data: quant };
+        if (opts.climate.seasonVersion >= 5) monthlyRunoff = new Uint16Array(n * 12);
         hydro.climate = AF.Climate.build({
+          runoffField: monthlyRunoff,
           cell,
           gw,
           gh,
-          land,
+          land: opts.climate?.seasonVersion || opts.climate?.v >= 4 ? land.slice() : land,
+          raster: { w, h, data: workMask, scale: 1 },
           elev: elevQ,
-          seed,
+          seed: opts.climateSeed ?? seed,
           params: opts.climate === true ? null : opts.climate
         });
       } catch (err) {
@@ -3129,6 +3175,7 @@
 
     const rivers = [];
     const mouths = [];
+    const seasonStations = [];
     const used = new Set();
 
     function reachProfile(part, endsAtJunction) {
@@ -3267,6 +3314,8 @@
         name: null
       });
       if (fromLake) rivers[rivers.length - 1].headLake = lakeOutlet[chain[0].start];
+      if (hydro.climate?.seasons?.snow) seasonStations.push(last.mouth.type === 'junction'
+        ? last.cells[Math.max(0,last.cells.length-2)] : last.end);
       mouths.push(last.next);
       // Какие участки вошли в эту реку: нужен проверке «главная река — один
       // объект» и отладке; в файл не пишется.
@@ -3289,6 +3338,12 @@
       const next = mouths[i];
       if (next && next.feature != null) rivers[i].mouth.parent = next.feature;
     }
+    if (seasonStations.length) {
+      const profiles = riverSeasonality(monthlyRunoff || AF.Climate.localRunoff(hydro.climate),
+        flow, water.lakes, land, flowTransit, seasonStations);
+      rivers.forEach((river,i) => { river.monthlyFlow = profiles[i]; });
+    }
+    monthlyRunoff = null;
 
     // Дельта: у большой реки, впадающей в море, в сыром климате появляются
     // короткие рукава у устья. Ветки добавляются только там, где конец
@@ -3553,7 +3608,9 @@
     const gw = Math.ceil(w / cell);
     const gh = Math.ceil(h / cell);
     const n = gw * gh;
-    const land = sampleLand(opts.mask, w, h, gw, gh, cell);
+    const oceanLand = opts.oceanLinks && Number(opts.params?.v) >= 4
+      ? AF.OceanFlow.landFromLinks(opts.oceanLinks, gw, gh) : null;
+    const land = oceanLand || (opts.climateLand?.length === n ? opts.climateLand : sampleLand(opts.mask, w, h, gw, gh, cell));
     const max = opts.max > 0 ? opts.max : 1;
     const src = opts.elev;
     const elev = new Float32Array(n);
@@ -3565,14 +3622,17 @@
       gw,
       gh,
       land,
+      raster: opts.mask ? { w, h, data: opts.mask, scale: 1 } : null,
+      oceanLinks: oceanLand ? opts.oceanLinks : null,
       elev,
       seed: opts.seed | 0,
       params: opts.params || null
     });
-    return {
-      climate,
-      elevCoarse: { max, cell, gw, gh, data: Uint8Array.from(src) }
-    };
+    const elevCoarse = { max, cell, gw, gh, data: Uint8Array.from(src) };
+    // В .wmap может быть климат без гидросети. Ему тоже нужна исходная
+    // высота для следующего сохранения и для изменения параметров.
+    climate.elevCoarse = elevCoarse;
+    return { climate, elevCoarse };
   }
 
   // ------------------------------------------------------------ суша и вода
@@ -3700,6 +3760,7 @@
 
   AF.Hydro = {
     build,
+    riverSeasonality,
     lakeMinShareFrom,
     buildClimate,
     terrain,

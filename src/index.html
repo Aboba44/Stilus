@@ -73,6 +73,11 @@
       <span data-i18n="Системы">Системы</span>
     </button>
 
+    <button class="top-utility tools-toggle" id="climate-toggle" type="button" aria-expanded="false" aria-controls="climate-drawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+      <span data-i18n="Климат">Климат</span>
+    </button>
+
     <div class="top-right">
       <div class="draw-method" role="group" aria-label="Способ рисования" data-i18n-aria="Способ рисования">
         <button class="icon-btn active" id="draw-method-toggle" type="button" aria-expanded="false" aria-controls="draw-method-popup" title="Способ рисования" data-i18n-title="Способ рисования" aria-label="Способ рисования" data-i18n-aria="Способ рисования">
@@ -128,9 +133,9 @@
       </button>
 
       <div class="tool-group">
-        <button class="tool tool-parent" id="utility-tool" type="button" title="Инструменты" data-i18n-title="Инструменты" aria-controls="utility-flyout" aria-expanded="false">
+        <button class="tool tool-parent" id="utility-tool" type="button" title="Навигация" data-i18n-title="Навигация" aria-controls="utility-flyout" aria-expanded="false">
           <svg viewBox="0 0 24 24"><path d="M4 8h16v12H4zM8 8V5h8v3M4 12h16m-9 0v2h2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-          <span data-i18n="Инструменты">Инструменты</span>
+          <span data-i18n="Навигация">Навигация</span>
           <span class="tool-caret" aria-hidden="true"></span>
         </button>
         <div class="tools-flyout" id="utility-flyout">
@@ -138,9 +143,9 @@
             <svg viewBox="0 0 24 24"><path d="M9 4.5v8.2M12 4v9M15 5.2v8.3M18 8v7.5a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 6 15.5v-4"/></svg>
             <span data-i18n="Сдвиг">Сдвиг</span>
           </button>
-          <button class="fly-tool" data-tool="lasso" title="Лассо: выделить и перенести (Q)" data-i18n-title="Лассо: выделить и перенести (Q)">
+          <button class="fly-tool" data-tool="lasso" title="Выделение и перенос области (Q)" data-i18n-title="Выделение и перенос области (Q)">
             <svg viewBox="0 0 24 24"><path d="M12.6 3.2c-4.1 0-7.4 3-7.4 6.6 0 3.9 3.7 6.9 8.1 6.9 1.6 0 3-.4 4.2-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17.4 15.7c.7-1.4.9-3 .4-4.5-.7-2.2-3-3.4-5.2-2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.7" cy="18.9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-            <span data-i18n="Лассо">Лассо</span>
+            <span data-i18n="Выделение">Выделение</span>
           </button>
           <button class="fly-tool" data-tool="ruler" title="Линейка: измерить расстояние" data-i18n-title="Линейка: измерить расстояние">
             <svg viewBox="0 0 24 24"><path d="m5 18.5 13.5-13.5 2.5 2.5L7.5 21z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 15 2 2m1-5 2 2m1-5 2 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -238,28 +243,52 @@
         </div>
       </div>
 
-      <button class="tool" id="climate-tool" data-action="edit-climate" title="Редактор климата" data-i18n-title="Редактор климата" aria-pressed="false" disabled>
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <span data-i18n="Климат">Климат</span>
-      </button>
-
-      <button class="tool" id="biome-tool" data-action="edit-biomes" title="Редактор биомов" data-i18n-title="Редактор биомов" aria-pressed="false" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-9M12 16C5 16 4 10 4 5c6 0 9 3 8 8M12 14c0-5 3-8 8-8 0 5-2 9-8 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span data-i18n="Биомы">Биомы</span>
-      </button>
-
       <button class="tool" id="tectonics-tool" data-action="edit-plates" title="Редактор тектоники" data-i18n-title="Редактор тектоники" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="M12 3.4 20.6 12 12 20.6 3.4 12z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 7v10M7 12h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span data-i18n="Тектоника">Тектоника</span>
       </button>
     </div>
+    <div class="tools-drawer" id="climate-drawer" aria-hidden="true" inert>
+      <button class="tool" id="climate-tool" data-climate-section="world" type="button" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M10 3c-4 6-4 12 0 18m4-18c4 6 4 12 0 18"/></svg><span data-i18n="Параметры мира">Параметры мира</span>
+      </button>
+      <button class="tool" data-climate-section="air" type="button" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h13a3 3 0 1 0-3-3M3 13h16a2.5 2.5 0 1 0-2.5-2.5M5 17h8a2.5 2.5 0 1 1-2.5 2.5"/></svg><span data-i18n="Атмосфера">Атмосфера</span>
+      </button>
+      <button class="tool" data-climate-section="currents" type="button" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9c5-6 10 6 18 0m-3-2 4 1-1 4M22 16c-6 6-11-6-18 0m2 2-4-1 1-4"/></svg><span data-i18n="Течения">Течения</span>
+      </button>
+      <button class="tool" data-climate-section="inland" type="button" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3c-1 5 7 5 7 10s-5 5-3 9M18 3c0 5-7 5-7 10M21 12c-2 3-5 4-10 5"/></svg><span data-i18n="Вода на суше">Вода на суше</span>
+      </button>
+      <button class="tool" id="biome-tool" data-climate-section="biomes" data-action="edit-biomes" title="Редактор биомов" data-i18n-title="Редактор биомов" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-9M12 16C5 16 4 10 4 5c6 0 9 3 8 8M12 14c0-5 3-8 8-8 0 5-2 9-8 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="Биомы">Биомы</span>
+      </button>
+
+    </div>
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
       <div class="biome-tip" id="biome-tip" hidden></div>
+      <div class="map-legends">
+      <section class="ocean-legend" id="ocean-legend" hidden aria-labelledby="ocean-legend-title">
+        <div class="ocean-legend-heading">
+          <div class="height-legend-title" id="ocean-legend-title" data-i18n="Атлас течений">Атлас течений</div>
+          <button type="button" class="btn" id="atlas-inspect" data-i18n="Что здесь?">Что здесь?</button>
+        </div>
+        <div class="ocean-scale">
+          <span><i class="ocean-cold"></i><span data-i18n="Холоднее нормы">Холоднее нормы</span></span>
+          <span><i class="ocean-neutral"></i><span data-i18n="±0,5 °C">±0,5 °C</span></span>
+          <span><i class="ocean-warm"></i><span data-i18n="Теплее нормы">Теплее нормы</span></span>
+        </div>
+        <div class="ocean-legend-note"><i class="ocean-arrow" aria-hidden="true"></i><span data-i18n="Слабое течение">Слабое течение</span><i class="ocean-arrow strong" aria-hidden="true"></i><span data-i18n="Сильное течение">Сильное течение</span></div>
+        <div id="ocean-unknown" hidden data-i18n="Пунктир — нет расчёта температуры.">Пунктир — нет расчёта температуры.</div>
+      </section>
       <div class="height-legend" id="height-legend" hidden>
         <div class="height-legend-title" data-i18n="Высоты">Высоты</div>
         <div class="height-legend-bar" id="height-legend-bar"></div>
         <div class="height-legend-ticks" id="height-legend-ticks"></div>
+      </div>
       </div>
       <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text" data-i18n="Строим карту…">Строим карту…</span></div>
     </section>
@@ -406,7 +435,7 @@
       <section class="panel-block" id="brush-block">
         <h3 data-i18n="Кисть">Кисть</h3>
         <label class="field">
-          <span data-i18n-label="Размер">Размер <b id="size-val">120</b></span>
+          <span data-i18n-label="Размер">Размер <b id="size-val">120 px</b></span>
           <input type="range" id="brush-size" min="10" max="700" step="2" value="120" />
         </label>
         <label class="field">
@@ -425,7 +454,7 @@
           <span class="hint" id="lake-count">—</span>
         </h3>
         <label class="field">
-          <span data-i18n-label="Размер">Размер <b id="lake-size-val">180</b></span>
+          <span data-i18n-label="Размер">Размер <b id="lake-size-val">180 px</b></span>
           <input type="range" id="lake-size" min="10" max="700" step="2" value="180" />
         </label>
         <label class="field">
@@ -453,7 +482,7 @@
           <span class="hint" id="height-state">—</span>
         </h3>
         <label class="field">
-          <span data-i18n-label="Размер">Размер <b id="height-size-val">160</b></span>
+          <span data-i18n-label="Размер">Размер <b id="height-size-val">160 px</b></span>
           <input type="range" id="height-size" min="10" max="600" step="2" value="160" />
         </label>
         <label class="field">
@@ -473,7 +502,7 @@
       </section>
 
       <section class="panel-block" id="region-block" hidden>
-        <h3 data-i18n="Лассо">Лассо</h3>
+        <h3 data-i18n="Выделение области">Выделение области</h3>
         <span class="hint" id="region-info" data-i18n="Обведите область карты">Обведите область карты</span>
         <button class="btn btn-ghost btn-wide" id="region-land" disabled data-i18n="Заполнить сушей">Заполнить сушей</button>
         <button class="btn btn-ghost btn-wide" id="region-water" disabled data-i18n="Залить водой (Del)">Залить водой (Del)</button>
@@ -538,32 +567,58 @@
 
       <section class="panel-block" id="climate-block" hidden>
         <h3>
-          <span data-i18n="Климат">Климат</span>
+          <span id="climate-heading" data-i18n="Параметры мира">Параметры мира</span>
           <span class="hint" id="climate-hint">—</span>
         </h3>
-        <label class="field">
-          <span data-i18n-label="Экватор">Экватор <b id="climate-equator-val">50%</b></span>
-          <input type="range" id="climate-equator" min="15" max="85" step="1" value="50" />
-        </label>
-        <label class="field">
-          <span data-i18n-label="Ширина пояса">Ширина пояса <b id="climate-band-val">100%</b></span>
-          <input type="range" id="climate-band" min="40" max="220" step="5" value="100" />
-        </label>
-        <label class="field">
-          <span data-i18n-label="Тепло">Тепло <b id="climate-heat-val">0 °C</b></span>
-          <input type="range" id="climate-heat" min="-10" max="10" step="1" value="0" />
-        </label>
-        <label class="field">
-          <span data-i18n-label="Влажность">Влажность <b id="climate-wet-val">100%</b></span>
-          <input type="range" id="climate-wet" min="40" max="180" step="5" value="100" />
-        </label>
-        <label class="field">
-          <span data-i18n-label="Сила цвета">Сила цвета <b id="climate-strength-val">50%</b></span>
-          <input type="range" id="climate-strength" min="0" max="100" step="1" value="50" />
-        </label>
-        <button class="btn btn-accent btn-wide" id="climate-apply" data-i18n="Пересобрать климат и реки">Пересобрать климат и реки</button>
+        <div id="climate-parameters">
+          <label class="field">
+            <span data-i18n-label="Экватор">Экватор <b id="climate-equator-val">50%</b></span>
+            <input type="range" id="climate-equator" min="15" max="85" step="1" value="50" />
+          </label>
+          <label class="field">
+            <span data-i18n-label="Ширина пояса">Ширина пояса <b id="climate-band-val">100%</b></span>
+            <input type="range" id="climate-band" min="40" max="220" step="5" value="100" />
+          </label>
+          <label class="field">
+            <span data-i18n-label="Тепло">Тепло <b id="climate-heat-val">0 °C</b></span>
+            <input type="range" id="climate-heat" min="-10" max="10" step="1" value="0" />
+          </label>
+          <label class="field">
+            <span data-i18n-label="Влажность">Влажность <b id="climate-wet-val">100%</b></span>
+            <input type="range" id="climate-wet" min="40" max="180" step="5" value="100" />
+          </label>
+          <label class="field">
+            <span data-i18n-label="Сила цвета">Сила цвета <b id="climate-strength-val">50%</b></span>
+            <input type="range" id="climate-strength" min="0" max="100" step="1" value="50" />
+          </label>
+          <button class="btn" id="season-enable" type="button" data-i18n="Включить сезонность на этой карте">Включить сезонность на этой карте</button>
+          <label class="field" id="season-tilt-field"><span data-i18n-label="Наклон оси">Наклон оси <b id="season-tilt-val">23.5°</b></span>
+                <input type="range" id="season-tilt" min="0" max="90" step="0.5" value="23.5"></label>
+          <button class="btn" type="button" id="climate-upgrade" hidden data-i18n="Обновить модель климата">Обновить модель климата</button>
+          <button class="btn btn-accent btn-wide" id="climate-apply" data-i18n="Пересобрать климат и реки">Пересобрать климат и реки</button>
+        </div>
+        <div id="climate-maps">
+          <button class="btn btn-wide" id="climate-inspect" type="button" aria-pressed="false" data-i18n="Что здесь?">Что здесь?</button>
+          <div class="panel-note" id="climate-inspection" aria-live="polite" hidden></div>
+          <div id="river-months" role="group" aria-label="Доля годового стока по месяцам" data-i18n-aria="Доля годового стока по месяцам" hidden></div>
+          <fieldset class="climate-seasons">
+            <legend data-i18n="Сезонность">Сезонность</legend>
+            <div id="season-controls" hidden>
+              <label><span data-i18n="Вид карты">Вид карты</span><select id="season-layer"><option value="" data-i18n="Обычная карта">Обычная карта</option><option value="temp" data-i18n="Температура">Температура</option><option value="precip" data-i18n="Осадки">Осадки</option><option value="wind" data-i18n="Ветер">Ветер</option><option value="sst" data-i18n="Температура воды">Температура воды</option><option value="soil" data-i18n="Влажность почвы">Влажность почвы</option><option value="pet" data-i18n="Испаряемость">Испаряемость</option><option value="snow" data-i18n="Снежный покров">Снежный покров</option></select></label>
+              <label><span data-i18n="Период">Период</span><select id="season-month"><option value="-1" data-i18n="За год">За год</option></select></label>
+              <div id="season-legend" hidden><div id="season-ramp"></div><div id="season-scale"></div>
+                <div class="panel-note" id="season-soil-note" hidden></div>
+              </div>
+              <div id="season-point" class="panel-note"></div>
+              <canvas id="season-chart" width="480" height="244" hidden aria-label="Климатограмма выбранной точки" data-i18n-aria="Климатограмма выбранной точки"></canvas>
+              <details id="season-values" hidden><summary data-i18n="Значения по месяцам">Значения по месяцам</summary>
+                <table><thead><tr><th data-i18n="Месяц">Месяц</th><th id="season-line-unit">°C</th><th id="season-bar-unit">мм</th></tr></thead><tbody id="season-table"></tbody></table>
+              </details>
+            </div>
+          </fieldset>
+        </div>
         <button class="btn btn-ghost btn-wide" id="climate-close" data-i18n="Готово">Готово</button>
-        <p class="panel-note" data-i18n="Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
+        <p id="climate-parameter-note" class="panel-note" data-i18n="Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
       </section>
 
       <section class="panel-block" id="biome-block" hidden>
@@ -579,10 +634,12 @@
             <label>Название <input id="biome-name" maxlength="100" required></label>
             <label>Цвет <input id="biome-color" type="color"></label>
             <label>Описание <textarea id="biome-description" maxlength="4000"></textarea></label>
+            <details><summary>Условия среды</summary><div id="biome-ranges"></div></details>
+            <label><input type="checkbox" id="biome-library-save"> Сохранить в мою библиотеку</label>
             <button type="button" class="btn" id="biome-apply">Сохранить биом</button>
             <button type="button" class="btn" id="biome-cancel">Отмена</button>
           </div>
-          <label>Диаметр кисти <input id="biome-diameter" type="range" min="8" max="160" step="4" value="32"><output id="biome-size">32 пикс.</output></label>
+          <label class="field"><span data-i18n-label="Размер">Размер <b id="biome-size">32 px</b></span><input id="biome-diameter" type="range" min="8" max="160" step="4" value="32"></label>
           <select id="biome-mode" hidden tabindex="-1" aria-hidden="true"><option value="paint">Кисть</option><option value="pick">Пипетка</option><option value="restore">Вернуть по климату</option></select>
           <button class="btn btn-ghost btn-wide" type="button" id="biome-restore" aria-pressed="false" data-i18n="Вернуть по климату">Вернуть по климату</button>
         </div>
@@ -1156,6 +1213,10 @@
             </details>
       </div>
 
+      <details id="start-biome-library" hidden><summary>Биомы из моей библиотеки</summary>
+        <p class="panel-note">Для миров с климатом. Если условия совпадают, приоритет у верхнего подключённого биома.</p>
+        <div id="start-biome-options"></div>
+      </details>
       <footer class="start-actions">
         <button class="btn btn-ghost" id="start-cancel" hidden data-i18n="← К карте">← К карте</button>
         <span class="grow"></span>
@@ -1431,6 +1492,8 @@
   <script src="js/tectonics.js"></script>
   <script src="js/volcanoes.js"></script>
   <script src="js/climate.js"></script>
+  <script src="js/ocean-flow.js"></script>
+  <script src="js/ocean-atlas.js"></script>
   <script src="js/hydro.js"></script>
   <script src="js/mountains.js"></script>
   <script src="js/countries.js"></script>
@@ -1459,6 +1522,7 @@
   <script src="js/prefs.js"></script>
   <script src="js/autosave.js"></script>
   <script src="js/view.js"></script>
+  <script src="js/season-view.js"></script>
   <script src="js/assets.js"></script>
   <script src="js/app.js"></script>
 </body>

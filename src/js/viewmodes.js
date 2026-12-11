@@ -30,7 +30,7 @@
   /** Все ключи видимости — те же, что в `MapDoc.visibility`. */
   const KEYS = [
     'land', 'water', 'rivers', 'marshes', 'countries',
-    'climate', 'currents', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains', 'symbols', 'labels'
+    'climate', 'currents', 'oceanFlow', 'ice', 'equator', 'heights', 'contours', 'relief', 'volcanoes', 'submarineVolcanoes', 'reliefMountains', 'symbols', 'labels'
   ];
 
   /** Ключи, по которым узнаётся режим. */
@@ -47,7 +47,7 @@
   /** Значения по умолчанию — полный вид, как у новой карты. */
   const BASE = Object.freeze({
     land: true, water: true, rivers: true, marshes: true, countries: true,
-    climate: true, currents: false, ice: true, equator: false, heights: false,
+    climate: true, currents: false, oceanFlow: false, ice: true, equator: false, heights: false,
     contours: false, relief: false, volcanoes: true, submarineVolcanoes: false, reliefMountains: false, symbols: true, labels: true
   });
 

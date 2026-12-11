@@ -57,7 +57,7 @@
   if (!Number.isFinite(Number(out.lakesCarved))) fail('озёрность не дошла до гидросети');
 
   // --- 2. кнопка в шапке открывает панель
-  const btn = document.getElementById('climate-toggle');
+  const btn = document.getElementById('climate-tool');
   const block = document.getElementById('climate-block');
   out.buttonEnabled = !!btn && !btn.disabled;
   out.blockHiddenAtStart = block.hidden;
@@ -237,6 +237,17 @@
   out.iceBack = state.visibility.ice !== false && doc.visibility.ice !== false;
   if (!out.curBack) fail('«Течения» не вернулись');
   if (!out.iceBack) fail('«Лёд» не вернулся');
+  const savedClimate = doc.climate, rain = savedClimate.precip.slice(), biomes = savedClimate.biome.slice();
+  const historyBeforeFlow = state.undo.length;
+  visRow('oceanFlow').click();
+  const flow = window.AF.OceanFlow.forMap(doc);
+  out.oceanFlow = doc.visibility.oceanFlow === true && !doc.visibility.currents &&
+    flow.east.some(v => v > 0.1) && flow.south.some(v => v < -0.1);
+  if (!out.oceanFlow) fail('Поле циркуляции не открылось через «Видимость»');
+  visRow('currents').click();
+  if (doc.visibility.oceanFlow || !doc.visibility.currents || state.undo.length !== historyBeforeFlow ||
+      doc.climate !== savedClimate || !rain.every((v,i)=>v===savedClimate.precip[i]) ||
+      !biomes.every((v,i)=>v===savedClimate.biome[i])) fail('Смена вида течений изменила документ');
   document.getElementById('visibility-toggle').click();
   await wait(30);
 

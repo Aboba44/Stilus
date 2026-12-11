@@ -32,7 +32,7 @@ global.document = {
     })
   })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js', 'mountains.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const { WorldGen, WorldTypes, Hydro, Climate } = global.window.AF;
@@ -216,11 +216,13 @@ function buildSynth(orientation, ridgeX, params) {
     fail('влажность не увеличивает тропический лес');
   }
 
-  console.log('— реальные миры');
+  console.log('— реальные миры текущей модели');
+  const current = { equator: 0.5, heat: 0, wet: 1, v: Climate.VERSION, seasonVersion: Climate.SEASON_VERSION };
   const CASES = [
     { type: 'supercontinent', seed: 4242 },
     { type: 'clusters', seed: 20261127 },
-    { type: 'archipelago', seed: 771 }
+    { type: 'archipelago', seed: 771 },
+    { type: 'archipelago', seed: 9876 }
   ];
   for (const tc of CASES) {
     const W = 1600;
@@ -233,11 +235,17 @@ function buildSynth(orientation, ridgeX, params) {
     const hydro = Hydro.build({
       mask: world.mask, w: W, h: H, seed: tc.seed, rivers: 0.45, carveLakes: true,
       tectonics: 1, plates: world.plates, hotspots: world.hotspots,
-      climate: { equator: 0.5, heat: 0, wet: 1, v: 2 }
+      climate: current
     });
     const c = hydro.climate;
     if (!c) { fail(`${tc.type}: климата нет`); continue; }
-    if (c.version !== 2) fail(`${tc.type}: версия ${c.version}`);
+    if (c.version !== current.v) fail(`${tc.type}: версия ${c.version}`);
+    const profiles = hydro.rivers.filter(r => r.source === 'gen' && r.deltaParent == null);
+    if (!profiles.length || profiles.some(r => r.monthlyFlow?.length !== 12 ||
+        r.monthlyFlow.some(v => !Number.isFinite(v) || v < 0) ||
+        (r.monthlyFlow.some(v => v > 0) && Math.abs(r.monthlyFlow.reduce((a,b)=>a+b)-100)>0.01))) {
+      fail(`${tc.type}: сезонные доли стока рек`);
+    }
     const dist = distToWater(c.land, c.gw, c.gh);
     const eq = bandMean(c, 0, 10).value;
     const sub = bandMean(c, 20, 30).value;
@@ -286,10 +294,10 @@ function buildSynth(orientation, ridgeX, params) {
       const reopened = Hydro.buildClimate({
         mask: hydro.carvedMask || world.mask, w: W, h: H, seed: tc.seed,
         cell: stored.cell, elev: stored.data, max: stored.max,
-        params: { equator: 0.5, heat: 0, wet: 1, v: 2 }
+        climateLand: c.land, oceanLinks: c.ocean.links, params: current
       });
       if (!reopened || !reopened.climate) fail(`${tc.type}: климат не восстановился`);
-      else if (fnv(reopened.climate.precip) !== fnv(c.precip) || fnv(reopened.climate.temp) !== fnv(c.temp)) {
+      else if (!['sst', 'precip', 'temp', 'biome'].every(key => reopened.climate[key].every((v, i) => v === c[key][i]))) {
         fail(`${tc.type}: после открытия климат другой`);
       }
     }
@@ -309,14 +317,14 @@ function buildSynth(orientation, ridgeX, params) {
     const hydro = Hydro.build({
       mask: world.mask, w: W, h: H, seed: 909, rivers: 0.25, carveLakes: true,
       tectonics: 1, plates: world.plates, hotspots: world.hotspots,
-      climate: { equator: 0.5, heat: 0, wet: 1, v: 2 }
+      climate: current
     });
     const ms = Date.now() - t;
     const cl = hydro.climate;
     if (!cl) fail('24 Мп: климата нет');
     else {
       console.log(`  сетка ${cl.gw}×${cl.gh}, климат ${cl.stats.buildMs} мс, вся сборка ${ms} мс`);
-      if (cl.version !== 2) fail(`24 Мп: версия ${cl.version}`);
+      if (cl.version !== current.v) fail(`24 Мп: версия ${cl.version}`);
       if (cl.stats.buildMs > 3000) fail(`24 Мп: климат ${cl.stats.buildMs} мс > 3000`);
       if (cl.gw * cl.gh > 1.2e6) fail('24 Мп: сетка больше 1.2 млн клеток');
     }
@@ -327,5 +335,5 @@ function buildSynth(orientation, ridgeX, params) {
     for (const f of fails) console.log('  • ' + f);
     process.exit(1);
   }
-  console.log('\n✓ климат v2: все проверки прошли');
+  console.log('\n✓ климат: совместимость и текущая модель прошли проверки');
 })();

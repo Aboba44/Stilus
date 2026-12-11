@@ -610,6 +610,7 @@
       if (!rw || !rh) return;
 
       const doc = this.#scratchFor(rw, rh);
+      doc.oceanSource = this;
       doc.originX = x0 * scale;
       doc.originY = y0 * scale;
       doc.mapW = this.w;
