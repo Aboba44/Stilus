@@ -63,6 +63,8 @@
     const wet=doc.mask[Math.floor(y)*doc.w+Math.floor(x)]<128;
     const lines=[t('Точка карты ({x}, {y})',{x:Math.floor(x),y:Math.floor(y)})];
     if (wet) {
+      const depth = doc.oceanDepthAt?.(x, y);
+      if (depth) lines.push(t('Глубина океана')+' · '+depth+' '+t('м'));
       const field=AF.OceanFlow.forMap(doc);
       if (!branch || branchField!==field) {
         branch=AF.OceanAtlas.inspect(doc,x,y); branchField=field;

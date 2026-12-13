@@ -11,7 +11,7 @@
  * впадин, а `mountains.js` ставит цепи вдоль поясов.
  *
  * Типы границ:
- *   • коллизия двух континентальных — широкий высокий хребет;
+ *   • коллизия двух континентальных — хребет, в v4 также плато и предгорный прогиб;
  *   • субдукция (океаническая + континентальная) — узкая дуга на нависающей
  *     плите; без полярности субдукции нависающей считаем континентальную;
  *   • океан-океан — узкая невысокая цепь;
@@ -22,13 +22,13 @@
  * плит, никакого Math.random.
  *
  * Запуск: window.AF.Tectonics.build({ plates, hotspots, mask, w, h, seed, cell })
- *   → { version, cell, gw, gh, uplift, riftDepth, belts, stats }
+ *   → { version, cell, gw, gh, uplift, riftDepth, forelandDepth, belts, stats }
  */
 (function () {
   const AF = (window.AF = window.AF || {});
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-  const VERSION = 3;
+  const VERSION = 6;
 
   // ------------------------------------------------------------ шум
   // Свой маленький value-noise: модуль не должен зависеть от того, загрузился
@@ -159,7 +159,7 @@
       upliftCells: 0,
       buildMs: 0
     };
-    const out = { version: stats.version, cell, gw, gh, uplift, riftDepth: null, belts, stats };
+    const out = { version: stats.version, cell, gw, gh, uplift, riftDepth: null, forelandDepth: null, belts, stats };
 
     const platesRaw = Array.isArray(opts.plates) ? opts.plates : [];
     const PG = AF.PlateGeom;
@@ -170,7 +170,7 @@
 
     const plates = platesRaw.map(plateOf);
     const short = Math.min(w, h);
-    const cells = PG.cells(plates, w, h, seed);
+    const cells = PG.cells(plates, w, h, seed, opts.crust?.boundaryVersion ?? 1, opts.crust?.boundaryOverrides);
 
     // Амплитуда в единицах нормированной высоты (0..1 у Hydro) и полуширина
     // полосы в мировых px. Коллизия — самая широкая и высокая.
@@ -202,7 +202,7 @@
         length: +len.toFixed(0)
       });
     };
-    const stampSegment = (a, b, offX, offY, half, ampA, ampB, field = uplift) => {
+    const stampSegment = (a, b, offX, offY, half, ampA, ampB, field = uplift, plateau = false) => {
       const valley = field !== uplift;
       const minX = Math.min(a[0], b[0]) - half + Math.min(0, offX);
       const maxX = Math.max(a[0], b[0]) + half + Math.max(0, offX);
@@ -218,21 +218,26 @@
       if (gx1 >= gw) gx1 = gw - 1;
       if (gy1 >= gh) gy1 = gh - 1;
       const half2 = half * half;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const length2 = dx * dx + dy * dy;
       for (let gy = gy0; gy <= gy1; gy++) {
         const wy = gy * cell + cell * 0.5 - offY;
         const row = gy * gw;
         for (let gx = gx0; gx <= gx1; gx++) {
           const wx = gx * cell + cell * 0.5 - offX;
-          const hit = distToSeg(wx, wy, a[0], a[1], b[0], b[1]);
-          if (hit.d >= half) continue;
-          // Гаусс поперёк полосы: у краёв плавно, без стенки.
-          const q = (hit.d * hit.d) / half2;
-          const profile = valley ? (1 - q) ** 3 : Math.exp(-2.6 * q);
-          const amp = ampA + (ampB - ampA) * hit.t;
+          const t = length2 > 0 ? clamp(((wx - a[0]) * dx + (wy - a[1]) * dy) / length2, 0, 1) : 0;
+          const rx = wx - (a[0] + dx * t), ry = wy - (a[1] + dy * t);
+          // Для прежних миров сохраняем прежний порядок округления.
+          const distance2 = out.version >= 5 ? rx * rx + ry * ry : Math.hypot(rx, ry) ** 2;
+          if (distance2 >= half2) continue;
+          const q = distance2 / half2;
+          const profile = plateau ? (1 - q * q) ** 2 : valley ? (1 - q) ** 3 : Math.exp(-2.6 * q);
+          const amp = ampA + (ampB - ampA) * t;
           if (amp <= 0) continue;
           const v = amp * profile;
           const i = row + gx;
-          if (valley && opts.mask && opts.mask[Math.min(h - 1, Math.floor(wy)) * w + Math.min(w - 1, Math.floor(wx))] < 128) continue;
+          if (valley && opts.mask && opts.mask[Math.min(h - 1, Math.floor(gy * cell + cell / 2)) * w +
+              Math.min(w - 1, Math.floor(gx * cell + cell / 2))] < 128) continue;
           if (v > field[i]) field[i] = v;
         }
       }
@@ -281,17 +286,20 @@
         const segs = pts.length - 1;
         const A = plates[i];
         const B = plates[j];
-        const type = A.continental && B.continental
-          ? 'collision'
-          : A.continental !== B.continental
-            ? 'subduction'
-            : 'oceanic';
-        const P = PARAM[type];
+        // Сторона плато едина для пары, в том числе на границе со сменой коры.
+        let plateauX = 0, plateauY = 0;
+        if (out.version >= 4) {
+          const keyA = PG.plateKey(A, i), keyB = PG.plateKey(B, j);
+          const first = hash2(keyA, keyA, seed) > hash2(keyB, keyB, seed);
+          const span = Math.hypot(B.cx - A.cx, B.cy - A.cy) || 1;
+          plateauX = (B.cx - A.cx) / span * (first ? -1 : 1);
+          plateauY = (B.cy - A.cy) / span * (first ? -1 : 1);
+        }
         // Нормаль от A к B: на неё опирается нависающая плита при субдукции.
         let side = 0;
         let nx = 0;
         let ny = 0;
-        if (opts.tectonicVersion === 1 && type === 'subduction') {
+        if (opts.tectonicVersion === 1 && A.continental !== B.continental) {
           const mid = pts[Math.floor(segs / 2)];
           nx = -edge.uy;
           ny = edge.ux;
@@ -321,9 +329,23 @@
           const uy = dy / len;
           const mx = (a[0] + b[0]) * 0.5;
           const my = (a[1] + b[1]) * 0.5;
-          const local = PG.segment(A, B, i, j, mx, my, ux, uy, seed, opts.tectonicVersion);
-          const conv = local.normal;
-          if (out.version >= 3 && A.continental && B.continental && local.motion === 'diverge') {
+          const local = PG.segment(A, B, i, j, mx, my, ux, uy, seed, out.version, opts.crust);
+          const type = local.crustA && local.crustB ? 'collision' : local.crustA !== local.crustB ? 'subduction' : 'oceanic';
+          const P = PARAM[type];
+          if (run && (type !== run.type || (out.version >= 5 && local.upper !== run.upper))) {
+            flushRun(run);
+            run = null;
+          }
+          const conv = local.deformation;
+          // Сжатие и растяжение на изгибах сдвига дают узкие локальные
+          // поднятия и впадины. На прямом чистом сдвиге перепад равен нулю.
+          if (out.version >= 6 && local.motion === 'slide' && Math.abs(local.normal) > CONV_MIN) {
+            const width = Math.max(2 * cell, short * 0.009);
+            const amplitude = 0.065 * clamp((Math.abs(local.normal) - CONV_MIN) / 0.9, 0, 1);
+            const field = local.normal > 0 ? uplift : (out.transformDepth ||= new Float32Array(n));
+            stampSegment(a, b, 0, 0, width, amplitude * envAt(s / segs), amplitude * envAt((s + 1) / segs), field);
+          }
+          if (out.version >= 3 && type === 'collision' && local.motion === 'diverge') {
             rift.push({ a, b, len, strength: clamp((-conv - CONV_MIN) / 1.1, 0, 1) });
           } else if (rift.length) {
             stampRift(rift);
@@ -351,10 +373,18 @@
           const ampB = P.amp * convK * envAt(tb) * noiseAt(tb);
           // Пояс гор идёт по гребню полосы: при субдукции он смещён на
           // нависающую плиту, и горы должны стоять там же, где поднятие.
-          if (!run) run = { type, pts: [[a[0] + offX, a[1] + offY]], sum: 0 };
+          if (!run) run = { type, upper: local.upper, pts: [[a[0] + offX, a[1] + offY]], sum: 0 };
           run.pts.push([b[0] + offX, b[1] + offY]);
           run.sum += ((ampA + ampB) * 0.5) * len;
           stampSegment(a, b, offX, offY, P.half, ampA, ampB);
+          if (out.version >= 4 && type === 'collision' && local.motion === 'converge') {
+            const width = P.half * (0.6 + 0.9 * convK) * (0.6 + 0.4 * envAt((ta + tb) / 2));
+            stampSegment(a, b, plateauX * width * 1.35, plateauY * width * 1.35, width * 1.8,
+              ampA * 0.65, ampB * 0.65, uplift, true);
+            const depth = out.forelandDepth ||= new Float32Array(n);
+            stampSegment(a, b, -plateauX * width * 1.45, -plateauY * width * 1.45, width,
+              ampA * 0.55, ampB * 0.55, depth);
+          }
         }
         stampRift(rift);
         flushRun(run);
@@ -446,10 +476,10 @@
       ? spot.centers.filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)) : null;
   }
 
-  function geology(raw, w, h, seed, hotspots = [], preview = false, version = 2, events = [], volcanoAssets = {}) {
+  function geology(raw, w, h, seed, hotspots = [], preview = false, version = 2, events = [], volcanoAssets = {}, crust, changes) {
     const plates = raw.map(plateOf);
     const geom = AF.PlateGeom;
-    const cells = geom.cells(plates, w, h, seed);
+    const cells = geom.cells(plates, w, h, seed, crust?.boundaryVersion ?? 1, crust?.boundaryOverrides);
     const size = Math.min(w, h);
     const width = size * 0.018;
     const zones = [];
@@ -478,8 +508,8 @@
           if (!len) continue;
           const ux = dx / len, uy = dy / len;
           const mx = (from[0] + to[0]) / 2, my = (from[1] + to[1]) / 2;
-          const { normal, shear, upper, activity, motion, nx, ny } = geom.segment(a, b, i, j, mx, my, ux, uy, seed, version);
-          zones.push({ from, to, a: i, b: j, motion, normal, shear, activity, high: activity === 'high',
+          const { normal, shear, upper, activity, motion, nx, ny, crustA, crustB } = geom.segment(a, b, i, j, mx, my, ux, uy, seed, version, crust);
+          zones.push({ from, to, a: i, b: j, crustA, crustB, motion, normal, nx, ny, shear, activity, high: activity === 'high',
             sinking: upper !== null ? (upper === i ? j : i) : null });
           while (next <= len) {
             if (upper !== null) {
@@ -513,7 +543,7 @@
           spot.x < 0 || spot.x >= w || spot.y < 0 || spot.y >= h || !plates.length) continue;
       const i = hostPlate(cells, plates, spot.x, spot.y);
       const host = plates[i];
-      const source = 'hotspot/' + spot.x + '/' + spot.y;
+      const source = spot.source || 'hotspot/' + spot.x + '/' + spot.y;
       volcanoes.push({ x: spot.x, y: spot.y, hotspot: true, chain, source });
       const track = savedTrack(spot);
       if (track) {
@@ -540,7 +570,30 @@
         oldCenters.push({ x, y, age, chain, source: source + '/' + age });
       }
     }
+    if (changes) {
+      for (let i = volcanoes.length - 1; i >= 0; i--) {
+        const v = volcanoes[i], change = changes[v.source];
+        if (change?.removed) volcanoes.splice(i, 1);
+        else if (change) volcanoes[i] = { ...v, ...change, source: v.source };
+      }
+      for (const [source, v] of Object.entries(changes)) {
+        if (source.startsWith('manual/') && !v.removed) volcanoes.push({ ...v, source, manual: true });
+      }
+    }
     return { zones, volcanoes, oldCenters, width };
+  }
+
+  function inspect(raw, w, h, seed, crust, data, pos) {
+    const plates = raw.map(plateOf);
+    const cells = AF.PlateGeom.cells(plates, w, h, seed, crust?.boundaryVersion ?? 1, crust?.boundaryOverrides);
+    const index = hostPlate(cells, plates, pos.x, pos.y);
+    const continental = crust?.shapes ? AF.PlateGeom.continentalCrust(crust, pos.x, pos.y) : plates[index].continental;
+    let nearest = null, distance = Infinity;
+    for (const z of data.zones) {
+      const { d } = distToSeg(pos.x, pos.y, ...z.from, ...z.to);
+      if (d < distance) { distance = d; nearest = z; }
+    }
+    return { index, continental, nearest, distance, activity: distance <= data.width ? nearest.activity : 'low' };
   }
 
   function pickGeology(layer, pos, radius, onLand = false) {
@@ -570,5 +623,48 @@
     return best;
   }
 
-  AF.Tectonics = { build, geology, pickGeology, VERSION };
+  // Поперечные профили в метрах. На стыках выбираем сильнейший вклад,
+  // чтобы глубина не зависела от числа отрезков в ломаной.
+  function oceanFloor(world, w, h, grid, distance) {
+    const { gw, gh, cell, kind } = grid;
+    const { plates, seed, params } = world;
+    const { zones } = geology(plates, w, h, seed, [], false, params.tectonicVersion, [], {}, params.crust);
+    const short = Math.min(w, h);
+    const delta = new Int16Array(gw * gh);
+    for (const z of zones) {
+      const trench = z.sinking != null;
+      if (!trench && (z.motion !== 'diverge' || z.crustA || z.crustB || z.normal >= -0.05)) continue;
+      const strength = clamp(Math.abs(z.normal) / 1.2, 0, 1);
+      const width = trench ? Math.max(2 * cell, short * 0.012) : Math.max(3 * cell, short * 0.045);
+      const offset = trench ? (z.sinking === z.a ? -1 : 1) * width * 0.8 : 0;
+      const ax = z.from[0] + offset * z.nx, ay = z.from[1] + offset * z.ny;
+      const bx = z.to[0] + offset * z.nx, by = z.to[1] + offset * z.ny;
+      const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - width) / cell));
+      const x1 = Math.min(gw - 1, Math.floor((Math.max(ax, bx) + width) / cell));
+      const y0 = Math.max(0, Math.floor((Math.min(ay, by) - width) / cell));
+      const y1 = Math.min(gh - 1, Math.floor((Math.max(ay, by) + width) / cell));
+      const amplitude = trench ? 2200 + 3200 * strength : -1400 - 1500 * strength;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * gw + x;
+        if (kind[i] !== AF.OceanFlow.OCEAN) continue;
+        const q = distToSeg((x + 0.5) * cell, (y + 0.5) * cell, ax, ay, bx, by).d / width;
+        if (q >= 1) continue;
+        const value = Math.round(amplitude * (1 - q * q) ** 3);
+        if (Math.abs(value) > Math.abs(delta[i])) delta[i] = value;
+      }
+    }
+    const data = new Uint16Array(gw * gh);
+    const scale = Math.max(4, short / cell * 0.055);
+    for (let i = 0; i < data.length; i++) {
+      if (kind[i] !== AF.OceanFlow.OCEAN) continue;
+      const shelf = clamp((distance[i] - 0.5) / scale, 0, 1);
+      const slope = shelf * shelf * (3 - 2 * shelf);
+      const rough = fbm(i % gw / scale, Math.floor(i / gw) / scale, seed + 701, 3);
+      const basin = 4500 + 900 * rough + delta[i];
+      data[i] = Math.round(30 + 170 * shelf + slope * (basin - 200));
+    }
+    return { gw, gh, cell, data };
+  }
+
+  AF.Tectonics = { build, geology, inspect, pickGeology, oceanFloor, VERSION };
 })();

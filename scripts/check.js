@@ -60,6 +60,7 @@ const CHECKS = [
   // -------------------------------------------------------- мир и его форма
   { name: 'plate-test', file: 'scripts/plate-test.js', tags: ['gen', 'slow'], note: 'плиты: ядра, границы, соседства' },
   { name: 'plates-shape', file: 'scripts/tests/plates-shape.js', tags: ['gen'], note: 'форма плит: прямые участки, площади' },
+  { name: 'plate-authoring', file: 'scripts/tests/plate-authoring.js', tags: ['gen'], note: 'ручные границы, участки коры и горячие точки' },
   { name: 'island-test', file: 'scripts/island-test.js', tags: ['gen', 'slow'], note: 'острова: размер, зазоры, форма' },
   { name: 'coast-artifacts', file: 'scripts/tests/coast-artifacts.js', tags: ['gen'], note: 'берег: квадратная вода и прямые стены' },
   { name: 'coastsnap', file: 'scripts/tests/coastsnap.js', tags: ['fast', 'gen'], note: 'обхват берега страной' },
@@ -88,6 +89,9 @@ const CHECKS = [
   { name: 'marsh-test', file: 'scripts/tests/marsh-test.js', args: ['1600', '1000'], tags: ['gen', 'slow'], note: 'болота: где, уклон, вода, площадь' },
 
   // ------------------------------------------------------- рельеф и климат
+  { name: 'continental-collision', file: 'scripts/tests/continental-collision.js', tags: ['gen'], note: 'профиль столкновения, водосборы и осадки на склонах' },
+  { name: 'transform-boundaries', file: 'scripts/tests/transform-boundaries.js', tags: ['gen'], note: 'сдвиги и полярность океанической субдукции' },
+  { name: 'bathymetry', file: 'scripts/tests/bathymetry.js', tags: ['gen'], note: 'глубины океана, желоба и срединные хребты' },
   { name: 'tectonics', file: 'scripts/tests/tectonics.js', args: ['--no-big'], tags: ['gen', 'slow'], note: 'тектоника: один рельеф для рек и гор' },
   { name: 'mountains', file: 'scripts/tests/mountains.js', tags: ['gen', 'slow'], note: 'горы: пояса, форма, LOD, стык' },
   { name: 'climate', file: 'scripts/tests/climate.js', tags: ['gen', 'slow', 'perf'], note: 'климат: пояса, дождевая тень, биомы' },

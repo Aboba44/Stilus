@@ -781,6 +781,34 @@
       };
     }
 
+    hasBathymetry() {
+      const params = this.world?.params;
+      return params?.bathymetryVersion === 1 && params.tectonics === 1 && !params.sketch &&
+        this.world.plates?.length >= 2 && !!window.AF.OceanFlow?.waterKinds && !!window.AF.Hydro?.bathymetry;
+    }
+
+    oceanDepths() {
+      if (!this.hasBathymetry()) return null;
+      if (this._bathymetry?.world !== this.world || this._bathymetry.mask !== this.mask) {
+        const grid = window.AF.Hydro.bathymetry(this.mask, this.w, this.h, this.world);
+        this._bathymetry = { world: this.world, mask: this.mask, grid };
+      }
+      return this._bathymetry.grid;
+    }
+
+    oceanDepthAt(x, y, grid = this.oceanDepths()) {
+      if (!grid || x < 0 || y < 0 || x >= this.w || y >= this.h || this.mask[Math.floor(y) * this.w + Math.floor(x)] >= 128) return 0;
+      const { gw, gh, cell, data } = grid;
+      if (!data[Math.floor(y / cell) * gw + Math.floor(x / cell)]) return 0;
+      const u = clamp(x / cell - 0.5, 0, gw - 1), v = clamp(y / cell - 0.5, 0, gh - 1);
+      const col = Math.floor(u), row = Math.floor(v);
+      const a = row * gw + col, b = col + 1 < gw ? a + 1 : a;
+      const step = row + 1 < gh ? gw : 0;
+      const top = data[a] + (data[b] - data[a]) * (u - col);
+      const bottom = data[a + step] + (data[b + step] - data[a + step]) * (u - col);
+      return Math.round(top + (bottom - top) * (v - row));
+    }
+
     /**
      * Шкала высот для режима «Высоты»: LUT «номер корзины высоты → цвет» и
      * подписи легенды.
@@ -2043,7 +2071,7 @@
       return { layer, bb: bb || HYDRO_EMPTY };
     }
 
-    renderInto(img, outW, outH, wx0, wy0, stride, screenPx, previewOcean = false) {
+    renderInto(img, outW, outH, wx0, wy0, stride, screenPx, previewOcean = false, geoPreview = null) {
       if (outW <= 0 || outH <= 0) return;
       if (!this.sdfHalf) this.rebuildSdfAll();
       const shoreW = Math.max(6, this.palette.shore || 40);
@@ -2051,11 +2079,11 @@
       // Кусок карты (см. WorldDoc) держит только свой прямоугольник, поэтому
       // ему задают смещение — иначе шум, рваный край и текстуры поедут
       // относительно мира и на стыке появится шов.
-      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW, screenPx, previewOcean);
+      this.#shadeFromSdf(img, outW, outH, wx0 + this.originX, wy0 + this.originY, stride, shoreW, screenPx, previewOcean, geoPreview);
     }
 
     /** Цвет по знаковому расстоянию (берётся из кэша поля). */
-    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW, screenPx, previewOcean) {
+    #shadeFromSdf(img, outW, outH, wx0, wy0, stride, shoreW, screenPx, previewOcean, geoPreview) {
       const W = this.w;
       const H = this.h;
       const mask = this.mask;
@@ -2139,6 +2167,7 @@
       const oceanFlow = previewOcean || vis.oceanFlow;
       const showLand = vis.land !== false;
       const showWater = vis.water !== false;
+      const depths = showWater && vis.heights && vis.climate !== false ? this.oceanDepths() : null;
       const showRivers = vis.rivers !== false;
       const showMarshes = vis.marshes !== false;
       // Биомы и снег: цвет суши по климату. Слой вида, а не данных.
@@ -2185,7 +2214,7 @@
       // Горы — свой векторный слой: он не зависит от воды и слоёв символов.
       const mtnList = this.mountains && this.mountains.visible !== false ? this.mountains.triangles : null;
       const volcanic = (world?.plates?.length || this.geologicEvents?.length) && window.AF.Volcanoes
-        ? window.AF.Volcanoes.tile(this, outW, outH, wx0, wy0, stride, vis) : null;
+        ? window.AF.Volcanoes.tile(this, outW, outH, wx0, wy0, stride, vis, geoPreview) : null;
       const volcanicPixels = volcanic?.pixels;
       const mtnData = mtnList && mtnList.length ? this.#buildMountainLayer(outW, outH, wx0, wy0, stride, volcanic?.cones) : null;
       // Страны — свой векторный слой: кромки контуров, ничего больше.
@@ -2295,6 +2324,14 @@
           let r = sDeep[0] + (sShallow[0] - sDeep[0]) * shallowW;
           let g = sDeep[1] + (sShallow[1] - sDeep[1]) * shallowW;
           let b = sDeep[2] + (sShallow[2] - sDeep[2]) * shallowW;
+          const metres = depths && d < 0 ? this.oceanDepthAt(x, y, depths) : 0;
+          if (metres) {
+            const shallow = Math.max(0, 1 - metres / 5000);
+            const shade = 1 - 0.6 * Math.min(1, Math.max(0, metres - 5000) / 6000);
+            r = (sDeep[0] + (sShallow[0] - sDeep[0]) * shallow) * shade;
+            g = (sDeep[1] + (sShallow[1] - sDeep[1]) * shallow) * shade;
+            b = (sDeep[2] + (sShallow[2] - sDeep[2]) * shallow) * shade;
+          }
 
           // текстура воды ложится на базовый градиент, а прибой и тень — поверх
           if (waterTex && texStrength > 0) {
@@ -2387,13 +2424,13 @@
             }
             // 12 °C — середина шкалы: там цвет остаётся палитровым.
             const warmK = clamp((tv - 12) / 16, 0, 1) * 0.5;
-            if (warmK > 0) {
+            if (!metres && warmK > 0) {
               r += (seaWarm[0] - r) * warmK;
               g += (seaWarm[1] - g) * warmK;
               b += (seaWarm[2] - b) * warmK;
             }
             const coldK = clamp((12 - tv) / 22, 0, 1) * 0.55;
-            if (coldK > 0) {
+            if (!metres && coldK > 0) {
               r += (seaCold[0] - r) * coldK;
               g += (seaCold[1] - g) * coldK;
               b += (seaCold[2] - b) * coldK;
@@ -2910,6 +2947,7 @@
 
     /** Применить сгенерированный мир: документу нужны маска и реки. */
     applyWorld(world) {
+      this._bathymetry = null;
       // В документе держим только то, что читает рендер и сохранение.
       // height (4 байта на пиксель) и shade (1 байт) рисованию больше не нужны:
       // суша ровная, рельеф не считается. На 24 Мп это 120 МБ, которые иначе
@@ -2928,6 +2966,7 @@
 
     /** Убрать слои мира (остаётся только маска суши). */
     clearWorld() {
+      this._bathymetry = null;
       this.world = null;
       this.hydro = null;
       this.mountains = null;
@@ -2936,6 +2975,7 @@
     }
 
     setMask(mask) {
+      this._bathymetry = null;
       this.mask = mask;
       this.sdfHalf = null;
       this._terrain = null;

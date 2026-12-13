@@ -165,6 +165,7 @@
           cell: opts.cell,
           tectonics: 1,
           tectonicVersion: opts.tectonicVersion,
+          crust: opts.crust,
           plates: opts.plates,
           hotspots: opts.hotspots
         })
@@ -183,6 +184,7 @@
     if (!tectonic && tectonicOn && AF.Tectonics && AF.Tectonics.build) {
       tectonic = AF.Tectonics.build({
         tectonicVersion: opts.tectonicVersion,
+        crust: opts.crust,
         plates: opts.plates,
         hotspots: opts.hotspots,
         mask: opts.mask,

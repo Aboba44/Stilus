@@ -99,7 +99,7 @@
   await wait(400);
   eq(drawer.inert, true, 'панель карты закрыта');
   eq(systemsDrawer.inert, false, 'панель систем открыта');
-  eq([...systemsDrawer.children].map(b => b.querySelector(':scope > .tool')?.id || b.id).join(','), 'land-tool,water-tool,tectonics-tool', 'состав систем');
+  eq([...systemsDrawer.children].map(b => b.querySelector(':scope > .tool')?.id || b.id).join(','), 'land-tool,water-tool', 'состав систем');
   for (const id of ['land-tool', 'water-tool']) {
     const button = document.getElementById(id);
     button.click();
@@ -148,6 +148,9 @@
   eq(document.getElementById('climate-block').hidden, false, 'панель климата видна');
   document.getElementById('climate-close').click();
   systems.click();
+  document.getElementById('tectonics-toggle').click();
+  eq(systemsDrawer.inert, true, 'тектоника закрывает системы');
+  eq(document.getElementById('tectonics-drawer').inert, false, 'открывается меню тектоники');
   document.getElementById('tectonics-tool').click();
   eq(window.__stilus.tectonicsOverview, true, 'открытие обзора тектоники');
   document.getElementById('tectonics-overview-close').click();

@@ -252,12 +252,13 @@
     // Тектоника — после нормировки и только на суше. Ноль в поле не меняет
     // результат: e + 0 === e, поэтому tectonics=0 остаётся побитово старым.
     if (tectonics) {
-      const { uplift, riftDepth } = tectonics;
+      const { uplift, riftDepth, forelandDepth, transformDepth } = tectonics;
       for (let i = 0; i < e.length; i++) {
         if (!land[i]) continue;
         // У моря понижение затухает с высотой. Отдельно прибавленный горный
         // пояс сохраняет свою амплитуду и в месте пересечения с долиной.
-        if (riftDepth?.[i] > 0) e[i] -= riftDepth[i] * e[i] / (e[i] + riftDepth[i]);
+        const depth = Math.max(riftDepth?.[i] || 0, forelandDepth?.[i] || 0, transformDepth?.[i] || 0);
+        if (depth > 0) e[i] -= depth * e[i] / (e[i] + depth);
         if (uplift[i] > 0) e[i] += uplift[i];
       }
     }
@@ -274,6 +275,7 @@
     try {
       return AF.Tectonics.build({
         tectonicVersion: opts.tectonicVersion,
+        crust: opts.crust,
         plates: opts.plates,
         hotspots: opts.hotspots,
         mask,
@@ -3758,7 +3760,18 @@
     };
   }
 
+  // Глубины восстанавливаются из текущего берега независимо от снимка климата.
+  function bathymetry(mask, w, h, world) {
+    const cell = pickCell(w, h);
+    const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
+    const kind = AF.OceanFlow.waterKinds({ gw, gh, cell }, { w, h, data: mask, scale: 1 });
+    // В обратной маске тот же проход измеряет расстояние от воды до суши.
+    const distance = distanceToSea(kind, gw, gh);
+    return AF.Tectonics.oceanFloor(world, w, h, { gw, gh, cell, kind }, distance);
+  }
+
   AF.Hydro = {
+    bathymetry,
     build,
     riverSeasonality,
     lakeMinShareFrom,

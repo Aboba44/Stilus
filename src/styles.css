@@ -335,9 +335,19 @@ body {
   display: grid;
   grid-template-columns: 1.25fr 1fr .9fr 1.15fr .8fr;
 }
-#climate-drawer .tool { min-width: 0; padding-inline: 2px; }
-#climate-drawer svg {
+#tectonics-drawer { display: grid; width: 640px; grid-template-columns: .75fr .75fr 1.2fr 1.15fr .9fr 1.3fr .85fr; }
+#tectonics-drawer .tool, #climate-drawer .tool { min-width: 0; padding-inline: 2px; }
+#tectonics-drawer svg, #climate-drawer svg {
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+@media (max-width: 980px) {
+  .tools-toggle { padding-inline: 5px; font-size: 11px; }
+  .tools-toggle svg { display: none; }
+  .brand-sub { display: none; }
+}
+@media (max-width: 750px) {
+  #tectonics-drawer { width: 420px; grid-template-columns: repeat(4, 1fr); }
+  #tectonics-drawer .tool { white-space: normal; }
 }
 .tools-drawer.open > * { opacity: 1; transform: none; }
 
@@ -463,6 +473,9 @@ body {
 .stage.pan-tool canvas { cursor: grab; }
 .stage.edit-tool canvas { cursor: default; }
 .stage.plate-edit canvas { cursor: default; }
+.stage.plate-edit.plate-place canvas { cursor: crosshair; }
+#plate-authoring { margin-top: 10px; }
+#plate-block [hidden] { display: none; }
 
 /* Легенды видимых слоёв карты. */
 .map-legends {
@@ -477,6 +490,7 @@ body {
   pointer-events: none; user-select: none;
 }
 .height-legend { width: 168px; }
+#depth-legend { margin-top: 7px; }
 .height-legend[hidden], .ocean-legend[hidden] { display: none; }
 .ocean-scale { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .ocean-legend-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -594,16 +608,23 @@ body {
 .plate-actions { margin-top: 10px; }
 .plate-actions .btn { flex: 1; padding: 7px 8px; font-size: 12px; }
 #plate-block { position: relative; }
-#plate-block.overview > :not(.tectonics-overview) { filter: blur(3px); opacity: .45; pointer-events: none; user-select: none; }
-.tectonics-overview { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 14px; }
-.tectonics-overview[hidden] { display: none; }
+#tectonics-toggle.active, #tectonics-modes [aria-pressed="true"], #tectonics-inspect[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft);
+}
+#tectonics-modes .btn { padding-inline: 4px; }
+#tectonics-modes #tectonics-edit { flex: 1.5; }
+#tectonics-draft { color: var(--accent); }
+#tectonics-inspect, #plate-note { margin-bottom: 10px; }
+#tectonics-apply, #tectonics-overview-close { margin-top: 10px; }
+#volcano-name { background-image: none; cursor: text; }
+#geo-layers label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+#geo-card:empty, #tectonics-legend:empty { display: none; }
+.stage.tectonics-pick canvas { cursor: crosshair; }
 .tectonics-overview-card { box-sizing: border-box; width: 100%; min-width: 0; padding: 14px; border: 1px solid var(--accent-line); border-radius: 9px; background: var(--card); box-shadow: var(--shadow); }
 .tectonics-overview-card b { display: block; font-size: 12px; color: var(--text); }
 .tectonics-overview-card p { margin: 7px 0 12px; font-size: 11px; line-height: 1.45; color: var(--text-dim); }
 .tectonics-overview-card .btn + .btn { margin-top: 6px; }
 .tectonics-overview-card .btn { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
-#plate-block.overview > :not(.tectonics-overview) { display: none; }
-#plate-block.overview .tectonics-overview { position: static; display: block; padding: 0; }
 .tectonics-overview-card > label { display: block; margin-top: 6px; }
 #geo-history summary { cursor: pointer; }
 #geo-card { margin-block: 10px; padding-inline-start: 8px; border-inline-start: 2px solid var(--accent-line); font-size: 12px; }
@@ -1661,7 +1682,8 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 .ui-settings .controls-hint { margin-top: 2px; }
 
 /* Простой режим: инструменты уровня мира спрятаны, данные не тронуты */
-body.simple-mode #tectonics-tool,
+body.simple-mode #tectonics-toggle,
+body.simple-mode #tectonics-drawer,
 body.simple-mode #climate-toggle,
 body.simple-mode #climate-drawer,
 body.simple-mode #biome-tool,

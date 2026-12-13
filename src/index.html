@@ -73,6 +73,10 @@
       <span data-i18n="Системы">Системы</span>
     </button>
 
+    <button class="top-utility tools-toggle" id="tectonics-toggle" type="button" aria-expanded="false" aria-controls="tectonics-drawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19 9 6l4 7 3-5 6 11zM6 12l3 1 2-2"/></svg>
+      <span data-i18n="Тектоника">Тектоника</span>
+    </button>
     <button class="top-utility tools-toggle" id="climate-toggle" type="button" aria-expanded="false" aria-controls="climate-drawer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
       <span data-i18n="Климат">Климат</span>
@@ -243,9 +247,28 @@
         </div>
       </div>
 
-      <button class="tool" id="tectonics-tool" data-action="edit-plates" title="Редактор тектоники" data-i18n-title="Редактор тектоники" aria-pressed="false">
-        <svg viewBox="0 0 24 24"><path d="M12 3.4 20.6 12 12 20.6 3.4 12z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 7v10M7 12h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        <span data-i18n="Тектоника">Тектоника</span>
+    </div>
+    <div class="tools-drawer" id="tectonics-drawer" aria-hidden="true" inert>
+      <button class="tool" id="tectonics-tool" data-tectonics-section="overview" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18"/></svg><span data-i18n="Обзор">Обзор</span>
+      </button>
+      <button class="tool" data-tectonics-section="plate" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l9-2 9 4-2 13-10 1-6-5zM12 3l-2 9-7 4m7-4 9 8"/></svg><span data-i18n="Плиты">Плиты</span>
+      </button>
+      <button class="tool" data-tectonics-section="boundary" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2l-4 7 4 5-5 8M2 11h5l-2-2m2 2-2 2m17 0h-5l2-2m-2 2 2 2"/></svg><span data-i18n="Границы плит">Границы плит</span>
+      </button>
+      <button class="tool" data-tectonics-section="crust" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-4 10 4-10 4zM2 12l10 4 10-4M2 17l10 4 10-4"/></svg><span data-i18n="Земная кора">Земная кора</span>
+      </button>
+      <button class="tool" data-tectonics-section="volcano" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20l7-12 3 2 3-2 7 12zM12 5V2M8 5l-2-2m10 2 2-2"/></svg><span data-i18n="Вулканы">Вулканы</span>
+      </button>
+      <button class="tool" data-tectonics-section="hotspot" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15a6 6 0 1 0 12 0 6 6 0 1 0-12 0M9 15h.1M14 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M21 2h.1"/></svg><span data-i18n="Горячие точки">Горячие точки</span>
+      </button>
+      <button class="tool" data-tectonics-section="events" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span data-i18n="События">События</span>
       </button>
     </div>
     <div class="tools-drawer" id="climate-drawer" aria-hidden="true" inert>
@@ -288,6 +311,11 @@
         <div class="height-legend-title" data-i18n="Высоты">Высоты</div>
         <div class="height-legend-bar" id="height-legend-bar"></div>
         <div class="height-legend-ticks" id="height-legend-ticks"></div>
+        <div id="depth-legend" hidden>
+          <div class="height-legend-title" data-i18n="Глубина океана">Глубина океана</div>
+          <div class="height-legend-bar" id="depth-legend-bar"></div>
+          <div class="height-legend-ticks" id="depth-legend-ticks"></div>
+        </div>
       </div>
       </div>
       <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text" data-i18n="Строим карту…">Строим карту…</span></div>
@@ -365,10 +393,53 @@
       </section>
       <section class="panel-block" id="plate-block" hidden>
         <h3>
-          <span data-i18n="Плиты">Плиты</span>
+          <span id="tectonics-heading" data-i18n="Плиты">Плиты</span>
           <span class="hint" id="plate-count">—</span>
         </h3>
+        <div class="plate-tools" id="tectonics-modes">
+          <button class="btn" id="tectonics-view" aria-pressed="true" data-i18n="Просмотр">Просмотр</button>
+          <button class="btn" id="tectonics-edit" aria-pressed="false" data-i18n="Редактирование">Редактирование</button>
+        </div>
+        <p class="panel-note" id="tectonics-draft" hidden data-i18n="Черновик · изменения ещё не применены">Черновик · изменения ещё не применены</p>
+        <button class="btn btn-wide" id="tectonics-inspect" aria-pressed="false" data-i18n="Что здесь?">Что здесь?</button>
+        <div id="tectonics-controls">
         <p class="panel-note" id="plate-help" data-i18n="Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.">Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.</p>
+        <div id="plate-authoring" hidden>
+          <div class="plate-tools">
+            <button class="btn btn-ghost" id="plate-undo" data-i18n="Шаг назад">Шаг назад</button>
+            <button class="btn btn-ghost" id="plate-redo" data-i18n="Шаг вперёд">Шаг вперёд</button>
+          </div>
+        </div>
+        <div id="plate-objects" hidden>
+          <label class="field">
+            <span id="plate-object-label"></span>
+            <select class="select-input" id="plate-object"></select>
+          </label>
+          <div class="plate-tools">
+            <button class="btn btn-ghost" id="plate-place" data-i18n="Добавить">Добавить</button>
+            <button class="btn btn-ghost" id="plate-remove" data-i18n="Удалить">Удалить</button>
+          </div>
+          <label class="check" id="plate-crust-kind">
+            <input type="checkbox" id="plate-crust-land" />
+            <span data-i18n="Континентальная кора">Континентальная кора</span>
+          </label>
+          <label class="field">
+            <span><span id="plate-value-label"></span> <b id="plate-value-text"></b></span>
+            <input type="range" id="plate-value" />
+          </label>
+        </div>
+        <div id="volcano-controls" hidden>
+          <label class="field"><span data-i18n="Вулкан">Вулкан</span><select class="select-input" id="volcano-choice"></select></label>
+          <div class="plate-tools">
+            <button class="btn btn-ghost" id="volcano-add" data-i18n="Добавить">Добавить</button>
+            <button class="btn btn-ghost" id="volcano-remove" data-i18n="Удалить">Удалить</button>
+          </div>
+          <label class="field"><span data-i18n="Имя">Имя</span><input class="select-input" id="volcano-name" maxlength="80"></label>
+          <label class="check"><input type="checkbox" id="volcano-active"><span data-i18n="Действующий вулкан">Действующий вулкан</span></label>
+          <label class="field"><span data-i18n-label="Радиус">Радиус <b id="volcano-radius-text"></b></span>
+            <input type="range" id="volcano-radius" min="4" max="100" step="1"></label>
+        </div>
+        <div id="plate-cores">
         <div class="plate-list" id="plate-list"></div>
         <div class="plate-tools">
           <button class="btn btn-ghost" data-plate-act="add" title="Добавить океаническую плиту" data-i18n-title="Добавить океаническую плиту" data-i18n="+ Плита">+ Плита</button>
@@ -386,23 +457,19 @@
           <span data-i18n-label="Направление">Направление <b id="plate-angle-val">—</b></span>
           <input type="range" id="plate-angle" min="-180" max="180" step="1" value="0" />
         </label>
-        <div class="plate-preview" id="plate-preview-box">
-          <canvas id="plate-preview-canvas" width="236" height="96" aria-label="Предпросмотр суши по черновику плит" data-i18n-aria="Предпросмотр суши по черновику плит"></canvas>
-          <button class="btn btn-ghost" id="plate-preview" data-i18n="Предпросмотр суши">Предпросмотр суши</button>
         </div>
-        <div class="plate-actions">
-          <button class="btn btn-ghost" id="plate-cancel" data-i18n="Отмена">Отмена</button>
-          <button class="btn btn-accent" id="plate-apply" data-i18n="Пересобрать мир">Пересобрать мир</button>
         </div>
         <p class="panel-note" id="plate-note" data-i18n="Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.">Выберите плиту. Пересборка меняет берег, реки и острова; символы и надписи остаются на месте.</p>
         <div class="tectonics-overview" id="tectonics-overview" hidden>
           <div class="tectonics-overview-card">
-            <b data-i18n="Обзор тектоники">Обзор тектоники</b>
             <p id="tectonics-legacy" hidden data-i18n="Эта карта использует прежнюю модель тектонического рельефа.">Эта карта использует прежнюю модель тектонического рельефа.</p>
+            <div id="geo-layers">
             <label><input id="geo-volcanoes" type="checkbox" checked> <span data-i18n="Вулканы и горячие точки">Вулканы и горячие точки</span></label>
             <p data-i18n="▲ Активный вулкан · ○ Старый вулканический центр">▲ Активный вулкан · ○ Старый вулканический центр</p>
             <label><input id="geo-zones" type="checkbox" checked> <span data-i18n="Сейсмическая активность">Сейсмическая активность</span></label>
             <p data-i18n="Красная полоса — высокая активность, янтарная — средняя. Вне полос активность низкая.">Красная полоса — высокая активность, янтарная — средняя. Вне полос активность низкая.</p>
+            </div>
+            <p id="tectonics-legend"></p>
             <section id="geo-card" aria-live="polite"></section>
             <details id="geo-history">
               <summary data-i18n="Геологические события">Геологические события</summary>
@@ -425,11 +492,19 @@
               <button class="btn btn-ghost btn-wide" id="geo-cancel" data-i18n="Отмена">Отмена</button>
               </div>
             </details>
-            <p id="tectonics-edit-note" data-i18n="Чтобы изменить плиты, перейдите в режим редактирования. После правок понадобится пересобрать мир.">Чтобы изменить плиты, перейдите в режим редактирования. После правок понадобится пересобрать мир.</p>
-            <button class="btn btn-accent btn-wide" id="tectonics-edit" data-i18n="Перейти в режим редактирования плит">Перейти в режим редактирования плит</button>
-            <button class="btn btn-ghost btn-wide" id="tectonics-overview-close" data-i18n="Готово">Готово</button>
           </div>
         </div>
+        <div id="tectonics-apply" hidden>
+          <div class="plate-preview" id="plate-preview-box">
+            <canvas id="plate-preview-canvas" width="236" height="96" aria-label="Предпросмотр суши по черновику плит" data-i18n-aria="Предпросмотр суши по черновику плит"></canvas>
+            <button class="btn btn-ghost" id="plate-preview" data-i18n="Предпросмотр суши">Предпросмотр суши</button>
+          </div>
+          <div class="plate-actions">
+            <button class="btn btn-ghost" id="plate-cancel" data-i18n="Отмена">Отмена</button>
+            <button class="btn btn-accent" id="plate-apply" data-i18n="Пересобрать мир">Пересобрать мир</button>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-wide" id="tectonics-overview-close" data-i18n="Готово">Готово</button>
       </section>
 
       <section class="panel-block" id="brush-block">

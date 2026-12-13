@@ -12,23 +12,30 @@
       doc.mask[Math.floor(y) * doc.w + Math.floor(x)] > 127;
   }
 
-  function centers(doc) {
+  function coneRadius(doc, p) {
+    if (!p) return 4;
+    const phase = ((p.x * 0.13 + p.y * 0.29) % tau);
+    return clamp(p.radius || p.shapes?.[0]?.r1 || Math.min(doc.w, doc.h) * (0.015 + 0.002 * Math.sin(phase)), 4, 100);
+  }
+
+  function centers(doc, preview) {
     const world = doc.world;
     if (!world?.plates?.length || !AF.Tectonics) return [];
-    const previous = cache.get(doc);
+    const geo = preview || doc;
+    const previous = cache.get(geo);
     if (previous?.world === world && previous.plates === world.plates && previous.hotspots === world.hotspots &&
-        previous.seed === world.seed && previous.events === doc.geologicEvents && previous.assets === doc.volcanoAssets) return previous.centers;
-    const data = AF.Tectonics.geology(world.plates, doc.w, doc.h, world.seed || doc.seed || 1,
-      world.hotspots || [], false, world.params?.tectonicVersion ?? 1, doc.geologicEvents, doc.volcanoAssets);
-    const size = Math.min(doc.w, doc.h);
+        previous.seed === world.seed && previous.events === geo.geologicEvents && previous.assets === geo.volcanoAssets &&
+        previous.changes === geo.volcanoEdits) return previous.centers;
+    const data = preview?.data || AF.Tectonics.geology(world.plates, doc.w, doc.h, world.seed || doc.seed || 1,
+      world.hotspots || [], false, world.params?.tectonicVersion ?? 1, doc.geologicEvents, doc.volcanoAssets, world.params?.crust, doc.volcanoEdits);
     const list = [...data.volcanoes, ...data.oldCenters].map(p => {
-      const age = p.age || 0;
+      const age = p.active === false ? 7 : p.age || 0;
       const phase = ((p.x * 0.13 + p.y * 0.29) % tau);
-      const radius = clamp(p.shapes?.[0]?.r1 || size * (0.015 + 0.002 * Math.sin(phase)), 4, 100);
+      const radius = coneRadius(doc, p);
       return { x: p.x, y: p.y, age, phase, radius, source: p.source };
     });
-    cache.set(doc, { world, seed: world.seed, plates: world.plates, hotspots: world.hotspots,
-      events: doc.geologicEvents, assets: doc.volcanoAssets, centers: list });
+    cache.set(geo, { world, seed: world.seed, plates: world.plates, hotspots: world.hotspots,
+      events: geo.geologicEvents, assets: geo.volcanoAssets, changes: geo.volcanoEdits, centers: list });
     return list;
   }
 
@@ -48,7 +55,8 @@
 
   // Все выборки привязаны к мировой сетке. Полоса PNG и экранный тайл
   // воспроизводят тот же склон и тот же след извержения.
-  function tile(doc, width, height, x0, y0, stride, visibility) {
+  function tile(doc, width, height, x0, y0, stride, visibility, preview = null) {
+    const geo = preview || doc;
     const cones = [];
     let pixels = null;
     function paint(cx, cy, radius, sample) {
@@ -75,7 +83,7 @@
       pixels[i + 3] = 255 * alpha;
     }
 
-    for (const v of centers(doc)) {
+    for (const v of centers(doc, preview)) {
       const land = landAt(doc, v.x, v.y);
       if (land ? visibility.land === false || visibility.volcanoes === false :
         visibility.water === false || !visibility.submarineVolcanoes) continue;
@@ -84,7 +92,7 @@
       const radius = v.radius;
       if (v.x + radius * 1.22 < x0 || v.y + radius * 1.22 < y0 ||
           v.x - radius * 1.22 > x0 + width * stride || v.y - radius * 1.22 > y0 + height * stride) continue;
-      const rel = doc.volcanoAssets?.[v.source];
+      const rel = geo.volcanoAssets?.[v.source];
       const image = rel && doc.volcanoImage?.(rel);
       if (image) {
         const sprite = spriteFor(image);
@@ -117,7 +125,7 @@
       });
     }
 
-    for (const e of doc.geologicEvents || []) {
+    for (const e of geo.geologicEvents || []) {
       if (e.kind !== 'eruption' || !e.effects || visibility.volcanoes === false || visibility.land === false) continue;
       const unit = clamp(Math.min(doc.w, doc.h) * 0.018, 8, 100);
       if (e.x + unit * 5 < x0 || e.x - unit * 5 > x0 + width * stride ||
@@ -172,5 +180,5 @@
     return { pixels, cones };
   }
 
-  AF.Volcanoes = { tile };
+  AF.Volcanoes = { tile, radius: coneRadius };
 })();

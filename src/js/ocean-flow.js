@@ -268,5 +268,9 @@
     cache.set(doc, { cl, field });
     return field;
   }
-  AF.OceanFlow = { build, forMap, transportHeat, landFromLinks, invalidate: doc => cache.delete(doc), OCEAN, INLAND_SEA, LAKE, EAST, SOUTH };
+  function waterKinds(grid, raster) {
+    return findBasins(waterLinks(grid, raster), grid.gw, grid.gh).kind;
+  }
+
+  AF.OceanFlow = { build, forMap, transportHeat, landFromLinks, waterKinds, invalidate: doc => cache.delete(doc), OCEAN, INLAND_SEA, LAKE, EAST, SOUTH };
 })();

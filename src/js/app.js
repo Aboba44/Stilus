@@ -186,6 +186,10 @@
     chunkPreview: { key: '', world: null, building: false, modified: false },
     worldSketch: { source: null, seed: 0, preview: null, worker: null, applying: false, origins: [] },
     tectonicsOverview: false,
+    tectonicsOpen: false,
+    tectonicsSection: 'overview',
+    geoInspect: false,
+    geoProbe: null,
     geoLayer: null,
     geoPoint: null,
     geoSelection: null,
@@ -429,7 +433,7 @@
     state.dirty = dirty;
     el.statusDirty.textContent = dirty ? T('Не сохранено') : T('Сохранено');
     el.statusDirty.className = dirty ? 'unsaved' : 'saved';
-    if (changed) window.api.markDirty(dirty);
+    if (changed) window.api.markDirty(dirty || !!state.doc?.plateEdits?.modified);
   }
 
   function busy(text) {
@@ -596,7 +600,8 @@
       forestLayer: forestEditor?.drawLayer,
       forestOverlay: forestEditor?.overlay,
       grid: state.grid,
-      showPlates: state.showPlates || (!!state.chunkProject && state.tectonicsOverview),
+      showPlates: state.plateEdit || state.tectonicsOverview
+        ? ['plate', 'boundary', 'crust'].includes(state.tectonicsSection) : state.showPlates,
       geology: state.tectonicsOverview || state.plateEdit ? geologyOverlay() : null,
       stamps: state.stamps,
       labels: state.labels,
@@ -775,7 +780,7 @@
   }
 
   async function newMap(w, h, palette, opts = {}) {
-    if (state.tectonicsOverview) closeTectonicsOverview();
+    if (state.tectonicsOverview || state.plateEdit) closeTectonicsOverview();
     state.recovery.token = null;
     leaveChunkProject();
     state.missingAssets = [];
@@ -915,6 +920,7 @@
   }
 
   async function undo() {
+    if (state.doc?.plateEdits) return plateHistory(true);
     if (state.generating || climateRebuildBusy || !state.undo.length) return;
     const entry = state.undo.pop();
     await applyEntry(entry, true);
@@ -924,6 +930,7 @@
   }
 
   async function redo() {
+    if (state.doc?.plateEdits) return plateHistory(false);
     if (state.generating || climateRebuildBusy || !state.redo.length) return;
     const entry = state.redo.pop();
     await applyEntry(entry, false);
@@ -935,6 +942,23 @@
   async function applyEntry(entry, reverse) {
     const doc = state.doc;
     if (!doc) return;
+    if (entry.type === 'plate-rebuild') {
+      const overview = state.tectonicsOverview, section = state.tectonicsSection;
+      if (overview) closeTectonicsOverview();
+      const current = rebuiltMapSnapshot(doc);
+      restoreRebuiltMap(doc, entry.saved);
+      entry.saved = current;
+      if (overview) openTectonicsOverview(section);
+      return;
+    }
+    if (entry.type === 'geology') {
+      Object.assign(doc, reverse ? entry.before : entry.after);
+      pinMapAssets();
+      state.view.resetTiles();
+      if (state.tectonicsOverview) resetGeoInteraction();
+      drawScene();
+      return;
+    }
     if (entry.type === 'climate') {
       restoreClimateSnapshot(reverse ? entry.before : entry.after);
       return;
@@ -1307,7 +1331,7 @@
    * Считает гидросеть мира и кладёт её в документ. Ошибка не должна валить
    * карту: без воды карта остаётся рабочей.
    */
-  function buildWorldHydro(doc, mask, seed, density) {
+  function buildWorldHydro(doc, mask, seed, density, strict = false) {
     const climateParams = worldClimate(doc);
     if (!Hydro) {
       doc.setHydro(null);
@@ -1335,6 +1359,7 @@
           carveLakes: false,
           tectonics: worldTectonics(doc),
           tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
+          crust: doc.world?.params?.crust,
           plates: doc.world && doc.world.plates,
           hotspots: doc.world && doc.world.hotspots,
           climate: climateParams
@@ -1346,6 +1371,7 @@
         doc.setHydro(stub);
         doc.setClimate(stub.climate || null);
       } catch (err) {
+        if (strict) throw err;
         console.warn('Климат без рек не посчитался:', err);
       }
       return null;
@@ -1366,6 +1392,7 @@
         cleanSourceLakes: true,
         tectonics: worldTectonics(doc),
         tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
+        crust: doc.world?.params?.crust,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         climate: worldClimate(doc),
@@ -1380,6 +1407,7 @@
       doc.hydroStale = false;
       return hydro;
     } catch (err) {
+      if (strict) throw err;
       console.error(err);
       doc.setHydro(null);
       doc.hydroStale = false;
@@ -1393,7 +1421,7 @@
    * поднятие для стока, и линию для гор, поэтому реки обходят хребет.
    * Ошибка не должна валить карту: без гор карта остаётся рабочей.
    */
-  function buildWorldMountains(doc) {
+  function buildWorldMountains(doc, strict = false) {
     if (!doc || !Mountains || !Mountains.build) return null;
     // Без тектоники гор нет: старые карты остаются пустыми, как договорено.
     if (worldTectonics(doc) !== 1) {
@@ -1414,6 +1442,7 @@
         terrain,
         tectonics: 1,
         tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
+        crust: doc.world?.params?.crust,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         rivers: doc.hydro && doc.hydro.rivers
@@ -1421,6 +1450,7 @@
       doc.setMountains(built);
       return built;
     } catch (err) {
+      if (strict) throw err;
       console.error('Горы не посчитались:', err);
       doc.setMountains(null);
       return null;
@@ -1699,6 +1729,7 @@
       alert(T('У этой карты климата нет: он появляется у новых миров (галочка «Климат» на стартовом экране).'));
       return;
     }
+    if (confirmDraftExit(() => openClimatePanel(section))) return;
     if (state.climatePanel && state.biomePanel && !biomes) finishBiomeStroke();
     cancelAreaDraw();
     if (state.plateEdit) closePlateEditor();
@@ -2101,6 +2132,7 @@
         widthKm: worldWidthKm(doc),
         tectonics: worldTectonics(doc),
         tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
+        crust: doc.world?.params?.crust,
         plates: doc.world && doc.world.plates,
         hotspots: doc.world && doc.world.hotspots,
         climate: worldClimate(doc),
@@ -2260,7 +2292,9 @@
     const doc = state.doc;
     if (!doc) return;
     window.AF.OceanFlow.invalidate(doc);
-    if (state.visibility.oceanFlow) state.view?.resetTiles();
+    const hadDepths = !!doc._bathymetry;
+    doc._bathymetry = null;
+    if (state.visibility.oceanFlow || (hadDepths && state.visibility.heights)) state.view?.resetTiles();
     doc._terrain = null;
     if (!doc.hydro || doc.hydroStale) return;
     doc.hydroStale = true;
@@ -3748,6 +3782,7 @@
           seed: terrainSeed(doc),
           tectonics: worldTectonics(doc),
           tectonicVersion: doc.world?.params?.tectonicVersion ?? 1,
+          crust: doc.world?.params?.crust,
           plates: doc.world && doc.world.plates,
           hotspots: doc.world && doc.world.hotspots
         });
@@ -5139,7 +5174,8 @@
     if (note) note.textContent = vectorBrush && state.tool === 'country'
       ? T('Кисть добавляет территорию выбранной стране. Для отдельной страны нажмите «Новая страна».')
       : T('Обведите территорию и отпустите кнопку мыши.');
-    if (el.statusTool) el.statusTool.textContent = state.climatePanel && !state.biomePanel ? T(climateSectionName())
+    if (el.statusTool) el.statusTool.textContent = state.plateEdit || state.tectonicsOverview ? tectonicsTitle()
+      : state.climatePanel && !state.biomePanel ? T(climateSectionName())
       : areaTool() === 'biome' ? T('Биомы') : paintWithArea()
       ? T(state.tool === 'land' ? 'Суша' : state.tool === 'water' ? 'Вода' : TOOL_NAMES[state.tool])
       : T(TOOL_NAMES[state.tool] || state.tool);
@@ -5631,8 +5667,9 @@
       e.preventDefault();
       return;
     }
-    if (state.tectonicsOverview && e.button === 0 && !state.spaceDown) {
-      if (state.geoForm === 'new' && $('geo-history').open) pickGeologicPoint(worldFromEvent(e));
+    if ((state.tectonicsOverview || (state.plateEdit && (state.geoInspect || state.tectonicsSection === 'events'))) &&
+        e.button === 0 && !state.spaceDown) {
+      if (state.plateEdit && state.geoForm === 'new') pickGeologicPoint(worldFromEvent(e));
       else inspectGeology(worldFromEvent(e));
       e.preventDefault();
       return;
@@ -5641,7 +5678,7 @@
     const canPaint = state.tool === 'land' || state.tool === 'water' || state.tool === 'lake';
     if (state.chunkProject && e.button === 0 && !canPaint && !['pan', 'forest'].includes(state.tool) && !state.spaceDown) return;
     if (e.button === 1 || (e.button === 2 && state.controls && state.controls.rightPan) ||
-      state.tool === 'pan' || state.spaceDown) {
+      (state.tool === 'pan' && !state.plateEdit) || state.spaceDown) {
       state.panning = true;
       state.panStart = { x: e.clientX, y: e.clientY };
       el.stage.classList.add('panning');
@@ -5656,7 +5693,7 @@
     const world = worldFromEvent(e);
     const pressure = e.pointerType === 'pen' ? clamp(e.pressure || 0.5, 0.08, 1) : 1;
 
-    if (state.tool === 'ruler') {
+    if (state.tool === 'ruler' && !state.plateEdit) {
       if (!state.ruler || state.ruler.done) state.ruler = { a: world, b: world, done: false };
       else state.ruler = { ...state.ruler, b: world, done: true };
       updateHint();
@@ -5669,6 +5706,11 @@
     // перетаскивание, по концу стрелки — скорость. Пустой клик снимает выбор,
     // но не начинает мазок.
     if (state.plateEdit) {
+      if (state.doc.plateEdits && state.doc.plateEdits.mode !== 'plate') {
+        plateObjectDown(world, e);
+        e.preventDefault();
+        return;
+      }
       const hit = plateHitAt(world);
       if (hit) {
         state.plateSel = hit.index;
@@ -6040,6 +6082,11 @@
       return;
     }
 
+    if ((state.plateEdit || state.tectonicsOverview) && !state.panning) {
+      if (state.plateDrag) movePlateDrag(worldFromEvent(e));
+      else if (state.doc.plateEdits?.placing) drawScene();
+      return;
+    }
     if (state.tool === 'ruler' && state.ruler && !state.ruler.done) {
       state.ruler.b = worldFromEvent(e);
       updateHint();
@@ -6073,10 +6120,6 @@
       return;
     }
 
-    if (state.plateDrag) {
-      movePlateDrag(worldFromEvent(e));
-      return;
-    }
 
     if (state.labelHandleDrag) {
       moveLabelHandle(worldFromEvent(e));
@@ -6217,7 +6260,10 @@
       return;
     }
     if (state.plateDrag) {
+      const volcano = state.plateDrag.mode === 'volcano';
       state.plateDrag = null;
+      finishPlateChange();
+      if (volcano) syncGeoCard();
       updateHint();
       drawScene();
       return;
@@ -9922,7 +9968,8 @@
     const simple = state.ui.mode === 'simple';
     document.body.classList.toggle('simple-mode', simple);
     if (!simple) return;
-    if (state.climateOpen) setToolsOpen(null);
+    if (state.climateOpen || state.tectonicsOpen) setToolsOpen(null);
+    if (state.tectonicsOverview) closeTectonicsOverview();
     // если человек был в «продвинутом» редакторе — выходим в обычную кисть
     if (state.plateEdit) closePlateEditor();
     if (state.climatePanel) closeClimatePanel();
@@ -9944,6 +9991,7 @@
     if (!API) return;
     const next = API.normalize(Object.assign({}, state.ui, { mode }));
     if (next.mode === state.ui.mode) return;
+    if (next.mode === 'simple' && confirmDraftExit(() => setUiMode(mode))) return;
     state.ui = next;
     applyUiMode();
     saveUi();
@@ -10876,11 +10924,24 @@
     const on = !!(doc && doc.climate && state.visibility.heights === true &&
       state.visibility.climate !== false);
     const ramp = on && doc.heightRamp ? doc.heightRamp() : null;
+    const depths = ramp && state.visibility.water !== false && doc.hasBathymetry?.();
     const key = ramp
-      ? ramp.stops.map((s) => s.m).join(',') + '|' + ((doc.palette && doc.palette.id) || '')
+      ? ramp.stops.map((s) => s.m).join(',') + '|' + (doc.palette?.id || '') +
+        (depths ? '|' + doc.colors.seaShallow + '|' + doc.colors.seaDeep : '')
       : 'off';
     if (key === heightLegendKey) return;
     heightLegendKey = key;
+    $('depth-legend').hidden = !depths;
+    if (depths) {
+      const { seaShallow, seaDeep } = doc.colors;
+      const trench = seaDeep.map(c => Math.round(c * 0.4));
+      $('depth-legend-bar').style.background = `linear-gradient(90deg, rgb(${seaShallow}) 0%, rgb(${seaDeep}) 45.45%, rgb(${trench}) 100%)`;
+      $('depth-legend-ticks').replaceChildren(...[0, 5, 11].map(km => {
+        const tick = document.createElement('span');
+        tick.textContent = km + ' ' + T('км');
+        return tick;
+      }));
+    }
     if (!ramp) {
       el.heightLegend.hidden = true;
       return;
@@ -11608,10 +11669,13 @@
     const plates = state.doc && state.doc.world && state.doc.world.plates;
     if (state.chunkProject && state.tool !== 'forest') {
       hint = T('Проект-чанки (бета): ЛКМ — кисть · Пробел — сдвиг · колесо — зум · Ctrl+S — сохранить');
+    } else if ((state.plateEdit || state.tectonicsOverview) && state.geoInspect) {
+      hint = T('Нажмите на карту для сведений о плите, коре и ближайшей границе. Esc — выход.');
     } else if (state.plateEdit) {
-      hint = T('Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит');
+      hint = state.doc.plateEdits && state.doc.plateEdits.mode !== 'plate' ? el.plateHelp.textContent
+        : T('Плиты: тяните ядро · конец стрелки — скорость · «Пересобрать мир» применит');
     } else if (state.tectonicsOverview) {
-      hint = T('Обзор тектоники');
+      hint = tectonicsTitle() + ' · ' + T('Что здесь?');
     } else if (state.climatePanel && !state.biomePanel) {
       hint = window.AF.SeasonView.inspection ? T('Выберите точку в море или на суше.') :
         window.AF.SeasonView.overlay ? T('Нажмите на карту, чтобы посмотреть год в этой точке.') :
@@ -11745,7 +11809,7 @@
       : (state.climatePanel ? [state.biomePanel ? 'biome' : 'climate'] : (PANEL_BY_TOOL[state.tool] || [])));
     if (paintWithArea() || state.drawPicker) { keys.delete('brush'); keys.delete('lakeBrush'); }
     else if (canChooseDrawMethod() && ['marsh','country','forest'].includes(areaTool())) keys.add('brush');
-    if (!state.plateEdit && !state.climatePanel && state.tool === 'select') {
+    if (!state.plateEdit && !state.tectonicsOverview && !state.climatePanel && state.tool === 'select') {
       if (state.citySel) keys.add('citySelection');
       if (state.waterSel) keys.add(state.waterSel.kind === 'marsh' ? 'marsh' : 'water');
       if (state.countrySel) keys.add('country');
@@ -11755,7 +11819,7 @@
       const block = document.getElementById(PANEL_BLOCKS[key]);
       if (block) block.hidden = !keys.has(key);
     }
-    const context = state.plateEdit ? 'plate-editor' : state.tectonicsOverview ? 'tectonics'
+    const context = state.plateEdit || state.tectonicsOverview ? 'tectonics-' + state.tectonicsSection
       : state.climatePanel ? state.climateSection : state.tool;
     if (context !== panelContext) {
       document.querySelector('.panel').scrollTop = 0;
@@ -11764,9 +11828,9 @@
   }
 
   function positionToolsDrawer() {
-    if (!state.toolsOpen && !state.systemsOpen && !state.climateOpen) return;
-    const drawer = state.climateOpen ? el.climateDrawer : state.systemsOpen ? el.systemsDrawer : el.toolsDrawer;
-    const toggle = state.climateOpen ? el.climateMenuToggle : state.systemsOpen ? el.systemsToggle : el.toolsToggle;
+    if (!state.toolsOpen && !state.systemsOpen && !state.climateOpen && !state.tectonicsOpen) return;
+    const drawer = state.tectonicsOpen ? el.tectonicsDrawer : state.climateOpen ? el.climateDrawer : state.systemsOpen ? el.systemsDrawer : el.toolsDrawer;
+    const toggle = state.tectonicsOpen ? el.platesEdit : state.climateOpen ? el.climateMenuToggle : state.systemsOpen ? el.systemsToggle : el.toolsToggle;
     const workspace = drawer.parentElement;
     const bounds = workspace.getBoundingClientRect();
     const scale = bounds.width / workspace.offsetWidth || 1;
@@ -11786,10 +11850,12 @@
     state.toolsOpen = panel === 'map';
     state.systemsOpen = panel === 'systems';
     state.climateOpen = panel === 'climate';
+    state.tectonicsOpen = panel === 'tectonics';
     el.side.classList.toggle('tools-open', state.toolsOpen);
     for (const [toggle, drawer, open] of [
       [el.toolsToggle, el.toolsDrawer, state.toolsOpen],
       [el.systemsToggle, el.systemsDrawer, state.systemsOpen],
+      [el.platesEdit, el.tectonicsDrawer, state.tectonicsOpen],
       [el.climateMenuToggle, el.climateDrawer, state.climateOpen]
     ]) {
       drawer.classList.toggle('open', open);
@@ -11867,6 +11933,7 @@
   function setTool(tool) {
     // В проекте-чанках работают только кисти суши/воды и перемещение.
     if (state.chunkProject && !['pan', 'land', 'water', 'lake', 'forest'].includes(tool)) return;
+    if (confirmDraftExit(() => setTool(tool))) return;
     cancelAreaDraw();
     if (state.tool === 'forest' && tool !== 'forest') forestEditor?.cancel();
     if (tool !== 'stamp') state.pendingStamp = null;
@@ -11879,6 +11946,7 @@
     if (tool === 'forest') forestEditor?.sync();
     // панель «Климат» — как редактор плит: уход к инструменту её закрывает
     if (state.climatePanel) closeClimatePanel();
+    if (state.plateEdit) closePlateEditor();
     if (state.tectonicsOverview) closeTectonicsOverview();
     state.marquee = null;
     pruneSelection();
@@ -12025,6 +12093,7 @@
       countries: includeObjects && Countries ? Countries.toJSON(doc.countries) : null,
       cities: includeObjects ? doc.cities || [] : [],
       geologicEvents: includeObjects ? doc.geologicEvents || [] : [],
+      volcanoEdits: includeObjects && Object.keys(doc.volcanoEdits || {}).length ? doc.volcanoEdits : undefined,
       volcanoAssets: includeObjects && Object.keys(doc.volcanoAssets || {}).length ? doc.volcanoAssets : undefined,
       forests: includeObjects ? Forests.readAll(doc.forests) : [],
       stamps: (includeObjects ? state.stamps : []).map((s) => ({
@@ -12285,6 +12354,7 @@
     const id = el.chunkWorldType.value;
     const values = chunkParamValues();
     const params = genParams();
+    params.tectonicVersion = 4;
     params.worldType = id;
     params.silhouette = chunkWizardPreset(id).silhouette;
     params.landShare = clamp(Number(el.chunkWorldLand.value) / 100, 0.08, 0.6);
@@ -12409,7 +12479,7 @@
       el.worldSketchStatus.textContent = T('Строим мир из наброска…');
       await new Promise((resolve) => setTimeout(resolve, 30));
       const params = {
-        sketch: true, tectonics: 0, tectonicVersion: AF.Tectonics.VERSION,
+        sketch: true, tectonics: 0, tectonicVersion: 4,
         rivers: Math.max(0.1, doc.world?.params?.rivers || state.gen.rivers / 100),
         climate: worldClimate(doc) || {
           equator: state.gen.climateEq / 100, heat: state.gen.climateHeat,
@@ -12549,7 +12619,7 @@
     const worldH = options && options.h ? options.h : worldW;
     const seed = clampSeed(options && options.seed != null ? options.seed : state.seed);
     state.seed = seed;
-    const params = options && options.params ? options.params : genParams();
+    const params = { ...(options?.params || genParams()), tectonicVersion: 4 };
     const coarseW = options && options.coarseW ? options.coarseW : worldW / 16;
     const coarseH = options && options.coarseH ? options.coarseH : worldH / 16;
     showChunkProgress();
@@ -12594,6 +12664,7 @@
   }
 
   async function openChunkProject() {
+    if (confirmDraftExit(openChunkProject)) return;
     if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть проект?'))) {
       return;
     }
@@ -12996,6 +13067,7 @@
           // Тектоника — из старого файла, а не из сегодняшнего генератора:
           // у карты без поля её не было, и открытие не должно её включать.
           world.params.tectonics = data.world.params && Number(data.world.params.tectonics) === 1 ? 1 : 0;
+          if (data.world.params?.bathymetryVersion !== 1) delete world.params.bathymetryVersion;
           doc.applyWorld(world);
           doc.rebuildSdfAll();
         }
@@ -13008,7 +13080,8 @@
         if (!isProject) {
           doc.volcanoImage = cityAssetImage;
           doc.volcanoAssets = Object.fromEntries(Object.entries(data.volcanoAssets || {}).filter(([source, rel]) =>
-            /^(arc|hotspot)\//.test(source) && typeof rel === 'string' && rel.length));
+            /^(arc|hotspot|manual)\//.test(source) && typeof rel === 'string' && rel.length));
+          doc.volcanoEdits = readVolcanoEdits(data.volcanoEdits, doc);
         }
         doc.forests = Forests.readAll(data.forests);
         doc.geologicEvents = Array.isArray(data.geologicEvents) ? data.geologicEvents.filter(e =>
@@ -13189,6 +13262,7 @@
   }
 
   async function openMap() {
+    if (confirmDraftExit(openMap)) return;
     if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
       return;
     }
@@ -13200,6 +13274,7 @@
   /** Двойной клик по .wmap в проводнике: файл прислал main-процесс. */
   async function openMapFromShell(res) {
     if (!res || !res.ok || state.worldSketch.applying) return;
+    if (confirmDraftExit(() => openMapFromShell(res))) return;
     const editor = $('city-editor');
     if (editor.open) await new Promise(resolve => editor.addEventListener('close', resolve, { once: true }));
     if (state.dirty && !await appConfirm(T('Текущая карта не сохранена — её изменения будут потеряны. Открыть другую?'))) {
@@ -13993,6 +14068,7 @@
   }
 
   function showStart() {
+    if (confirmDraftExit(showStart)) return;
     renderStartBiomes();
     if (state.plateEdit) closePlateEditor();
     if (!state.seed) state.seed = randomSeed();
@@ -14760,12 +14836,21 @@
       setTool(tool);
     }));
 
+    el.platesEdit.addEventListener('click', () => setToolsOpen(state.tectonicsOpen ? null : 'tectonics'));
+    for (const button of el.tectonicsDrawer.querySelectorAll('[data-tectonics-section]')) {
+      button.addEventListener('click', () => {
+        setToolsOpen(null);
+        el.platesEdit.focus();
+        openTectonicsOverview(button.dataset.tectonicsSection);
+      });
+    }
     el.climateMenuToggle.addEventListener('click', () => setToolsOpen(state.climateOpen ? null : 'climate'));
     for (const button of el.climateDrawer.querySelectorAll('[data-climate-section]:not([data-action])')) {
       button.addEventListener('click', () => openClimatePanel(button.dataset.climateSection));
     }
     document.addEventListener('pointerdown', e => {
       if (state.climateOpen && !el.climateDrawer.contains(e.target) && !el.climateMenuToggle.contains(e.target)) setToolsOpen(null);
+      if (state.tectonicsOpen && !el.tectonicsDrawer.contains(e.target) && !el.platesEdit.contains(e.target)) setToolsOpen(null);
     });
     el.toolsToggle.addEventListener('click', () => setToolsOpen(state.toolsOpen ? null : 'map'));
     el.systemsToggle.addEventListener('click', () => setToolsOpen(state.systemsOpen ? null : 'systems'));
@@ -14933,6 +15018,7 @@
 
   /** Редактор плит. */
   function bindPlateEditor() {
+    bindPlateObjects();
     el.plateList.addEventListener('click', (e) => {
       const row = e.target.closest('[data-plate]');
       if (row) selectPlate(Number(row.dataset.plate));
@@ -14947,9 +15033,7 @@
       const p = state.plateDraft && state.plateDraft[state.plateSel];
       if (!p) return;
       p.c = el.plateContinental.checked ? 1 : 0;
-      state.platePreviewDirty = true;
-      syncPlatePanel();
-      drawScene();
+      refreshPlateControls(true);
     });
     el.plateSpeed.addEventListener('input', () => {
       const p = state.plateDraft && state.plateDraft[state.plateSel];
@@ -14960,7 +15044,7 @@
       p.vy = Math.sin(a) * speed;
       p.a = a;
       el.plateSpeedVal.textContent = speed.toFixed(2);
-      state.platePreviewDirty = true;
+      invalidatePlatePreview();
       syncPlatePanel(false);
       drawScene();
     });
@@ -14973,7 +15057,7 @@
       p.vy = Math.sin(a) * speed;
       p.a = a;
       el.plateAngleVal.textContent = `${Math.round(Number(el.plateAngle.value))}°`;
-      state.platePreviewDirty = true;
+      invalidatePlatePreview();
       syncPlatePanel(false);
       drawScene();
     });
@@ -14981,13 +15065,22 @@
     el.plateApply.addEventListener('click', () => applyPlateEdits());
     el.platePreviewBtn.addEventListener('click', () => previewPlates());
     el.tectonicsEdit.addEventListener('click', () => beginPlateEditing());
+    $('tectonics-view').onclick = () => switchTectonics(state.tectonicsSection, false);
+    $('tectonics-inspect').onclick = () => {
+      state.geoInspect = !state.geoInspect;
+      if (state.doc.plateEdits) state.doc.plateEdits.placing = false;
+      resetGeoInteraction();
+      syncPlatePanel();
+      syncTectonicsSection();
+    };
+    bindVolcanoEditor();
     for (const id of ['geo-volcanoes', 'geo-zones']) $(id).addEventListener('change', () => {
       state.geoSelection = null;
       syncGeologicEvents();
       drawScene();
     });
     $('geo-history').addEventListener('toggle', () => {
-      if (!state.tectonicsOverview) return;
+      if (!state.plateEdit || state.tectonicsSection !== 'events') return;
       if (!$('geo-history').open) closeGeoForm();
     });
     $('geo-kind').addEventListener('change', () => {
@@ -14996,8 +15089,8 @@
       drawScene();
     });
     $('geo-add').addEventListener('click', () => {
-      if (!state.tectonicsOverview || !state.geoPoint) return;
-      const before = state.doc.geologicEvents || [];
+      if (!state.plateEdit || !state.geoPoint || !state.geoForm) return;
+      const before = state.doc.plateEdits.geologicEvents;
       const event = { ...state.geoPoint, kind: $('geo-kind').value,
         date: $('geo-date').value.trim(), note: $('geo-note').value.trim() };
       if (event.kind === 'eruption') {
@@ -15014,7 +15107,7 @@
     });
     $('geo-new').addEventListener('click', () => openGeoForm('quake'));
     $('geo-delete').addEventListener('click', () => {
-      const before = state.doc.geologicEvents || [];
+      const before = state.doc.plateEdits?.geologicEvents || [];
       if (before.includes(state.geoEditing)) commitGeoEvents(before, before.filter(e => e !== state.geoEditing));
     });
     $('geo-cancel').addEventListener('click', closeGeoForm);
@@ -15467,6 +15560,17 @@
         (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)));
       if (typing) return;
 
+      if (e.key === 'Escape' && state.tectonicsOpen) {
+        setToolsOpen(null); el.platesEdit.focus(); e.preventDefault(); return;
+      }
+      if (e.key === 'Escape' && (state.geoInspect || state.geoForm) && (state.plateEdit || state.tectonicsOverview)) {
+        state.geoInspect = false;
+        resetGeoInteraction(); syncTectonicsSection(); e.preventDefault(); return;
+      }
+      if (e.key === 'Escape' && state.doc?.plateEdits?.placing) {
+        state.doc.plateEdits.placing = false;
+        refreshPlateControls(); syncTectonicsSection(); e.preventDefault(); return;
+      }
       if (e.key === 'Escape' && state.climateOpen) {
         setToolsOpen(null); el.climateMenuToggle.focus(); e.preventDefault(); return;
       }
@@ -15720,6 +15824,7 @@
     window.api.onMenu((action) => {
       // main перехватил закрытие окна с несохранённой картой
       if (action === 'exit-request') {
+        if (confirmDraftExit(() => state.dirty ? openExitPrompt() : window.api.confirmClose())) return;
         if ($('city-editor').open) $('city-editor').addEventListener('close', openExitPrompt, { once: true });
         else openExitPrompt();
         return;
@@ -15790,6 +15895,261 @@
     drawScene();
   }
 
+  // В историю черновика попадают векторы. Рассчитанные цепочки островов
+  // доступны по ссылке до первой правки их источника.
+  function startPlateDraft(doc) {
+    if (doc.world.params?.sketch) return;
+    const crust = doc.world.params?.crust;
+    doc.plateDraftHotspots = (doc.plateDraftHotspots || []).map(h => ({ ...h }));
+    doc.plateEdits = {
+      mode: 'plate', index: 0, pair: '', placing: false,
+      ...geoSnapshot(doc), volcanoSource: null,
+      handShapes: (crust?.handShapes || []).map(c => ({ ...c })),
+      boundaryOverrides: { ...crust?.boundaryOverrides },
+      undo: [], redo: [], revision: 0
+    };
+    doc.plateEdits.last = plateSnapshot(doc);
+    doc.plateEdits.initial = doc.plateEdits.last;
+  }
+
+  function plateSnapshot(doc) {
+    const edit = doc.plateEdits;
+    return {
+      plates: state.plateDraft.map(p => ({ ...p })), sel: state.plateSel,
+      ...geoSnapshot(edit), volcanoSource: edit.volcanoSource,
+      hotspots: doc.plateDraftHotspots.slice(),
+      handShapes: edit.handShapes.slice(), boundaryOverrides: { ...edit.boundaryOverrides },
+      mode: edit.mode, index: edit.index, pair: edit.pair
+    };
+  }
+
+  function invalidatePlatePreview() {
+    const edit = state.doc?.plateEdits;
+    if (edit) edit.revision++;
+    state.platePreviewDirty = true;
+    if (state.platePreviewShown) {
+      const canvas = el.platePreviewCanvas;
+      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+      state.platePreviewShown = false;
+    }
+  }
+
+  function finishPlateChange() {
+    const doc = state.doc, edit = doc?.plateEdits;
+    if (!edit) return;
+    const next = plateSnapshot(doc);
+    if (sameJson(edit.last, next)) return;
+    edit.undo.push(edit.last);
+    if (edit.undo.length > 40) edit.undo.shift();
+    edit.redo.length = 0;
+    edit.last = next;
+    $('plate-undo').disabled = false;
+    $('plate-redo').disabled = true;
+    syncDraftAction();
+  }
+
+  function plateHistory(back) {
+    const doc = state.doc, edit = doc.plateEdits;
+    if (state.generating || state.plateDrag) return;
+    const saved = (back ? edit.undo : edit.redo).pop();
+    if (!saved) return;
+    (back ? edit.redo : edit.undo).push(plateSnapshot(doc));
+    state.plateDraft = doc.plateDraft = saved.plates.map(p => ({ ...p }));
+    state.plateSel = doc.plateSel = saved.sel;
+    doc.plateDraftHotspots = saved.hotspots.slice();
+    Object.assign(edit, { ...geoSnapshot(saved), volcanoSource: saved.volcanoSource,
+      mode: saved.mode, index: saved.index, pair: saved.pair, handShapes: saved.handShapes.slice(),
+      boundaryOverrides: { ...saved.boundaryOverrides }, placing: false, last: saved });
+    invalidatePlatePreview();
+    state.tectonicsSelections[saved.mode] = saved.index;
+    switchTectonics(saved.mode, state.plateEdit && saved.mode !== 'overview');
+  }
+
+  function plateInputs(doc, sx = 1, sy = 1) {
+    const edit = doc.plateEdits;
+    const crust = {};
+    if (edit.handShapes.length) crust.handShapes = edit.handShapes.map(c =>
+      ({ ...c, x: c.x * sx, y: c.y * sy, r: c.r * Math.min(sx, sy) }));
+    if (Object.keys(edit.boundaryOverrides).length) crust.boundaryOverrides = { ...edit.boundaryOverrides };
+    const hotspotData = doc.plateDraftHotspots.map(({ x, y, strength, source }) =>
+      ({ x: x * sx, y: y * sy, strength, source }));
+    return { crust, hotspotData };
+  }
+
+  function plateItems(doc) {
+    return doc.plateEdits.mode === 'crust' ? doc.plateEdits.handShapes : doc.plateDraftHotspots;
+  }
+
+  function refreshPlateControls(changed = false) {
+    if (changed) {
+      invalidatePlatePreview();
+      finishPlateChange();
+    }
+    syncPlatePanel();
+    updateHint();
+    drawScene();
+  }
+
+  function syncPlateObjects(doc, full) {
+    const edit = doc.plateEdits;
+    const mode = edit?.mode || 'plate';
+    $('plate-authoring').hidden = !edit;
+    $('plate-cores').hidden = mode !== 'plate';
+    $('plate-objects').hidden = !['hotspot', 'crust', 'boundary'].includes(mode);
+    $('volcano-controls').hidden = mode !== 'volcano';
+    el.stage.classList.toggle('plate-place', !!edit?.placing);
+    if (!edit) return;
+    $('plate-undo').disabled = !edit.undo.length;
+    $('plate-redo').disabled = !edit.redo.length;
+    const boundary = mode === 'boundary', crust = mode === 'crust';
+    if (mode === 'volcano' || mode === 'events') {
+      el.plateHelp.textContent = mode === 'events' ? T('Выберите запись или добавьте событие.')
+        : edit.placing ? T('Нажмите на карту, чтобы добавить объект. Esc — отмена.')
+        : T('Выберите вулкан или перетащите его центр на карте.');
+    }
+    if (!$('plate-objects').hidden) {
+      const list = $('plate-object');
+      const items = plateItems(doc);
+      if (full) {
+        const options = [];
+        if (boundary) {
+          const plates = state.plateDraft;
+          const geom = AF.PlateGeom;
+          const cells = geom.cells(plates, doc.w, doc.h, doc.world.seed, 2, edit.boundaryOverrides);
+          for (let i = 0; i < plates.length; i++) for (let j = i + 1; j < plates.length; j++) {
+            if (!geom.sharedEdge(cells[i], cells[j])) continue;
+            const key = geom.boundaryKey(plates, i, j);
+            const ids = JSON.parse(key).map(id => plates.findIndex(p => p.id === id) + 1);
+            options.push(new Option(ids.join(' ↔ '), key));
+          }
+          if (!options.some(o => o.value === edit.pair)) edit.pair = options[0]?.value || '';
+        } else {
+          edit.index = clamp(edit.index, 0, Math.max(0, items.length - 1));
+          items.forEach((p, i) => options.push(new Option(crust
+            ? T('Участок {n}', { n: i + 1 }) : T('Точка {n}', { n: i + 1 }), i)));
+        }
+        list.replaceChildren(...options);
+        list.value = boundary ? edit.pair : String(edit.index);
+      }
+      const item = items[edit.index];
+      list.disabled = !list.length;
+      $('plate-object-label').textContent = boundary ? T('Соседние плиты') : crust ? T('Участок коры') : T('Горячая точка');
+      $('plate-place').hidden = boundary;
+      $('plate-place').textContent = edit.placing ? T('Отмена') : T('Добавить');
+      $('plate-remove').textContent = boundary ? T('Сбросить изгиб') : T('Удалить');
+      $('plate-remove').disabled = boundary ? !edit.boundaryOverrides[edit.pair] : !item;
+      $('plate-crust-kind').hidden = !crust;
+      $('plate-crust-land').disabled = !item;
+      $('plate-crust-land').checked = !!item?.continental;
+      const range = $('plate-value');
+      const value = boundary ? Math.round((edit.boundaryOverrides[edit.pair] || 0) * 100)
+        : crust ? item?.r ?? 1 : item?.strength ?? 1;
+      Object.assign(range, { min: boundary ? -100 : crust ? 1 : 0.2,
+        max: boundary ? 100 : crust ? Math.ceil(Math.min(doc.w, doc.h) / 2) : 2,
+        step: boundary || crust ? 1 : 0.05, value, disabled: list.disabled });
+      $('plate-value-label').textContent = boundary ? T('Изгиб') : crust ? T('Радиус') : T('Сила');
+      $('plate-value-text').textContent = list.disabled ? '—' : boundary ? value + '%' : crust ? value + ' px' : value.toFixed(2);
+      el.plateHelp.textContent = edit.placing ? T('Нажмите на карту, чтобы добавить объект. Esc — отмена.')
+        : boundary ? T('Выберите границу на карте. Ползунок смещает её к первой или второй плите.')
+        : T('Перетаскивайте центр на карте. Чтобы создать новый, нажмите «Добавить».');
+      el.plateNote.textContent = crust ? T('При наложении действует последний добавленный участок. Кора влияет на процессы вдоль границ.')
+        : boundary ? T('Стыки плит закреплены. Изгиб ограничен расстоянием до соседних границ.')
+        : T('Сила задаёт размер островов и расстояние между ними. Цепочка зависит от движения плиты.');
+    }
+    // Выбор в списке или на карте сам по себе не создаёт шага истории.
+    Object.assign(edit.last, { mode, index: edit.index, pair: edit.pair, sel: state.plateSel, volcanoSource: edit.volcanoSource });
+    syncDraftAction();
+  }
+
+  function changePlateItem(patch) {
+    const doc = state.doc, edit = doc.plateEdits;
+    const items = plateItems(doc), p = items[edit.index];
+    if (!p) return;
+    if (edit.mode === 'hotspot') {
+      // Прошлые извержения остаются на месте, идентификатор источника сохраняется.
+      items[edit.index] = { x: p.x, y: p.y, strength: p.strength ?? 1,
+        source: p.source || 'hotspot/' + p.x + '/' + p.y, ...patch };
+    } else items[edit.index] = { ...p, ...patch };
+  }
+
+  function plateObjectDown(pos, e) {
+    const doc = state.doc, edit = doc.plateEdits;
+    if (pos.x < 0 || pos.y < 0 || pos.x >= doc.w || pos.y >= doc.h) return;
+    if (edit.mode === 'volcano') return volcanoDown(pos, e);
+    const hit = 12 / state.view.zoom;
+    if (edit.mode === 'boundary') {
+      const zone = AF.Tectonics.pickGeology({ data: geologyOverlay().data, zones: true }, pos, hit);
+      if (zone) edit.pair = AF.PlateGeom.boundaryKey(state.plateDraft, zone.a, zone.b);
+      refreshPlateControls();
+      return;
+    }
+    const items = plateItems(doc);
+    if (edit.placing) {
+      const x = Math.floor(pos.x), y = Math.floor(pos.y);
+      items.push(edit.mode === 'crust'
+        ? { x, y, r: Math.max(1, Math.round(Math.min(doc.w, doc.h) / 10)), continental: true }
+        : { x, y, strength: 1, source: 'hotspot/' + crypto.randomUUID() });
+      edit.index = items.length - 1;
+      edit.placing = false;
+      refreshPlateControls(true);
+      return;
+    }
+    let best = hit, index = -1;
+    items.forEach((p, i) => {
+      const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+      if (d <= best) { best = d; index = i; }
+    });
+    if (index < 0) return;
+    edit.index = index;
+    state.plateDrag = { mode: 'object', dx: items[index].x - pos.x, dy: items[index].y - pos.y };
+    try { el.canvas.setPointerCapture(e.pointerId); } catch { /* синтетическое событие */ }
+    refreshPlateControls();
+  }
+
+  function bindPlateObjects() {
+    $('plate-undo').onclick = undo;
+    $('plate-redo').onclick = redo;
+    $('plate-object').onchange = () => {
+      const edit = state.doc.plateEdits;
+      if (edit.mode === 'boundary') edit.pair = $('plate-object').value;
+      else edit.index = Number($('plate-object').value);
+      edit.placing = false;
+      refreshPlateControls();
+    };
+    $('plate-place').onclick = () => {
+      const edit = state.doc.plateEdits;
+      state.geoInspect = false;
+      edit.placing = !edit.placing;
+      refreshPlateControls();
+      syncTectonicsSection();
+    };
+    $('plate-remove').onclick = () => {
+      const edit = state.doc.plateEdits;
+      if (edit.mode === 'boundary') delete edit.boundaryOverrides[edit.pair];
+      else plateItems(state.doc).splice(edit.index, 1);
+      edit.placing = false;
+      refreshPlateControls(true);
+    };
+    $('plate-crust-land').onchange = () => {
+      changePlateItem({ continental: $('plate-crust-land').checked });
+      refreshPlateControls(true);
+    };
+    $('plate-value').oninput = () => {
+      const edit = state.doc.plateEdits;
+      const value = Number($('plate-value').value);
+      if (edit.mode === 'boundary') {
+        if (value) edit.boundaryOverrides[edit.pair] = value / 100;
+        else delete edit.boundaryOverrides[edit.pair];
+      } else changePlateItem(edit.mode === 'crust' ? { r: value } : { strength: value });
+      invalidatePlatePreview();
+      syncPlateObjects(state.doc, false);
+      drawScene();
+    };
+    for (const slider of [el.plateSpeed, el.plateAngle, $('plate-value')]) {
+      slider.addEventListener('change', finishPlateChange);
+    }
+  }
+
   async function previewPlates() {
     const doc = state.doc;
     const draft = state.plateDraft;
@@ -15804,13 +16164,13 @@
       // маска. Ширина 360 px достаточно, чтобы увидеть, куда едут материки.
       const pw = 360;
       const ph = Math.max(160, Math.min(480, Math.round((pw * doc.h) / doc.w)));
-      const layout = window.AF.PlateGeom.scaleLayout(draft, doc.world.hotspots, pw / doc.w, ph / doc.h);
-      const draftKey = JSON.stringify(draft);
+      const layout = AF.PlateGeom.scaleLayout(draft, [], pw / doc.w, ph / doc.h);
+      const revision = doc.plateEdits.revision;
       const params = Object.assign({}, doc.world.params, {
         plates: draft.length,
         tectonicVersion: AF.Tectonics.VERSION,
         plateData: layout.plates,
-        hotspotData: layout.hotspots,
+        ...plateInputs(doc, pw / doc.w, ph / doc.h),
         rivers: 0
       });
       const world = await WorldGen.generate(
@@ -15819,7 +16179,7 @@
       );
 
       const canvas = el.platePreviewCanvas;
-      if (state.doc !== doc || state.plateDraft !== draft || !state.plateEdit || JSON.stringify(draft) !== draftKey) return;
+      if (state.doc !== doc || state.plateDraft !== draft || doc.plateEdits?.revision !== revision) return;
       const ctx = canvas.getContext('2d');
       const off = document.createElement('canvas');
       off.width = pw;
@@ -15831,17 +16191,20 @@
       // Берег в миниатюре приблизительный, ось долины берём в координатах
       // окончательного листа: изгиб границы зависит от его размера.
       const relief = worldTectonics(doc) ? AF.Tectonics.build({
-        w: doc.w, h: doc.h, seed: doc.world.seed, plates: draft, tectonicVersion: params.tectonicVersion
+        w: doc.w, h: doc.h, seed: doc.world.seed, plates: draft, tectonicVersion: params.tectonicVersion,
+        crust: state.geoLayer?.plan?.crust ?? draftTectonics(doc, draft).crust
       }) : null;
       for (let i = 0; i < pw * ph; i++) {
         const isLand = world.mask[i] > 127;
         const c = isLand ? land : sea;
         const j = i * 4;
         let shade = 1;
-        if (isLand && relief?.riftDepth) {
+        if (isLand && relief) {
           const gx = Math.floor((i % pw + 0.5) * doc.w / (pw * relief.cell));
           const gy = Math.floor((Math.floor(i / pw) + 0.5) * doc.h / (ph * relief.cell));
-          shade -= relief.riftDepth[gy * relief.gw + gx];
+          const k = gy * relief.gw + gx;
+          shade += 0.55 * relief.uplift[k] - Math.max(relief.riftDepth?.[k] || 0,
+            relief.forelandDepth?.[k] || 0, relief.transformDepth?.[k] || 0);
         }
         img.data[j] = c[0] * shade;
         img.data[j + 1] = c[1] * shade;
@@ -15886,6 +16249,12 @@
       return;
     }
     const sketch = !!state.doc?.world?.params?.sketch;
+    const localCrust = !sketch && !state.chunkProject && (state.plateEdit || state.doc?.world?.params?.tectonicVersion >= 5);
+    const role = p => localCrust
+      ? T(p.c ? 'ядро суши' : 'без ядра суши') : T(p.c ? 'контин.' : 'океан.');
+    const roleLabel = el.plateContinental.nextElementSibling;
+    roleLabel.dataset.i18n = localCrust ? 'Размещать материки на плите' : 'Континентальная плита';
+    roleLabel.textContent = T(roleLabel.dataset.i18n);
     el.plateHelp.textContent = sketch
       ? T('Черновые плиты показаны поверх берега. Тяните ядро или конец стрелки, чтобы изменить раскладку.')
       : T('Тяните ядро и конец стрелки. Суша пересоберётся по кнопке; до неё видно только границы и черновой предпросмотр.');
@@ -15899,14 +16268,14 @@
         return `<button type="button" class="plate-row${active}${cont}" data-plate="${i}">` +
           `<span class="plate-dot" aria-hidden="true"></span>` +
           `<span>${T('Плита {n}', { n: i + 1 })}</span>` +
-          `<small>${T(p.c ? 'контин.' : 'океан.')} · ${plateSpeed(p).toFixed(2)}</small>` +
+          `<small>${role(p)} · ${plateSpeed(p).toFixed(2)}</small>` +
           `</button>`;
       }).join('');
     } else {
       // При перетаскивании не перестраиваем список: иначе он прыгает вверх.
       const row = el.plateList.querySelector(`[data-plate="${state.plateSel}"] small`);
       const p = draft[state.plateSel];
-      if (row && p) row.textContent = `${T(p.c ? 'контин.' : 'океан.')} · ${plateSpeed(p).toFixed(2)}`;
+      if (row && p) row.textContent = `${role(p)} · ${plateSpeed(p).toFixed(2)}`;
     }
 
     const p = draft[state.plateSel];
@@ -15927,12 +16296,14 @@
     }
     if (has) {
       el.plateNote.textContent =
-        T('Плита {n}: {kind}.', { n: state.plateSel + 1, kind: T(p.c ? 'континентальная' : 'океаническая') }) + ' ' +
+        (localCrust ? T('Тип коры вдоль границы зависит от положения материков.') :
+          T('Плита {n}: {kind}.', { n: state.plateSel + 1, kind: T(p.c ? 'континентальная' : 'океаническая') })) + ' ' +
         (sketch ? T('При применении пересчитаются рельеф, климат и реки. Берег и озёра сохранятся.') :
-          T('Тяните ядро или конец стрелки. «Пересобрать мир» применит правку и пересчитает реки; отменить это нельзя.'));
+          T('Пересборку мира можно отменить одним шагом.'));
     } else {
       el.plateNote.textContent = T('Выберите плиту в списке или на карте.');
     }
+    syncPlateObjects(state.doc, full);
   }
 
   function selectPlate(index) {
@@ -15946,68 +16317,210 @@
     drawScene();
   }
 
-  function openPlateEditor() {
-    if (state.chunkProject) {
-      alert(T('В проекте-чанках редактор плит недоступен: бета — только просмотр.'));
-      return;
+  function draftTectonics(doc, plates) {
+    const inputs = plateInputs(doc);
+    const opts = { ...doc.world.params, w: doc.w, h: doc.h, seed: doc.world.seed,
+      plates: plates.length, plateData: plates, ...inputs, rivers: 0 };
+    // На старой карте при повороте плиты до обновления показываем её сохранённый след.
+    if ((doc.world.params.tectonicVersion ?? 1) < 6 && !inputs.crust.handShapes &&
+        !inputs.crust.boundaryOverrides && !inputs.hotspotData.some(p => p.source)) {
+      return { crust: WorldGen.planCrust(opts), hotspots: doc.plateDraftHotspots };
     }
-    if (state.plateEdit || state.tectonicsOverview || state.generating) return;
-    const doc = state.doc;
-    let plates = doc?.world?.plates;
-    let hotspots = doc?.world?.hotspots;
-    if (!plates?.length && doc?.world?.params?.sketch) {
-      ({ plates, hotspots } = WorldSketch.suggestTectonics({
-        w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, count: state.gen.plates
-      }));
+    return WorldGen.planTectonics(opts);
+  }
+
+  function geoSnapshot(source) {
+    return { geologicEvents: source.geologicEvents || [], volcanoAssets: source.volcanoAssets || {},
+      volcanoEdits: source.volcanoEdits || {} };
+  }
+
+  function needsPlateRebuild(edit) {
+    const initial = edit.initial;
+    return !sameJson(initial.plates, state.plateDraft) || !sameJson(initial.hotspots, state.doc.plateDraftHotspots) ||
+      !sameJson(initial.handShapes, edit.handShapes) || !sameJson(initial.boundaryOverrides, edit.boundaryOverrides);
+  }
+
+  function syncDraftAction() {
+    const doc = state.doc, edit = doc?.plateEdits;
+    if (!edit) return;
+    const structural = needsPlateRebuild(edit);
+    const local = !sameJson(geoSnapshot(doc), geoSnapshot(edit));
+    const modified = structural || local || !!state.geoForm || !!edit.form;
+    if (!!edit.modified !== modified) {
+      edit.modified = modified;
+      window.api.markDirty(state.dirty || modified);
     }
-    if (!plates || plates.length < 3) {
-      alert(T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
-      return;
+    const rebuild = structural || !local;
+    $('tectonics-draft').hidden = !modified;
+    el.plateApply.disabled = !!state.geoForm || (!modified && ['events', 'volcano'].includes(edit.mode));
+    el.plateApply.textContent = edit.form ? T('Продолжить запись события') : rebuild ? T('Пересобрать мир') : T('Применить');
+    el.platePreviewBox.hidden = !rebuild || ['volcano', 'events'].includes(edit.mode);
+  }
+
+  function confirmDraftExit(proceed) {
+    const edit = state.doc?.plateEdits;
+    if (!edit?.modified && !state.geoForm) return false;
+    if (state.generating) return true;
+    setToolsOpen(null);
+    appConfirm(T('Выйти из тектоники и удалить неприменённые правки всех разделов?')).then(ok => {
+      if (!ok || !edit || state.doc?.plateEdits !== edit) return;
+      closeTectonicsOverview();
+      proceed();
+    });
+    return true;
+  }
+
+  function readVolcanoEdits(raw, doc) {
+    const edits = {};
+    for (const [source, value] of Object.entries(raw || {})) {
+      if (!/^(arc|hotspot|manual)\//.test(source) || !value || typeof value !== 'object') continue;
+      if (value.removed) {
+        if (!source.startsWith('manual/')) edits[source] = { removed: true };
+        continue;
+      }
+      const v = {};
+      if (Number.isFinite(value.x) && Number.isFinite(value.y)) {
+        v.x = clamp(value.x, 0, doc.w - 1);
+        v.y = clamp(value.y, 0, doc.h - 1);
+      } else if (source.startsWith('manual/')) continue;
+      if (Number.isFinite(value.radius)) v.radius = clamp(value.radius, 4, 100);
+      if (typeof value.name === 'string') v.name = value.name.slice(0, 80);
+      if (typeof value.active === 'boolean') v.active = value.active;
+      edits[source] = v;
     }
-    state.plateDraft = plates.map((p, i) => ({ ...p, id: p.id ?? i }));
-    state.plateSel = 0;
-    state.plateDrag = null;
-    state.plateEdit = true;
-    state.showPlates = true;
-    state.platePreviewDirty = true;
-    state.platePreviewShown = false;
-    if (el.platePreviewCanvas) {
-      const ctx = el.platePreviewCanvas.getContext('2d');
-      ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
+    return edits;
+  }
+
+  function syncVolcanoControls() {
+    const doc = state.doc, edit = doc.plateEdits;
+    const list = $('volcano-choice'), items = geologyOverlay().data.volcanoes;
+    const v = items.find(p => p.source === edit.volcanoSource) || items[0];
+    edit.volcanoSource = v?.source ?? null;
+    edit.last.volcanoSource = edit.volcanoSource;
+    list.replaceChildren(...items.map((p, i) => new Option(p.name || T('Вулкан {n}', { n: i + 1 }), p.source)));
+    list.value = v?.source || '';
+    for (const id of ['volcano-choice', 'volcano-remove', 'volcano-name', 'volcano-active', 'volcano-radius']) $(id).disabled = !v;
+    $('volcano-name').value = v?.name || '';
+    $('volcano-active').checked = !!v && v.active !== false;
+    $('volcano-radius').value = v?.radius ?? AF.Volcanoes.radius(doc, v);
+    $('volcano-radius-text').textContent = v ? $('volcano-radius').value + ' px' : '—';
+    $('volcano-add').textContent = edit.placing ? T('Отмена') : T('Добавить');
+    if (!state.geoInspect) state.geoSelection = v || null;
+  }
+
+  function updateVolcano(patch, finish = true) {
+    const edit = state.doc.plateEdits, source = edit.volcanoSource;
+    if (!source) return;
+    edit.volcanoEdits = { ...edit.volcanoEdits, [source]: { ...edit.volcanoEdits[source], ...patch } };
+    state.geoSelection = geologyOverlay().data.volcanoes.find(v => v.source === source);
+    if (finish) {
+      finishPlateChange();
+      syncVolcanoControls();
+      syncGeoCard();
     }
-    doc.plateDraft = state.plateDraft;
-    doc.plateDraftHotspots = hotspots;
-    doc.plateSel = 0;
-    if (el.platesEdit) {
-      el.platesEdit.classList.add('active');
-      el.platesEdit.setAttribute('aria-pressed', 'true');
-    }
-    el.stage.classList.add('plate-edit');
-    el.statusTool.textContent = T('Плиты');
-    syncPanelModes();
-    syncPlatePanel();
-    updateHint();
     drawScene();
   }
 
+  function volcanoDown(pos, event) {
+    const doc = state.doc, edit = doc.plateEdits;
+    if (edit.placing) {
+      edit.volcanoSource = 'manual/' + crypto.randomUUID();
+      edit.placing = false;
+      updateVolcano({ x: Math.floor(pos.x), y: Math.floor(pos.y), radius: Math.round(clamp(Math.min(doc.w, doc.h) * .015, 4, 100)),
+        active: true, name: '' });
+      refreshPlateControls();
+      return;
+    }
+    const layer = geologyOverlay();
+    const item = AF.Tectonics.pickGeology({ ...layer, zones: false }, pos, 12 / state.view.zoom);
+    if (!item) return;
+    if (item.age) {
+      state.geoSelection = item;
+      syncGeoCard();
+      drawScene();
+      return;
+    }
+    edit.volcanoSource = item.source;
+    state.plateDrag = { mode: 'volcano', dx: item.x - pos.x, dy: item.y - pos.y };
+    try { el.canvas.setPointerCapture(event.pointerId); } catch { /* синтетическое событие */ }
+    syncVolcanoControls();
+    syncGeoCard();
+    drawScene();
+  }
+
+  function bindVolcanoEditor() {
+    $('volcano-choice').onchange = () => {
+      const edit = state.doc.plateEdits;
+      edit.volcanoSource = $('volcano-choice').value;
+      edit.placing = false;
+      state.geoInspect = false;
+      refreshPlateControls();
+      syncTectonicsSection();
+      drawScene();
+    };
+    $('volcano-add').onclick = () => {
+      const edit = state.doc.plateEdits;
+      state.geoInspect = false;
+      edit.placing = !edit.placing;
+      syncVolcanoControls();
+      refreshPlateControls();
+      syncTectonicsSection();
+    };
+    $('volcano-remove').onclick = () => {
+      const edit = state.doc.plateEdits, source = edit.volcanoSource;
+      if (!source) return;
+      edit.volcanoEdits = { ...edit.volcanoEdits };
+      if (source.startsWith('manual/')) delete edit.volcanoEdits[source];
+      else edit.volcanoEdits[source] = { removed: true };
+      edit.volcanoAssets = { ...edit.volcanoAssets };
+      delete edit.volcanoAssets[source];
+      edit.placing = false;
+      finishPlateChange();
+      syncVolcanoControls();
+      syncGeoCard();
+      refreshPlateControls();
+    };
+    $('volcano-name').onchange = () => updateVolcano({ name: $('volcano-name').value.trim() });
+    $('volcano-active').onchange = () => updateVolcano({ active: $('volcano-active').checked });
+    $('volcano-radius').oninput = () => {
+      $('volcano-radius-text').textContent = $('volcano-radius').value + ' px';
+      updateVolcano({ radius: Number($('volcano-radius').value) }, false);
+    };
+    $('volcano-radius').onchange = finishPlateChange;
+  }
+
   function geologyOverlay() {
-    const doc = state.doc;
-    const plates = state.plateDraft;
+    const doc = state.doc, plates = state.plateDraft;
     if (!doc || !plates?.length) return null;
+    const edit = doc.plateEdits, section = state.tectonicsSection;
     const seed = doc.world?.seed || doc.seed || 1;
     const hotspots = doc.plateDraftHotspots ?? doc.world?.hotspots ?? [];
-    const version = state.plateEdit ? AF.Tectonics.VERSION : doc.world?.params?.tectonicVersion ?? 1;
-    const key = state.tectonicsOverview && state.geoLayer?.draft === plates ? state.geoLayer.key
-      : JSON.stringify([doc.w, doc.h, seed, plates, hotspots, state.plateEdit, version]);
-    if (state.geoLayer?.key !== key || state.geoLayer.events !== doc.geologicEvents || state.geoLayer.assets !== doc.volcanoAssets) {
-      const data = window.AF.Tectonics.geology(plates, doc.w, doc.h, seed, hotspots, state.plateEdit, version, doc.geologicEvents, doc.volcanoAssets);
-      state.geoLayer = { key, draft: plates, events: doc.geologicEvents, assets: doc.volcanoAssets, data };
+    const key = edit?.revision ?? (doc.plateDraft ? JSON.stringify(plates) : 'overview');
+    const geo = edit || doc, cached = state.geoLayer;
+    const reusePlan = cached?.draft === plates && cached.key === key;
+    if (!reusePlan || cached.events !== geo.geologicEvents || cached.assets !== geo.volcanoAssets || cached.changes !== geo.volcanoEdits) {
+      // Журнал и оформление вулканов не меняют модель старой карты.
+      const rebuild = reusePlan ? cached.rebuild : edit && needsPlateRebuild(edit);
+      const version = rebuild ? AF.Tectonics.VERSION : doc.world?.params?.tectonicVersion ?? 1;
+      const plan = reusePlan ? cached.plan : rebuild ? draftTectonics(doc, plates) : { crust: doc.world?.params?.crust, hotspots };
+      const data = AF.Tectonics.geology(plates, doc.w, doc.h, seed, plan.hotspots, !!rebuild || !!doc.world?.params?.sketch && state.plateEdit, version,
+        geo.geologicEvents, geo.volcanoAssets, plan.crust, geo.volcanoEdits);
+      state.geoLayer = { key, draft: plates, rebuild, events: geo.geologicEvents, assets: geo.volcanoAssets, changes: geo.volcanoEdits, data, plan };
+      if (edit) state.geoLayer.preview = { data, ...geoSnapshot(edit) };
     }
-    const pickingVolcano = state.tectonicsOverview && state.geoForm === 'new' && $('geo-kind').value === 'eruption';
-    return { data: state.geoLayer.data, zones: $('geo-zones').checked,
-      volcanoes: $('geo-volcanoes').checked || pickingVolcano,
-      selected: state.tectonicsOverview && state.geoSelection,
-      events: doc.geologicEvents || [], point: state.tectonicsOverview && state.geoPoint };
+    const pickingVolcano = state.geoForm === 'new' && $('geo-kind').value === 'eruption';
+    const overview = section === 'overview', data = state.geoLayer.data;
+    // Положение источника островной цепочки независимо от ручного положения конуса.
+    const layerData = section === 'hotspot' ? { ...data, volcanoes: hotspots.map((p, chain) =>
+      ({ x: p.x, y: p.y, chain, hotspot: true, strength: p.strength })) } : data;
+    return { data: layerData, section, crust: state.geoLayer.plan.crust, plates,
+      preview: ['volcano', 'events', 'overview'].includes(section) ? state.geoLayer.preview : null,
+      placing: edit?.placing && state.pointer.inside ? state.view.screenToWorld(state.pointer.x, state.pointer.y) : null,
+      zones: overview ? $('geo-zones').checked : ['boundary', 'events'].includes(section),
+      volcanoes: overview ? $('geo-volcanoes').checked : ['volcano', 'hotspot'].includes(section) || pickingVolcano,
+      selected: section === 'hotspot' && state.plateEdit && !state.geoInspect ? layerData.volcanoes[edit.index] : state.geoSelection,
+      events: overview || section === 'events' ? geo.geologicEvents || [] : [],
+      point: state.geoPoint || state.geoProbe };
   }
 
   function pickGeologicPoint(pos) {
@@ -16030,10 +16543,15 @@
   }
 
   function inspectGeology(pos) {
+    const doc = state.doc;
+    if (pos.x < 0 || pos.y < 0 || pos.x >= doc.w || pos.y >= doc.h) return;
     const radius = 9 / state.view.zoom;
-    state.geoSelection = window.AF.Tectonics.pickGeology(geologyOverlay(), pos, radius, geologyLandAt(pos));
-    state.geoNearby = (state.doc.geologicEvents || []).filter(e => Math.hypot(e.x - pos.x, e.y - pos.y) <= radius);
-    if (state.geoNearby.length === 1 && !state.chunkProject) openGeoForm(state.geoNearby[0].kind, state.geoNearby[0]);
+    const layer = geologyOverlay();
+    state.geoProbe = pos;
+    state.geoSelection = AF.Tectonics.pickGeology(layer, pos, radius, geologyLandAt(pos));
+    state.geoNearby = layer.events.filter(e => Math.hypot(e.x - pos.x, e.y - pos.y) <= radius);
+    if (state.geoNearby.length === 1 && state.plateEdit && !state.geoInspect && layer.section === 'events')
+      openGeoForm(state.geoNearby[0].kind, state.geoNearby[0]);
     else closeGeoForm();
   }
 
@@ -16041,6 +16559,8 @@
     state.geoForm = null;
     state.geoEditing = null;
     state.geoPoint = null;
+    el.stage.classList.toggle('tectonics-pick', state.geoInspect);
+    syncDraftAction();
     syncGeologicEvents();
     drawScene();
   }
@@ -16052,13 +16572,19 @@
   }
 
   function resetGeoInteraction() {
+    state.geoProbe = null;
     state.geoNearby = [];
     state.geoSelection = null;
     closeGeoForm();
   }
 
   function openGeoForm(kind, event = null, point = null) {
-    if (state.chunkProject) return;
+    if (!state.plateEdit || !state.doc.plateEdits || state.chunkProject) return;
+    if (state.tectonicsSection !== 'events') switchTectonics('events', true);
+    state.geoInspect = false;
+    state.geoProbe = null;
+    $('tectonics-inspect').setAttribute('aria-pressed', 'false');
+    el.stage.classList.toggle('tectonics-pick', !event);
     state.geoForm = event ? 'edit' : 'new';
     state.geoEditing = event;
     const pos = event || point;
@@ -16076,17 +16602,16 @@
       select.value = event ? String(event.effects?.[effect] ?? '') : effect === 'ash' ? '2' : '4';
     }
     $('geo-history').open = true;
+    syncDraftAction();
     syncGeologicEvents();
     drawScene();
   }
 
   function commitGeoEvents(before, after) {
-    state.doc.geologicEvents = after;
-    state.view.resetTiles();
-    pushUndo({ type: 'geologic-event', before, after });
+    if (!state.plateEdit || !state.doc.plateEdits) return;
+    state.doc.plateEdits.geologicEvents = after;
+    finishPlateChange();
     resetGeoInteraction();
-    setDirty(true);
-    updateMeta();
   }
 
   function geoButton(text, action) {
@@ -16106,7 +16631,12 @@
       state.view.cy = e.y;
       state.geoNearby = [];
       state.geoSelection = null;
-      openGeoForm(e.kind, e);
+      if (state.plateEdit && !state.geoInspect) openGeoForm(e.kind, e);
+      else {
+        state.geoProbe = e;
+        state.geoNearby = [e];
+        closeGeoForm();
+      }
     });
   }
 
@@ -16122,12 +16652,14 @@
   }
 
   function changeVolcanoAsset(doc, source, rel) {
-    const before = doc.volcanoAssets?.[source] || null;
-    if (state.doc !== doc || before === rel) return;
-    pushUndo({ type: 'volcano-asset', source, before, after: rel });
-    applyVolcanoAsset(doc, source, rel);
-    setDirty(true);
-    updateMeta();
+    const edit = doc.plateEdits;
+    if (state.doc !== doc || !edit || !state.plateEdit || edit.volcanoAssets[source] === rel) return;
+    edit.volcanoAssets = { ...edit.volcanoAssets };
+    if (rel) edit.volcanoAssets[source] = rel;
+    else delete edit.volcanoAssets[source];
+    finishPlateChange();
+    syncGeoCard();
+    drawScene();
   }
 
   function syncGeoCard() {
@@ -16135,40 +16667,66 @@
     const item = state.geoSelection;
     const lines = [];
     card.replaceChildren();
+    if (state.geoProbe) {
+      const doc = state.doc, layer = geologyOverlay();
+      const info = AF.Tectonics.inspect(layer.plates, doc.w, doc.h, doc.world.seed || doc.seed || 1,
+        layer.crust, layer.data, state.geoProbe);
+      const p = layer.plates[info.index];
+      lines.push(T('Плита {n}', { n: info.index + 1 }) + ' · ' +
+        (info.continental ? T('Континентальная кора') : T('Океаническая кора')));
+      lines.push(T('Скорость') + ' ' + plateSpeed(p).toFixed(2) + ' · ' + plateAngleDeg(p) + '°');
+      if (info.nearest) {
+        const z = info.nearest;
+        const motion = { converge: T('Сближение'), diverge: T('Расхождение'), slide: T('Сдвиг вдоль границы'), quiet: T('Слабое относительное движение') };
+        lines.push(T('Ближайшая граница') + ' ' + (z.a + 1) + ' ↔ ' + (z.b + 1) + ' · ' + Math.round(info.distance) + ' px · ' + motion[z.motion]);
+      }
+      if (!item?.from) lines.push(info.activity === 'high' ? T('Высокая сейсмическая активность')
+        : info.activity === 'low' ? T('Низкая сейсмическая активность') : T('Средняя сейсмическая активность'));
+      if (state.geoNearby.length === 1) {
+        const event = state.geoNearby[0];
+        lines.push([event.kind === 'quake' ? T('Землетрясение') : T('Извержение'), event.date, event.note].filter(Boolean).join(' · '));
+      }
+    }
     if (item?.from) {
       const movement = { converge: T('Сближение'), diverge: T('Расхождение'),
         slide: T('Сдвиг вдоль границы'), quiet: T('Слабое относительное движение') };
-      const describe = i => {
-        const p = state.plateDraft[i];
+      const describe = (i, continental) => {
         return T('Плита {n}', { n: i + 1 }) + ' · ' +
-          (p.c === 1 || p.continental === true ? T('Континентальная') : T('Океаническая'));
+          (continental ? T('Континентальная кора') : T('Океаническая кора'));
       };
-      lines.push(movement[item.motion], describe(item.a), describe(item.b));
+      lines.push(movement[item.motion], describe(item.a, item.crustA), describe(item.b, item.crustB));
       lines.push(T('Поперёк границы: {n} · вдоль: {s}', { n: item.normal.toFixed(2), s: Math.abs(item.shear).toFixed(2) }));
       lines.push(item.high ? T('Высокая сейсмическая активность') : item.activity === 'low'
         ? T('Низкая сейсмическая активность') : T('Средняя сейсмическая активность'));
+      if (item.motion === 'converge' && item.crustA && item.crustB) lines.push(T('Столкновение континентальной коры.'));
       if (item.sinking != null) lines.push(T('Плита {n} погружается под соседнюю.', { n: item.sinking + 1 }));
     } else if (item) {
-      lines.push(item.age ? T('Старый центр горячей точки') : item.hotspot ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции'));
+      if (item.name) lines.push(item.name);
+      lines.push(item.manual ? T('Вулкан автора') : item.age ? T('Старый центр горячей точки') : item.hotspot ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции'));
+      if (item.strength != null) lines.push(T('Сила') + ' ' + item.strength.toFixed(2));
+      else if (!item.age) lines.push((item.active === false ? T('Потухший вулкан') : T('Действующий вулкан')) +
+        ' · ' + T('Радиус') + ' ' + Math.round(AF.Volcanoes.radius(state.doc, item)) + ' px');
       if (item.chain != null) {
         lines.push(T('Горячая точка №{n}', { n: item.chain + 1 }));
         lines.push(geologyLandAt(item) ? T('Центр на суше') : T('Подводный вулканический центр'));
         const count = state.geoLayer.data.oldCenters.filter(p => p.chain === item.chain).length + 1;
         lines.push(T('Центр {n} из {total}, от молодого к старому.', { n: (item.age || 0) + 1, total: count }));
       }
-    } else if (!state.geoNearby.length) {
-      lines.push(T('Выберите на карте границу, вулкан или метку события.'));
+    } else if (!lines.length && !state.geoNearby.length && !state.geoForm) {
+      lines.push(state.tectonicsSection === 'overview' ? T('Выберите на карте границу, вулкан или метку события.')
+        : T('Нажмите на карту для сведений о месте.'));
     }
     for (const text of lines) {
       const line = document.createElement('div');
       line.textContent = text;
       card.append(line);
     }
-    if (item && !item.from && !item.age && !state.chunkProject) {
+    const author = state.plateEdit && !state.geoInspect && state.doc.plateEdits && !state.geoForm;
+    if (item && !item.from && !item.age && author && !state.doc.plateEdits.form) {
       card.append(geoButton(T('Записать извержение'), () => openGeoForm('eruption', null, item)));
     }
-    if (item?.source && !state.chunkProject) {
-      const doc = state.doc, source = item.source, rel = doc.volcanoAssets?.[source];
+    if (item?.source && author && state.tectonicsSection === 'volcano') {
+      const doc = state.doc, source = item.source, rel = doc.plateEdits.volcanoAssets?.[source];
       card.append(geoButton(T('Выбрать спрайт'), async () => {
         const choice = await chooseCitySymbol(rel);
         if (choice?.ok) changeVolcanoAsset(doc, source, choice.rel);
@@ -16185,7 +16743,7 @@
     syncGeoCard();
     $('geo-form').hidden = !state.geoForm;
     $('geo-effects').hidden = $('geo-kind').value !== 'eruption';
-    $('geo-new').hidden = state.geoForm === 'new';
+    $('geo-new').hidden = !state.plateEdit || state.tectonicsSection !== 'events' || state.geoForm === 'new';
     $('geo-delete').hidden = !state.geoEditing;
     $('geo-kind').disabled = !!state.geoEditing;
     $('geo-add').textContent = state.geoEditing ? T('Сохранить изменения') : T('Записать событие');
@@ -16195,7 +16753,8 @@
       : geologyOverlay().data.volcanoes.length ? T('Выберите вулкан на карте.') : T('На этих плитах нет активных вулканов.');
     if (typeof state.geoEditing?.source === 'string') {
       const current = geologyOverlay().data.volcanoes.find(v => v.source === state.geoEditing.source);
-      const origin = state.geoEditing.source.startsWith('hotspot/') ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции');
+      const origin = state.geoEditing.source.startsWith('manual/') ? T('Вулкан автора') :
+        state.geoEditing.source.startsWith('hotspot/') ? T('Вулкан горячей точки') : T('Вулкан дуги субдукции');
       $('geo-position').textContent += ' · ' + origin + ' · ' + (current
         ? T('Источник сейчас: {x}, {y}', { x: Math.round(current.x), y: Math.round(current.y) })
         : T('Источник отсутствует на нынешней карте'));
@@ -16203,7 +16762,7 @@
     $('geo-add').disabled = !point;
     const list = $('geo-events');
     list.replaceChildren();
-    for (const e of state.doc.geologicEvents || []) {
+    for (const e of state.doc.plateEdits?.geologicEvents ?? state.doc.geologicEvents ?? []) {
       const row = document.createElement('li');
       row.append(geoEventButton(e));
       list.append(row);
@@ -16211,123 +16770,173 @@
   }
 
   /** Безопасный вход в тектонику: видим состояние, но ещё ничего не правим. */
-  function openTectonicsOverview() {
-    if (state.plateEdit || state.tectonicsOverview || state.generating) return;
-    const doc = state.doc;
-    let plates = doc?.world?.plates;
-    let overviewHotspots = doc?.world?.hotspots;
-    if (state.chunkProject && !plates?.length) {
-      alert(T('В этом проекте не сохранены плиты.'));
+  function openTectonicsOverview(section = 'overview') {
+    if (state.generating) return;
+    if (state.plateEdit || state.tectonicsOverview) {
+      switchTectonics(section, state.plateEdit && section !== 'overview');
       return;
     }
+    const doc = state.doc;
+    let plates = doc?.world?.plates, hotspots = doc?.world?.hotspots;
     if (!plates?.length && doc?.world?.params?.sketch && !state.chunkProject) {
-      ({ plates, hotspots: overviewHotspots } = WorldSketch.suggestTectonics({
+      ({ plates, hotspots } = WorldSketch.suggestTectonics({
         w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, count: state.gen.plates
       }));
     }
     if (!plates || plates.length < 3) {
-      alert(T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
+      alert(state.chunkProject ? T('В этом проекте не сохранены плиты.')
+        : T('У этой карты нет плит: мир не сгенерирован. Создайте его в меню «Новая».'));
       return;
     }
+    cancelAreaDraw();
+    if (state.climatePanel) closeClimatePanel();
     state.plateDraft = plates.map((p, i) => ({ ...p, id: p.id ?? i }));
     state.plateSel = 0;
-    state.tectonicsOverview = true;
-    el.tectonicsEdit.hidden = !!state.chunkProject;
-    $('tectonics-edit-note').hidden = !!state.chunkProject;
-    $('tectonics-legacy').hidden = (doc.world?.params?.tectonicVersion ?? 1) >= AF.Tectonics.VERSION;
-    $('geo-history').hidden = !!state.chunkProject;
-    doc.plateDraftHotspots = overviewHotspots;
-    state.geoPoint = null;
-    $('geo-history').open = false;
-    state.geoSelection = null;
+    doc.plateDraftHotspots = hotspots;
+    state.tectonicsSelections = {};
+    switchTectonics(section, false);
+  }
+
+  function tectonicsTitle() {
+    const section = state.tectonicsSection;
+    if (section === 'overview') return T('Обзор тектоники');
+    if (section === 'events') return T('Геологические события');
+    return el.tectonicsDrawer.querySelector('[data-tectonics-section="' + section + '"] span').textContent;
+  }
+
+  function canEditTectonics(section) {
+    if (state.chunkProject) return false;
+    return !state.doc.world?.params?.sketch || ['overview', 'plate'].includes(section);
+  }
+
+  function switchTectonics(section, editing) {
+    const doc = state.doc, edit = doc.plateEdits;
+    const scroll = document.querySelector('.panel').scrollTop;
+    const sameSection = section === state.tectonicsSection && (state.plateEdit || state.tectonicsOverview);
+    // Незаконченная запись переживает просмотр и переход в соседний раздел.
+    if (edit && state.geoForm) {
+      edit.form = { kind: $('geo-kind').value, event: state.geoEditing, point: state.geoPoint,
+        fields: ['geo-date', 'geo-note', 'geo-ash', 'geo-lava'].map(id => [id, $(id).value]) };
+    }
+    if (state.plateDrag) { state.plateDrag = null; finishPlateChange(); }
+    if (edit) {
+      state.tectonicsSelections[edit.mode] = edit.index;
+      edit.mode = section;
+      edit.index = state.tectonicsSelections[section] ?? 0;
+      edit.placing = false;
+    }
+    state.tectonicsSection = section;
+    state.plateEdit = editing && canEditTectonics(section);
+    state.tectonicsOverview = !state.plateEdit;
+    state.geoInspect = false;
+    state.geoProbe = state.geoSelection = state.geoPoint = state.geoEditing = state.geoForm = null;
     state.geoNearby = [];
-    state.geoForm = null;
-    state.geoEditing = null;
-    $('geo-date').value = $('geo-note').value = '';
-    syncGeologicEvents();
+    $('geo-history').open = section === 'events';
+    el.stage.classList.toggle('plate-edit', state.plateEdit);
     syncPanelModes();
+    syncDrawMethod();
     syncPlatePanel();
-    if (el.tectonicsOverview) el.tectonicsOverview.hidden = false;
-    if (el.plateBlock) el.plateBlock.classList.add('overview');
-    updateHint();
+    syncTectonicsSection();
+    if (edit?.form && section === 'events' && state.plateEdit) {
+      const { kind, event, point, fields } = edit.form;
+      edit.form = null;
+      if (!event || edit.geologicEvents.includes(event)) {
+        openGeoForm(kind, event, point);
+        for (const [id, value] of fields) $(id).value = value;
+      } else syncDraftAction();
+    }
+    if (sameSection) document.querySelector('.panel').scrollTop = scroll;
     drawScene();
   }
 
-  function closeTectonicsOverview() {
-    if (!state.tectonicsOverview) return;
-    state.doc.plateDraftHotspots = null;
-    state.geoLayer = null;
-    state.geoPoint = null;
-    state.tectonicsOverview = false;
-    state.plateDraft = null;
-    state.plateSel = -1;
-    if (el.tectonicsOverview) el.tectonicsOverview.hidden = true;
-    if (el.plateBlock) el.plateBlock.classList.remove('overview');
-    syncPanelModes();
+  function syncTectonicsSection() {
+    const doc = state.doc, edit = doc.plateEdits, section = state.tectonicsSection;
+    const editing = state.plateEdit, overview = section === 'overview';
+    const draft = !!doc.plateDraft;
+    const events = section === 'events', volcano = section === 'volcano';
+    for (const button of el.tectonicsDrawer.children) {
+      const active = button.dataset.tectonicsSection === section;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    el.platesEdit.classList.add('active');
+    el.statusTool.textContent = $('tectonics-heading').textContent = tectonicsTitle();
+    el.plateCount.hidden = section !== 'plate';
+    $('tectonics-view').setAttribute('aria-pressed', String(!editing));
+    el.tectonicsEdit.setAttribute('aria-pressed', String(editing));
+    el.tectonicsEdit.hidden = !canEditTectonics(section);
+    el.tectonicsEdit.textContent = overview ? T('Править плиты') : T('Редактирование');
+    $('tectonics-controls').hidden = !editing || state.geoInspect;
+    $('plate-note').hidden = !editing || events || volcano;
+    $('tectonics-apply').hidden = !draft;
+    el.plateApply.disabled = false;
+    $('tectonics-draft').hidden = !draft;
+    $('tectonics-inspect').setAttribute('aria-pressed', String(state.geoInspect));
+    el.stage.classList.toggle('tectonics-pick', state.geoInspect || state.geoForm === 'new');
+    el.tectonicsOverviewClose.hidden = draft;
+    $('geo-layers').hidden = !overview;
+    $('geo-history').hidden = !events || !!state.chunkProject;
+    $('tectonics-legacy').hidden = (doc.world.params?.tectonicVersion ?? 1) >=
+      (doc.world.params?.sketch || state.chunkProject ? 4 : AF.Tectonics.VERSION);
+    const legends = {
+      plate: T('Стрелки показывают движение плит. Нажмите на карту для сведений о плите.'),
+      crust: T('Охра — континентальная кора, синий — океаническая.'),
+      boundary: T('Красный — сближение, синий — расхождение, жёлтый — сдвиг.'),
+      hotspot: T('Треугольник — горячая точка, кружки — след движения плиты.'),
+      volcano: T('Красные конусы действующие, серые — потухшие.'),
+      events: T('Выберите событие в журнале или на карте.')
+    };
+    $('tectonics-legend').textContent = !canEditTectonics(section)
+      ? T('Для этой карты доступен только просмотр раздела.') : legends[section] || '';
+    el.tectonicsOverview.hidden = editing && !state.geoInspect && !events && !volcano;
+    if (edit && volcano && editing) syncVolcanoControls();
+    syncGeologicEvents();
+    syncDraftAction();
     updateHint();
-    drawScene();
   }
 
   async function beginPlateEditing() {
-    if (state.chunkProject) return;
-    if (!state.tectonicsOverview || !state.plateDraft) return;
-    const text = ((state.doc.world?.params?.tectonicVersion ?? 1) < AF.Tectonics.VERSION
-      ? T('При пересборке карта перейдёт на модель рельефа с рифтовыми долинами.') + ' ' : '') +
-      T('Правка плит меняет устройство мира. После изменений потребуется пересобрать мир; берег, реки и острова могут измениться. Перейти в режим редактирования?');
-    if (!await appConfirm(text)) return;
+    if (!state.tectonicsOverview || !state.plateDraft || !canEditTectonics(state.tectonicsSection)) return;
     const doc = state.doc;
-    state.tectonicsOverview = false;
-    if (el.tectonicsOverview) el.tectonicsOverview.hidden = true;
-    if (el.plateBlock) el.plateBlock.classList.remove('overview');
-    state.plateEdit = true;
-    state.showPlates = true;
-    state.platePreviewDirty = true;
-    state.platePreviewShown = false;
-    doc.plateDraft = state.plateDraft;
-    doc.plateSel = state.plateSel;
-    if (el.platesEdit) {
-      el.platesEdit.classList.add('active');
-      el.platesEdit.setAttribute('aria-pressed', 'true');
+    const section = state.tectonicsSection === 'overview' ? 'plate' : state.tectonicsSection;
+    if (!doc.plateDraft) {
+      const text = T('Открыть общий черновик тектоники? Изменения можно проверить и отменить до применения.');
+      if (!await appConfirm(text) || state.doc !== doc || !state.tectonicsOverview) return;
+      state.platePreviewDirty = true;
+      state.platePreviewShown = false;
+      doc.plateDraft = state.plateDraft;
+      doc.plateSel = state.plateSel;
+      startPlateDraft(doc);
     }
-    el.stage.classList.add('plate-edit');
-    el.statusTool.textContent = T('Плиты');
+    switchTectonics(section, true);
+  }
+
+  function closeTectonicsOverview() {
+    if (!state.tectonicsOverview && !state.plateEdit) return;
+    const doc = state.doc;
+    if (doc.plateEdits?.modified) window.api.markDirty(state.dirty);
+    doc.plateDraft = doc.plateEdits = doc.plateDraftHotspots = null;
+    doc.plateSel = undefined;
+    state.plateEdit = state.tectonicsOverview = state.geoInspect = false;
+    state.geoLayer = state.geoPoint = state.geoSelection = state.geoProbe = state.geoEditing = state.geoForm = null;
+    state.geoNearby = [];
+    state.plateDrag = state.plateDraft = null;
+    state.plateSel = -1;
+    invalidatePlatePreview();
+    el.platesEdit.classList.remove('active');
+    for (const button of el.tectonicsDrawer.children) {
+      button.classList.remove('active');
+      button.setAttribute('aria-pressed', 'false');
+    }
+    el.stage.classList.remove('plate-edit', 'plate-place', 'tectonics-pick');
     syncPanelModes();
-    syncPlatePanel();
+    syncDrawMethod();
     updateHint();
     drawScene();
   }
 
   function closePlateEditor() {
-    if (!state.plateEdit) return;
-    state.plateEdit = false;
-    state.plateDrag = null;
-    state.plateDraft = null;
-    state.plateSel = -1;
-    state.platePreviewDirty = true;
-    state.platePreviewShown = false;
-    if (state.doc) {
-      state.doc.plateDraft = null;
-      state.doc.plateDraftHotspots = null;
-      state.doc.plateSel = undefined;
-      if (!state.doc.world?.plates?.length) {
-        state.showPlates = false;
-      }
-    }
-    if (el.platePreviewCanvas) {
-      const ctx = el.platePreviewCanvas.getContext('2d');
-      ctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
-    }
-    if (el.platesEdit) {
-      if (el.platesEdit) {
-        el.platesEdit.classList.remove('active');
-        el.platesEdit.setAttribute('aria-pressed', 'false');
-      }
-    }
-    el.stage.classList.remove('plate-edit');
-    el.statusTool.textContent = T(TOOL_NAMES[state.tool] || state.tool);
-    syncPanelModes();
-    updateHint();
-    drawScene();
+    closeTectonicsOverview();
   }
 
   function plateHitAt(world) {
@@ -16359,6 +16968,17 @@
   function movePlateDrag(world) {
     const drag = state.plateDrag;
     const draft = state.plateDraft;
+    if (drag?.mode === 'volcano') {
+      updateVolcano({ x: clamp(world.x + drag.dx, 0, state.doc.w - 1), y: clamp(world.y + drag.dy, 0, state.doc.h - 1) }, false);
+      return;
+    }
+    if (drag?.mode === 'object') {
+      const doc = state.doc;
+      changePlateItem({ x: clamp(world.x + drag.dx, 0, doc.w - 1), y: clamp(world.y + drag.dy, 0, doc.h - 1) });
+      invalidatePlatePreview();
+      drawScene();
+      return;
+    }
     if (!drag || !draft || !draft[drag.index]) return;
     const p = draft[drag.index];
     if (drag.mode === 'velocity') {
@@ -16376,7 +16996,7 @@
       p.x = clamp(world.x, 1, state.doc.w - 1);
       p.y = clamp(world.y, 1, state.doc.h - 1);
     }
-    state.platePreviewDirty = true;
+    invalidatePlatePreview();
     syncPlatePanel(false);
     drawScene();
   }
@@ -16401,10 +17021,7 @@
     });
     state.plateSel = draft.length - 1;
     state.doc.plateSel = state.plateSel;
-    state.platePreviewDirty = true;
-    syncPlatePanel();
-    updateHint();
-    drawScene();
+    refreshPlateControls(true);
   }
 
   function deletePlate() {
@@ -16414,13 +17031,14 @@
       return;
     }
     const index = state.plateSel >= 0 ? state.plateSel : draft.length - 1;
+    const overrides = state.doc.plateEdits?.boundaryOverrides;
+    if (overrides) for (let j = 0; j < draft.length; j++) {
+      if (index !== j) delete overrides[AF.PlateGeom.boundaryKey(draft, index, j)];
+    }
     draft.splice(index, 1);
     state.plateSel = Math.min(index, draft.length - 1);
     if (state.doc) state.doc.plateSel = state.plateSel;
-    state.platePreviewDirty = true;
-    syncPlatePanel();
-    updateHint();
-    drawScene();
+    refreshPlateControls(true);
   }
 
   async function applySketchPlates(doc, draft) {
@@ -16442,7 +17060,7 @@
       await new Promise((resolve) => setTimeout(resolve, 30));
       const built = WorldSketch.build({
         w: doc.w, h: doc.h, mask: doc.mask, seed: doc.seed, plates, hotspots,
-        params: { ...doc.world.params, tectonics: 1, tectonicVersion: AF.Tectonics.VERSION, plates: plates.length }
+        params: { ...doc.world.params, tectonics: 1, tectonicVersion: 4, plates: plates.length }
       });
       if (!built) throw new Error(T('Для расчёта рельефа нужно больше суши.'));
       if (doc !== state.doc) return;
@@ -16470,18 +17088,69 @@
     }
   }
 
+  // На каждый шаг храним только вытесненное состояние. При отмене и повторе
+  // меняем его местами с картой без повторной генерации и копирования сеток.
+  function rebuiltMapSnapshot(doc) {
+    const { world, mask, hydro, climate, mountains, generatedBiomes, hydroStale } = doc;
+    return { world, mask, hydro, climate, mountains, generatedBiomes, hydroStale, ...geoSnapshot(doc) };
+  }
+
+  function refreshRebuiltMap(doc) {
+    doc.rebuildSdfAll();
+    AF.OceanFlow.invalidate(doc);
+    state.geoLayer = null;
+    state.waterSel = state.waterNodeSel = state.waterIssues = null;
+    state.waterWidthEdit = state.marshEdit = null;
+    state.view.resetTiles();
+    state.view.clearScratch();
+    applyGenParams(doc.world.params);
+    syncMountainsToggle();
+    syncClimatePanel();
+    syncWaterPanel();
+    syncMarshPanel();
+  }
+
+  function restoreRebuiltMap(doc, saved) {
+    Object.assign(doc, geoSnapshot(saved));
+    pinMapAssets();
+    doc.world = saved.world;
+    doc.setMask(saved.mask);
+    doc.setHydro(saved.hydro);
+    doc.setClimate(saved.climate);
+    doc.generatedBiomes = saved.generatedBiomes;
+    doc.setMountains(saved.mountains);
+    doc.hydroStale = saved.hydroStale;
+    refreshRebuiltMap(doc);
+    updateHint();
+    drawScene();
+  }
+
   async function applyPlateEdits() {
     if (state.chunkProject) return;
     const doc = state.doc;
     const draft = state.plateDraft;
     if (!doc || !draft || state.generating) return;
     if (doc.world?.params?.sketch) return applySketchPlates(doc, draft);
+    const edit = doc.plateEdits;
+    if (!edit || state.geoForm) return;
+    if (edit.form) return switchTectonics('events', true);
+    if (!needsPlateRebuild(edit) && !sameJson(geoSnapshot(doc), geoSnapshot(edit))) {
+      const before = geoSnapshot(doc), after = geoSnapshot(edit);
+      Object.assign(doc, after);
+      pushUndo({ type: 'geology', before, after });
+      pinMapAssets();
+      state.view.resetTiles();
+      closePlateEditor();
+      setDirty(true);
+      updateMeta();
+      return;
+    }
     const handWater = !!(doc.hydro && doc.hydro.rivers && doc.hydro.rivers.some((r) => r && r.source === 'hand'));
     const text =
       T('Пересобрать мир по {n} плитам?', { n: draft.length }) + '\n\n' +
       T('Берег, острова и реки изменятся. Символы и надписи останутся на своих местах.') + ' ' +
       (handWater ? T('Ручная вода сохранится, но может оказаться не на месте.') + ' ' : '') +
-      T('Отменить пересборку нельзя.');
+      T('Пересборку мира можно отменить одним шагом.');
     if (!await appConfirm(text)) return;
 
     const oldDensity = doc.world.params && doc.world.params.rivers != null
@@ -16491,10 +17160,11 @@
       plates: draft.length,
       tectonicVersion: AF.Tectonics.VERSION,
       plateData: draft,
-      hotspotData: doc.world.hotspots,
+      ...plateInputs(doc),
       rivers: 0
     });
 
+    const before = rebuiltMapSnapshot(doc);
     state.generating = true;
     busy(T('Пересобираем мир… 0%'));
     showWorldProgress({
@@ -16517,91 +17187,35 @@
       world.params.tectonics = tec;
       // Пересборка мира не должна молча терять климат и озёрность: это
       // параметры карты, а WorldGen о них не знает.
-      world.params.climate = params.climate;
+      world.params.climate = params.climate ? { ...params.climate } : params.climate;
       world.params.lakes = params.lakes;
       world.params.widthKm = params.widthKm;
       doc.applyWorld(world);
-      doc.plateDraft = null;
-      doc.plateDraftHotspots = null;
-      doc.plateSel = undefined;
-      state.view.resetTiles();
-
-      if (Hydro && oldDensity > 0.02) {
-        try {
-          setBusyText(T('Реки и озёра…'));
-          updateWorldProgress(T('Реки и озёра…'), 0.92);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          const built = Hydro.build({
-            mask: doc.mask,
-            w: doc.w,
-            h: doc.h,
-            seed: doc.world.seed,
-            rivers: oldDensity,
-            widthKm: worldWidthKm(doc),
-            carveLakes: true,
-            cleanSourceLakes: true,
-            tectonics: tec,
-            tectonicVersion: world.params.tectonicVersion,
-            plates: doc.world.plates,
-            hotspots: doc.world.hotspots,
-            climate: worldClimate(doc),
-            lakeMinShare: worldLakeMinShare(doc)
-          });
-          if (built.carvedMask) doc.mask = built.carvedMask;
-          doc.setHydro(preserveHandHydro(built, doc.hydro));
-          doc.setClimate(built.climate || null);
-          doc.hydroStale = false;
-        } catch (hydroErr) {
-          // Мир уже пересобран; вода — не повод откатывать его целиком.
-          console.warn('Реки после пересборки не пересчитались:', hydroErr);
-          doc.hydroStale = true;
-        }
-      } else if (Hydro && worldClimate(doc)) {
-        const previous = doc.hydro;
-        buildWorldHydro(doc, doc.mask, world.seed, 0);
-        if (doc.hydro) doc.setHydro(preserveHandHydro(doc.hydro, previous));
-        else if (previous) { doc.setHydro(previous); doc.hydroStale = true; }
+      Object.assign(doc, geoSnapshot(edit));
+      pinMapAssets();
+      if (Hydro && (oldDensity > 0.02 || worldClimate(doc))) {
+        setBusyText(T('Реки и озёра…'));
+        updateWorldProgress(T('Реки и озёра…'), 0.92);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        buildWorldHydro(doc, doc.mask, world.seed, oldDensity, true);
+        doc.setHydro(preserveHandHydro(doc.hydro, before.hydro));
       } else if (doc.hydro) {
-        // Вода осталась, но берег другой: честно помечаем, а не стираем.
+        doc.setHydro({ ...doc.hydro, ...cloneHydro(doc.hydro) });
         doc.hydroStale = true;
       }
-      // Горы зависят от того же рельефа, что и реки: после пересборки мира
-      // их нужно посчитать заново, иначе цепи останутся от старого берега.
       updateWorldProgress(T('Горы…'), 0.97);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      buildWorldMountains(doc);
-      // setHydro сбрасывает поле расстояний; собираем его уже с новой водой.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      buildWorldMountains(doc, true);
       updateWorldProgress(T('Подготавливаем отображение…'), 0.99);
-      doc.rebuildSdfAll();
-      syncMountainsToggle();
-      syncClimatePanel();
-
-      state.plateEdit = false;
-      // Границы плит включаются только на время правки; после пересборки
-      // возвращаем обычный вид карты. Включить их снова можно в «Видимости».
-      state.showPlates = false;
-      state.plateDraft = null;
-      state.plateSel = -1;
-      state.plateDrag = null;
-      state.platePreviewDirty = true;
-      state.platePreviewShown = false;
-      if (el.platePreviewCanvas) {
-        const pctx = el.platePreviewCanvas.getContext('2d');
-        pctx.clearRect(0, 0, el.platePreviewCanvas.width, el.platePreviewCanvas.height);
-      }
-      applyGenParams(world.params);
-      el.platesEdit.classList.remove('active');
-      el.platesEdit.setAttribute('aria-pressed', 'false');
-      el.stage.classList.remove('plate-edit');
-      el.statusTool.textContent = T(TOOL_NAMES[state.tool] || state.tool);
-      syncPanelModes();
+      refreshRebuiltMap(doc);
+      closePlateEditor();
+      pushUndo({ type: 'plate-rebuild', saved: before });
       if (state.visibilityOpen) renderVisibilityList();
       updateMeta();
-      updateHint();
-      drawScene();
       setDirty(true);
       updateWorldProgress(T('Карта готова'), 1);
     } catch (err) {
+      if (doc.world !== before.world) restoreRebuiltMap(doc, before);
       console.error(err);
       alert(T('Пересборка не удалась:') + ' ' + err.message);
     } finally {
@@ -16822,7 +17436,8 @@
     el.zoomLabel = $('zoom-label');
     el.gridToggle = $('grid-toggle');
     el.platesToggle = null;
-    el.platesEdit = $('tectonics-tool');
+    el.platesEdit = $('tectonics-toggle');
+    el.tectonicsDrawer = $('tectonics-drawer');
     el.mountainsToggle = null;
     el.plateBlock = $('plate-block');
     el.plateCount = $('plate-count');

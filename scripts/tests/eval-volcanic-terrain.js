@@ -52,19 +52,36 @@
   st.doc.setVisibility({ submarineVolcanoes: true });
   assert(diff(ocean, underwaterPatch()) > 0, 'Подводный центр');
   st.doc.setVisibility({ submarineVolcanoes: false });
+  const section = name => {
+    $('tectonics-toggle').click();
+    document.querySelector('[data-tectonics-section="' + name + '"]').click();
+  };
+  async function startEditing(name) {
+    section(name);
+    if (!st.plateEdit) {
+      $('tectonics-edit').click();
+      if (!$('message-dialog').hidden) $('message-ok').click();
+      await until(() => st.plateEdit, 'Редактирование ' + name);
+    }
+  }
+  await startEditing('volcano');
   const screen = st.view.worldToScreen(v.x, v.y), rect = $('view').getBoundingClientRect();
   $('view').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0,
     clientX: rect.left + screen.x, clientY: rect.top + screen.y }));
+  $('view').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
   $('geo-card').querySelector('button').click();
   $('geo-date').value = '312';
   $('geo-ash').value = '2';
   $('geo-lava').value = '';
   $('geo-add').click();
+  $('plate-apply').click();
   const ash = render();
   assert(diff(cones, ash) > 50, 'Пепельное поле');
+  await startEditing('events');
   document.querySelector('#geo-events button').click();
   $('geo-lava').value = '4';
   $('geo-add').click();
+  $('plate-apply').click();
   const both = render();
   assert(diff(ash, both) > 20, 'Лавовый поток');
   const halves = [render(x0, y0, 64, size), render(x0 + 64, y0, 64, size)];
@@ -87,22 +104,28 @@
     $('view').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0,
       clientX: rect.left + p.x, clientY: rect.top + p.y }));
   };
+  await startEditing('volcano');
   pickVolcano();
+  $('view').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
   const cardButton = text => [...$('geo-card').querySelectorAll('button')].find(b => b.textContent === text);
   cardButton('Выбрать спрайт').click();
   await until(() => document.querySelector('#browser-grid [data-rel]'), 'Пустая библиотека спрайтов');
   const tile = document.querySelector('#browser-grid [data-rel^="mountains/"]') || document.querySelector('#browser-grid [data-rel]');
   const rel = tile.dataset.rel;
   tile.click();
-  await until(() => st.doc.volcanoAssets[v.source] === rel, 'Выбор спрайта');
+  await until(() => st.doc.plateEdits.volcanoAssets[v.source] === rel, 'Выбор спрайта');
+  $('plate-apply').click();
   const sprite = render();
   assert(diff(both, sprite) > 50 && st.doc.geologicEvents[0].source === v.source, 'Замена рисунка вулкана');
+  await startEditing('volcano');
+  pickVolcano();
+  $('view').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
   cardButton('Вернуть стандартный вид').click();
+  $('plate-apply').click();
   assert(!diff(both, render()), 'Возврат конуса');
   act('undo'); await until(() => st.doc.volcanoAssets[v.source] === rel && st.redo.length === 1, 'Отмена возврата');
   act('redo'); await until(() => !st.doc.volcanoAssets[v.source] && !st.redo.length, 'Повтор возврата');
   act('undo'); await until(() => st.doc.volcanoAssets[v.source] === rel, 'Восстановление спрайта');
-  $('tectonics-overview-close').click();
   act('save'); await until(() => !st.dirty && !$('busy').classList.contains('show'), 'Сохранение');
   await open();
   assert(!diff(sprite, render()) && st.doc.volcanoAssets[v.source] === rel && st.doc.geologicEvents[0].effects.ash === 2,

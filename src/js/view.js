@@ -272,7 +272,7 @@
       canvas.height = size;
       const tctx = canvas.getContext('2d');
       const img = tctx.createImageData(size, size);
-      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride, 1 / this.zoom, this.previewOcean);
+      doc.renderInto(img, size, size, tx * tileWorld, ty * tileWorld, stride, 1 / this.zoom, this.previewOcean, this.geoPreview);
       tctx.putImageData(img, 0, 0);
       this.lastTileMs = performance.now() - t0;
       this.renderedTiles++;
@@ -480,6 +480,9 @@
       const atlasPixel = state.previewOcean || doc.visibility?.oceanFlow ? window.AF.OceanAtlas.pixelSize(1,1/zoom) : 1;
       if (this.atlasPixel !== undefined && (this.atlasPixel !== atlasPixel || this.previewOcean !== state.previewOcean)) this.resetTiles();
       this.previewOcean = state.previewOcean;
+      const geoPreview = state.geology?.preview;
+      if (this.geoPreview !== geoPreview) this.resetTiles();
+      this.geoPreview = geoPreview;
       this.atlasPixel = atlasPixel;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -590,7 +593,7 @@
       }
 
       if (state.grid) this.#drawGrid(ctx, doc);
-      if (state.showPlates) this.#drawPlates(ctx, doc, zoom);
+      if (state.showPlates) this.#drawPlates(ctx, doc, zoom, state.geology);
       if (state.geology) this.#drawGeology(ctx, state.geology, zoom, doc);
 
       // Слои карты: снизу вверх. Внутри слоя символы, над ними — надписи.
@@ -1468,6 +1471,30 @@
       ctx.rect(0, 0, doc.w, doc.h);
       ctx.clip();
       ctx.lineCap = 'round';
+      if (layer.section === 'crust') {
+        // Векторные области коры рисуем в порядке наложения без растра на весь мир.
+        ctx.save();
+        ctx.globalAlpha = .4;
+        ctx.fillStyle = '#227ed5';
+        ctx.fillRect(0, 0, doc.w, doc.h);
+        ctx.fillStyle = '#ffac39';
+        ctx.beginPath();
+        for (const c of layer.crust?.shapes || []) {
+          const a = Math.atan2(c.y2 - c.y1, c.x2 - c.x1) + Math.PI / 2;
+          ctx.moveTo(c.x1 + Math.cos(a) * c.r1, c.y1 + Math.sin(a) * c.r1);
+          ctx.arc(c.x1, c.y1, c.r1, a, a + Math.PI);
+          ctx.arc(c.x2, c.y2, c.r2, a + Math.PI, a + 2 * Math.PI);
+          ctx.closePath();
+        }
+        ctx.fill();
+        for (const p of layer.crust?.handShapes || []) {
+          ctx.fillStyle = p.continental ? '#ffac39' : '#227ed5';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
       if (layer.zones) {
         const band = (include, width, color) => {
           ctx.beginPath();
@@ -1481,9 +1508,16 @@
           ctx.stroke();
         };
         const width = Math.max(2.5 / zoom, Math.min(data.width, 7 / zoom));
-        band(z => z.activity === 'low', 1 / zoom, 'rgba(105,107,108,.55)');
-        band(z => z.activity !== 'low', width, 'rgba(230,155,46,.40)');
-        band(z => z.high, width * 0.5, 'rgba(177,53,57,.66)');
+        if (layer.section === 'boundary') {
+          band(z => z.motion === 'converge', 3 / zoom, '#cd4833');
+          band(z => z.motion === 'diverge', 3 / zoom, '#3281c4');
+          band(z => z.motion === 'slide', 3 / zoom, '#e7b234');
+          band(z => z.motion === 'quiet', 2 / zoom, '#67717a');
+        } else {
+          band(z => z.activity === 'low', 1 / zoom, 'rgba(105,107,108,.55)');
+          band(z => z.activity !== 'low', width, 'rgba(230,155,46,.40)');
+          band(z => z.high, width * 0.5, 'rgba(177,53,57,.66)');
+        }
       }
       ctx.lineWidth = 1.5 / zoom;
       if (layer.volcanoes) {
@@ -1498,7 +1532,8 @@
         }
         ctx.fillStyle = '#642e24';
         ctx.strokeStyle = '#fff0ce';
-        for (const { x, y } of data.volcanoes) {
+        for (const { x, y, active } of data.volcanoes) {
+          ctx.fillStyle = active === false ? '#626975' : '#a53623';
           ctx.beginPath();
           ctx.moveTo(x, y - r);
           ctx.lineTo(x + r, y + r);
@@ -1527,6 +1562,9 @@
         ctx.lineWidth = 3 / zoom;
         ctx.stroke();
       } else if (selected) {
+        if (layer.section === 'volcano' && !selected.age) {
+          ring(selected, '#fff0ce', window.AF.Volcanoes.radius(doc, selected) * zoom);
+        }
         if (selected.chain != null) {
           for (const centers of [data.volcanoes, data.oldCenters]) {
             for (const p of centers) if (p.chain === selected.chain) ring(p, '#126776', 6);
@@ -1535,28 +1573,42 @@
         ring(selected, '#21edfc', 9);
       }
       if (layer.point) ring(layer.point, '#21edfc', 10);
+      if (layer.placing) {
+        const size = Math.min(doc.w, doc.h);
+        const r = layer.section === 'crust' ? size / 10 * zoom :
+          layer.section === 'volcano' ? window.AF.Volcanoes.radius(doc, { radius: Math.round(size * .015) }) * zoom : 9;
+        ctx.setLineDash([4 / zoom, 3 / zoom]);
+        ring(layer.placing, '#fff4cf', r);
+        ctx.setLineDash([]);
+        ring(layer.placing, '#243342', 3);
+      }
       ctx.restore();
     }
 
-    #drawPlates(ctx, doc, zoom) {
+    #drawPlates(ctx, doc, zoom, layer) {
       // В редакторе плит рисуем черновик, а не сохранённые плиты: правка
       // должна быть видна до пересборки мира.
-      const plates = (doc.plateDraft && doc.plateDraft.length)
+      const plates = layer?.plates || ((doc.plateDraft && doc.plateDraft.length)
         ? doc.plateDraft
-        : (doc.world && doc.world.plates);
+        : (doc.world && doc.world.plates));
       if (!plates || !plates.length) return;
       const geom = window.AF.PlateGeom;
       if (!geom) return;
       const hotspots = doc.plateDraftHotspots ?? doc.world.hotspots ?? [];
-      const selected = doc.plateSel;
+      const edit = doc.plateEdits;
+      const selected = layer && layer.section !== 'plate' ? -1 : doc.plateSel;
 
-      const polys = geom.cells(plates, doc.w, doc.h, doc.world.seed || doc.seed || 1);
+      const params = doc.world.params;
+      const boundaryVersion = (layer ? layer.crust : params?.crust)?.boundaryVersion ?? 1;
+      const polys = geom.cells(plates, doc.w, doc.h, doc.world.seed || doc.seed || 1, boundaryVersion,
+        edit?.boundaryOverrides ?? params?.crust?.boundaryOverrides);
       const cells = plates.map((p, i) => ({ p, poly: polys[i] }));
 
       ctx.save();
       ctx.lineWidth = 1.25 / zoom;
       ctx.strokeStyle = 'rgba(14, 18, 24, 0.55)';
       for (const { p, poly } of cells) {
+        if (layer && layer.section !== 'plate' && (layer.section !== 'crust' || layer.crust)) continue;
         if (poly.length < 3) continue;
         ctx.beginPath();
         ctx.moveTo(poly[0][0], poly[0][1]);
@@ -1577,6 +1629,9 @@
           if (!edge) continue;
           const curve = geom.boundary(edge, seed, maxAmp);
           if (!curve) continue;
+          const active = edit?.mode === 'boundary' && edit.pair === geom.boundaryKey(plates, i, j);
+          ctx.lineWidth = (active ? 8 : 1.25) / zoom;
+          ctx.strokeStyle = active ? '#fff197' : 'rgba(14, 18, 24, 0.55)';
           ctx.beginPath();
           ctx.moveTo(curve.points[0][0], curve.points[0][1]);
           for (let k = 1; k < curve.points.length; k++) {
@@ -1588,6 +1643,7 @@
 
       // ядра плит: цвет — тип, стрелка — движение
       for (let pi = 0; pi < plates.length; pi++) {
+        if (layer && layer.section !== 'plate') break;
         const p = plates[pi];
         const isSel = pi === selected;
         ctx.beginPath();
@@ -1639,8 +1695,22 @@
         }
       }
 
+      if (edit?.mode === 'crust') {
+        edit.handShapes.forEach((p, i) => {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.strokeStyle = i === edit.index ? '#fff197' : '#283342';
+          ctx.lineWidth = (i === edit.index ? 3 : 1) / zoom;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6 / zoom, 0, Math.PI * 2);
+          ctx.fillStyle = p.continental ? '#e08a3c' : '#3f8fd8';
+          ctx.fill();
+          ctx.stroke();
+        });
+      }
       // горячие точки
-      for (const hs of hotspots) {
+      for (const hs of layer ? [] : hotspots) {
         ctx.beginPath();
         ctx.arc(hs.x, hs.y, 6 / zoom, 0, Math.PI * 2);
         ctx.lineWidth = 1.8 / zoom;

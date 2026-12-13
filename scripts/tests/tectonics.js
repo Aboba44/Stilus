@@ -142,17 +142,28 @@ function boundaryUplift(world, tec, terrain) {
   return out;
 }
 
-function riverPhysics(hydro) {
+function riverPhysics(hydro, mask, w) {
   let uphill = 0;
   let segs = 0;
   let basin = 0;
   let dead = 0;
   const elevAt = (p) => hydro._filledAt(p[0], p[1]);
   for (const r of hydro.rivers) {
+    // Первая точка перелива может лежать внутри водного пикселя. Там
+    // интерполяция соседних склонов даёт высоту берега. Уровень зеркала
+    // для проверки исходящего русла берём не ниже порога этого озера.
+    const head = r.pts[0];
+    const lake = r.headLake && mask[Math.floor(head[1]) * w + Math.floor(head[0])] < 128
+      ? hydro._lakes.find(l => l.id === r.headLake) : null;
+    const { gw, cell } = hydro._grid;
+    const outlet = lake && lake.outlet >= 0 ? [
+      (lake.outlet % gw + 0.5) * cell, (Math.floor(lake.outlet / gw) + 0.5) * cell
+    ] : null;
     if (r.mouth.type === 'basin') basin++;
     for (let i = 1; i < r.pts.length; i++) {
       if (i === r.pts.length - 1 && r.mouth.type !== 'basin') continue;
-      const ea = elevAt(r.pts[i - 1]);
+      const fromMirror = i === 1 && outlet && r.pts[i][0] === outlet[0] && r.pts[i][1] === outlet[1];
+      const ea = fromMirror ? elevAt(outlet) : elevAt(r.pts[i - 1]);
       const eb = elevAt(r.pts[i]);
       if (!(ea >= 0) || !(eb >= 0)) continue;
       segs++;
@@ -297,8 +308,9 @@ function ms(fn) {
     const plates = world.plates;
     const hotspots = world.hotspots;
 
-    const tec = Tectonics.build({ plates, hotspots, mask: world.mask, w: W, h: H, seed: c.seed });
-    const tec2 = Tectonics.build({ plates, hotspots, mask: world.mask, w: W, h: H, seed: c.seed });
+    const model = { tectonicVersion: world.params.tectonicVersion, crust: world.params.crust, plates, hotspots };
+    const tec = Tectonics.build({ ...model, mask: world.mask, w: W, h: H, seed: c.seed });
+    const tec2 = Tectonics.build({ ...model, mask: world.mask, w: W, h: H, seed: c.seed });
     if (upliftHash(tec.uplift) !== upliftHash(tec2.uplift)) fail(`${c.type}: поле поднятия не детерминировано`);
     if (tec.stats.upliftMax <= 0.01) fail(`${c.type}: поднятий нет (${tec.stats.upliftMax})`);
     if (!tec.belts.length) fail(`${c.type}: нет поясов`);
@@ -311,13 +323,13 @@ function ms(fn) {
 
     const hydro = Hydro.build({
       mask: world.mask, w: W, h: H, seed: c.seed, rivers: 0.45, carveLakes: true,
-      tectonics: 1, plates, hotspots
+      tectonics: 1, ...model
     });
     if (!hydro.tectonics) fail(`${c.type}: Hydro.build не вернул тектонику`);
     else if (upliftHash(hydro.tectonics.uplift) !== upliftHash(tec.uplift)) fail(`${c.type}: Hydro и Tectonics дали разные поля`);
     if (!hydro.rivers.length) fail(`${c.type}: рек нет`);
 
-    const phys = riverPhysics(hydro);
+    const phys = riverPhysics(hydro, hydro.carvedMask || world.mask, W);
     if (phys.uphill > 0) fail(`${c.type}: реки в гору — ${phys.uphill} сегментов из ${phys.segs}`);
     if (phys.dead > 0) fail(`${c.type}: мёртвых концов — ${phys.dead}`);
     if (phys.basin > 0) fail(`${c.type}: реки обрываются в суше — ${phys.basin}`);
@@ -325,7 +337,7 @@ function ms(fn) {
     // Горы — из того же рельефа: тот же terrain.tectonics, что у Hydro.
     const mask = hydro.carvedMask || world.mask;
     const terrain = Hydro.terrain({
-      mask, w: W, h: H, seed: c.seed, tectonics: 1, plates, hotspots
+      mask, w: W, h: H, seed: c.seed, tectonics: 1, ...model
     });
     if (!terrain.tectonics) fail(`${c.type}: Hydro.terrain не вернул тектонику`);
     else if (upliftHash(terrain.tectonics.uplift) !== upliftHash(tec.uplift)) {
@@ -391,10 +403,10 @@ function ms(fn) {
     let tecLast = null;
     for (let run = 0; run < 2; run++) {
       const oldT = ms(() => Hydro.build({ mask: world.mask, w: W, h: H, seed, rivers: 0.45, carveLakes: true }));
-      const tecT = ms(() => Tectonics.build({ plates: world.plates, hotspots: world.hotspots, mask: world.mask, w: W, h: H, seed }));
+      const tecT = ms(() => Tectonics.build({ crust: world.params.crust, plates: world.plates, hotspots: world.hotspots, mask: world.mask, w: W, h: H, seed }));
       const newT = ms(() => Hydro.build({
         mask: world.mask, w: W, h: H, seed, rivers: 0.45, carveLakes: true,
-        tectonics: 1, plates: world.plates, hotspots: world.hotspots
+        tectonics: 1, crust: world.params.crust, plates: world.plates, hotspots: world.hotspots
       }));
       oldRuns.push(oldT.ms);
       newRuns.push(newT.ms);

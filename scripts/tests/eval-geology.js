@@ -17,6 +17,9 @@
     !$('busy').classList.contains('show'), 'Не создана карта');
   const doc = state.doc, w = doc.w, h = doc.h;
   doc.world.seed = 457;
+  // Фикстура задаёт тип всей плиты по правилам прежнего формата.
+  doc.world.params.tectonicVersion = 4;
+  delete doc.world.params.crust;
   const spot = { x: w * .2, y: h * .5, strength: 1 };
   doc.world.hotspots = [spot];
   doc.world.plates = [
@@ -56,13 +59,26 @@
   const arcVolcano = arcCenters[Math.floor(arcCenters.length / 2)];
   clickAt(arcVolcano.x, arcVolcano.y);
   assert(card().includes('дуги субдукции'), 'Происхождение дуги');
-  $('geo-history').open = true;
+  const section = name => {
+    $('tectonics-toggle').click();
+    document.querySelector('[data-tectonics-section="' + name + '"]').click();
+  };
+  async function startEditing(name) {
+    section(name);
+    if (!state.plateEdit) {
+      $('tectonics-edit').click();
+      if (!$('message-dialog').hidden) $('message-ok').click();
+      await until(() => state.plateEdit, 'Редактирование ' + name);
+    }
+  }
+  assert($('geo-new').hidden && !$('geo-card').querySelector('button'), 'В просмотре доступны правки');
+  await startEditing('events');
   $('geo-new').click();
   selectZone(transform);
   $('geo-date').value = '312';
   $('geo-note').value = 'Обрушилась башня';
   $('geo-add').click();
-  assert(doc.geologicEvents?.length === 1, 'Нет землетрясения');
+  assert(doc.plateEdits.geologicEvents?.length === 1, 'Нет землетрясения');
   $('geo-new').click();
   selectZone(transform);
   $('geo-date').value = 'Год кометы';
@@ -75,31 +91,35 @@
   $('geo-date').value = 'Весна года кометы';
   $('geo-note').value = 'Восстановили гавань';
   $('geo-add').click();
-  assert(doc.geologicEvents[1].note === 'Восстановили гавань', 'Исправление последствий');
+  assert(doc.plateEdits.geologicEvents[1].note === 'Восстановили гавань', 'Исправление последствий');
   await act('undo');
-  assert(!doc.geologicEvents[1].note && doc.geologicEvents[1].date === 'Год кометы', 'Отмена исправления');
+  assert(!doc.plateEdits.geologicEvents[1].note && doc.plateEdits.geologicEvents[1].date === 'Год кометы', 'Отмена исправления');
   await act('redo');
   $('geo-events').querySelector('button').click();
-  assert(state.view.cx === doc.geologicEvents[0].x && $('geo-date').value === '312', 'Переход из журнала');
+  assert(state.view.cx === doc.plateEdits.geologicEvents[0].x && $('geo-date').value === '312', 'Переход из журнала');
   $('geo-delete').click();
-  assert(doc.geologicEvents.length === 1 && doc.geologicEvents[0].date === 'Весна года кометы', 'Удаление соседней записи');
+  assert(doc.plateEdits.geologicEvents.length === 1 && doc.plateEdits.geologicEvents[0].date === 'Весна года кометы', 'Удаление соседней записи');
   await act('undo');
-  assert(doc.geologicEvents.length === 2 && doc.geologicEvents[0].date === '312', 'Отмена удаления');
+  assert(doc.plateEdits.geologicEvents.length === 2 && doc.plateEdits.geologicEvents[0].date === '312', 'Отмена удаления');
   await act('redo');
   state.view.fit(doc);
+  section('volcano');
   const volcano = data.volcanoes.find(v => v.hotspot);
   clickAt(volcano.x, volcano.y);
+  $('view').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
   assert(card().includes('Вулкан горячей точки'), 'Происхождение горячей точки');
   $('geo-card').querySelector('button').click();
   assert($('geo-kind').value === 'eruption' && !$('geo-add').disabled, 'Извержение из карточки');
   $('geo-add').click();
-  assert(doc.geologicEvents.length === 2 && doc.geologicEvents[1].x === spot.x && doc.geologicEvents[1].y === spot.y, 'Извержение горячей точки');
-  const events = JSON.stringify(doc.geologicEvents);
+  assert(doc.plateEdits.geologicEvents.length === 2 && doc.plateEdits.geologicEvents[1].x === spot.x && doc.plateEdits.geologicEvents[1].y === spot.y, 'Извержение горячей точки');
+  const events = JSON.stringify(doc.plateEdits.geologicEvents);
   await act('undo');
-  assert(doc.geologicEvents.length === 1, 'Отмена');
+  assert(doc.plateEdits.geologicEvents.length === 1, 'Отмена');
   await act('redo');
-  assert(JSON.stringify(doc.geologicEvents) === events, 'Повтор');
-  $('tectonics-overview-close').click();
+  assert(JSON.stringify(doc.plateEdits.geologicEvents) === events, 'Повтор');
+  assert(!doc.geologicEvents?.length, 'Изменения попали в документ до применения');
+  $('plate-apply').click();
+  assert(JSON.stringify(doc.geologicEvents) === events, 'Применение журнала');
   await act('save');
   await until(() => !state.dirty, 'Сохранение');
   await act('open');
@@ -107,13 +127,12 @@
   assert(JSON.stringify(state.doc.geologicEvents) === events, 'События изменились после открытия');
   act('edit-plates');
   assert(JSON.stringify(state.geoLayer.data.volcanoes) === arc, 'Сдвинулась дуга');
+  await startEditing('events');
   clickAt(spot.x, spot.y);
   assert(state.geoEditing?.kind === 'eruption', 'Открытие записи по метке');
   assert(state.geoEditing.source && $('geo-position').textContent.includes('Источник сейчас'), 'Связь с вулканом в файле');
   assert(JSON.stringify(state.geoLayer.data.oldCenters) === JSON.stringify(data.oldCenters), 'След после открытия');
-  $('tectonics-edit').click();
-  $('message-ok').click();
-  await until(() => state.plateEdit, 'Редактор плит');
+  section('plate');
   $('plate-angle').value = '90';
   $('plate-angle').dispatchEvent(new Event('input'));
   const turned = state.geoLayer.data;
@@ -133,23 +152,23 @@
   $('plate-cancel').click();
   act('edit-plates');
   assert(JSON.stringify(state.geoLayer.data.oldCenters) === JSON.stringify(data.oldCenters), 'Отмена правки направления');
+  await startEditing('volcano');
   clickAt(arcVolcano.x, arcVolcano.y);
+  $('view').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
   $('geo-card').querySelector('button').click();
   $('geo-date').value = 'До перестройки';
   $('geo-add').click();
-  const historical = JSON.stringify(state.doc.geologicEvents.at(-1));
-  $('tectonics-edit').click();
-  $('message-ok').click();
-  await until(() => state.plateEdit, 'Повторный вход в редактор');
+  const historical = JSON.stringify(state.doc.plateEdits.geologicEvents.at(-1));
+  section('plate');
   $('plate-continental').click();
   $('plate-apply').click();
   $('message-ok').click();
   await until(() => !state.plateEdit && !state.generating && !$('busy').classList.contains('show'), 'Пересборка плит');
-  act('edit-plates');
+  await startEditing('events');
   clickAt(arcVolcano.x, arcVolcano.y);
   assert($('geo-position').textContent.includes('Источник отсутствует') && JSON.stringify(state.geoEditing) === historical,
     'Историческая запись потерялась после исчезновения вулкана');
-  $('tectonics-overview-close').click();
+  $('plate-cancel').click();
   // Обычная большая карта прежнего формата: реальный файл без поля событий.
   const legacy = JSON.parse((await window.api.openMap()).json);
   delete legacy.geologicEvents;
@@ -172,11 +191,14 @@
   await until(() => state.doc !== previous && !$('busy').classList.contains('show'), 'Загрузка старой карты');
   act('edit-plates');
   assert(!state.doc.geologicEvents.length && !state.geoLayer.data.volcanoes.length, 'Совместимость');
+  await startEditing('events');
   $('geo-new').click();
   $('geo-kind').value = 'eruption';
   $('geo-kind').dispatchEvent(new Event('change'));
   assert($('geo-position').textContent.includes('нет активных вулканов') && $('geo-add').disabled, 'Мир без вулканов');
   $('geo-cancel').click();
+  $('plate-cancel').click();
+  act('edit-plates');
   const canvas = $('view'), rect = canvas.getBoundingClientRect();
   const zone = state.geoLayer.data.zones.filter(z => z.motion === 'slide' && z.a === 1)
     .sort((a, b) => Math.abs(a.from[1] - legacy.h / 2) - Math.abs(b.from[1] - legacy.h / 2))[0];
