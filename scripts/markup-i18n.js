@@ -20,7 +20,8 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const FILE = path.join(ROOT, 'src/index.html');
 const CYR = /[\u0400-\u04FF]/;
-const DRY = process.argv.includes('--dry');
+const CHECK = process.argv.includes('--check');
+const DRY = CHECK || process.argv.includes('--dry');
 
 const ATTR_NAMES = {
   'title': 'data-i18n-title',
@@ -147,6 +148,14 @@ const after = tagCount(out);
 const balanced = before.open === after.open && before.close === after.close;
 
 const list = Array.from(keys.values()).sort((a, b) => a.line - b.line);
+
+if (CHECK) {
+  if (insertions.length) {
+    console.error('Без разметки перевода в index.html: %d. Подробности: node scripts/markup-i18n.js --dry', insertions.length);
+    process.exitCode = 1;
+  }
+  return;
+}
 
 if (!DRY) {
   fs.writeFileSync(FILE, out, 'utf8');

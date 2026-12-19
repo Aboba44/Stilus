@@ -88,5 +88,9 @@
   out.backTool = document.getElementById('status-tool').textContent;
   out.backLayer = Array.from(document.querySelectorAll('#layer-list .layer-name')).map((n) => n.textContent).join(' | ');
   out.backFont = document.querySelector('#label-font option').textContent;
+  out.ok = out.langAtBoot === 'ru' && out.langAfter === 'en' && out.total === 0 &&
+    window.AF.I18n.getLang() === 'ru' && out.backTitle === 'Настройки' &&
+    document.getElementById('forest-help').textContent.includes('Выберите деревья') &&
+    document.getElementById('height-state').textContent === 'нет высот';
   return out;
 })()

@@ -28,6 +28,10 @@ function add(key, where) {
 }
 
 // --- разметка ---
+// Сам словарь не обнаружит текст, у которого ещё нет data-i18n.
+const markup = require('child_process').spawnSync(process.execPath,
+  [path.join(__dirname, 'markup-i18n.js'), '--check'], { stdio: 'inherit' });
+if (markup.status !== 0) process.exit(1);
 const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
 for (const m of html.matchAll(/\bdata-i18n(?:-label|-title|-ph|-aria|-alt)?="([^"]*)"/g)) {
   add(m[1], 'index.html');
@@ -55,6 +59,12 @@ for (const rel of jsFiles) {
     }
   });
 }
+
+// Названия передаются в T(name) при построении списка биомов.
+const climate = fs.readFileSync(path.join(ROOT, 'src/js/climate.js'), 'utf8');
+const labels = /const BIOME_LABELS\s*=\s*\[([^\]]+)\]/.exec(climate);
+if (!labels) throw Error('Не найден список BIOME_LABELS');
+for (const m of labels[1].matchAll(/['"]([^'"]+)['"]/g)) add(m[1], 'BIOME_LABELS');
 
 const missing = [];
 for (const [key, where] of used) {
