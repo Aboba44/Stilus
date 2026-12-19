@@ -1650,11 +1650,11 @@
         !state.drawPicker && $('biome-mode').value === 'paint') {
       const i = Math.floor(world.y / cl.cell) * cl.gw + Math.floor(world.x / cl.cell);
       const miss = cl.land[i] && doc.biomeMismatch(selected, i);
-      const status = !cl.land[i] ? 'Нет данных об условиях' : miss?.unavailable ?
+      const status = !cl.land[i] ? T('Нет данных об условиях') : miss?.unavailable ?
         T(miss.key === 'minSoil' && cl.seasons ? 'Для проверки обновите модель климата' : 'Для проверки включите сезонность') : miss
         ? T(ENV_FIELDS[miss.key][0]) + ': ' + Math.round(miss.value) + ' ' + T(ENV_FIELDS[miss.key][1]) +
-          ', нужно ' + (miss.low ? 'от ' : 'до ') + miss.bound
-        : 'Условия подходят';
+          (miss.low ? T(', нужно от {value}', { value: miss.bound }) : T(', нужно до {value}', { value: miss.bound }))
+        : T('Условия подходят');
       name += ' · ' + selected.name + ' — ' + status;
     }
     if (tip.textContent !== name) tip.textContent = name;
@@ -1911,9 +1911,11 @@
       if (!item) continue;
       const label = document.createElement('label'), select = document.createElement('select');
       select.dataset.libraryId = item.libraryId;
-      select.add(new Option('Не подключать', ''));
-      select.add(new Option('Пятнами', 'patches'));
-      select.add(new Option('Вся подходящая территория', 'all'));
+      for (const [key, value] of [['Не подключать', ''], ['Пятнами', 'patches'], ['Вся подходящая территория', 'all']]) {
+        const option = new Option(T(key), value);
+        option.dataset.i18n = key;
+        select.add(option);
+      }
       label.append(item.name + ' ', select);
       list.append(label);
     }
@@ -1964,6 +1966,7 @@
     for (const [key, [label, unit]] of Object.entries(ENV_FIELDS)) {
       const row = document.createElement('fieldset');
       const legend = document.createElement('legend');
+      legend.dataset.envKey = key;
       legend.textContent = T(label) + ' (' + T(unit) + ')';
       row.append(legend);
       for (const end of ['min', 'max']) {
@@ -1972,7 +1975,8 @@
         input.type = 'number'; input.step = 'any';
         if (['precip','coldRain','warmRain'].includes(key)) input.min = '0';
         if (key === 'minSoil') { input.min = '0'; input.max = '100'; }
-        field.append(end === 'min' ? 'От' : 'До', input);
+        field.dataset.i18nLabel = end === 'min' ? 'От' : 'До';
+        field.append(T(field.dataset.i18nLabel), input);
         row.append(field);
       }
       $('biome-ranges').append(row);
@@ -2025,7 +2029,7 @@
       const conditions = {};
       for (const key of Object.keys(ENV_FIELDS)) {
         const min = $('biome-' + key + '-min'), max = $('biome-' + key + '-max');
-        max.setCustomValidity(min.value && max.value && min.valueAsNumber > max.valueAsNumber ? 'Верхняя граница ниже нижней' : '');
+        max.setCustomValidity(min.value && max.value && min.valueAsNumber > max.valueAsNumber ? T('Верхняя граница ниже нижней') : '');
         for (const field of [min, max]) if (!field.validity.valid) {
           field.closest('details').open = true; field.reportValidity(); return;
         }
@@ -2037,7 +2041,7 @@
         try {
           const { generate, ...definition } = after;
           localStorage.setItem(LIBRARY_PREFIX + after.libraryId, JSON.stringify(definition));
-        } catch { alert('Не удалось сохранить биом в личной библиотеке.'); return; }
+        } catch { alert(T('Не удалось сохранить биом в личной библиотеке.')); return; }
       }
       applyCustomBiome(doc, id, after);
       $('biome-mode').value = 'paint';
@@ -4855,9 +4859,9 @@
   }
 
   function formatDistance(km) {
-    if (km < 1) return `${Math.round(km * 1000).toLocaleString('ru-RU')} ${T('м')}`;
+    if (km < 1) return `${Math.round(km * 1000).toLocaleString(window.AF.I18n.getLang() === 'en' ? 'en-US' : 'ru-RU')} ${T('м')}`;
     const digits = km < 100 ? 1 : 0;
-    return `${km.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${T('км')}`;
+    return `${km.toLocaleString(window.AF.I18n.getLang() === 'en' ? 'en-US' : 'ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${T('км')}`;
   }
 
   function rulerViewState() {
@@ -7737,7 +7741,7 @@
     tile.type = 'button';
     tile.dataset.rel = item.rel;
     tile.className = 'sprite-tile' + ((cityPicker ? assetByRel(cityPicker.rel) : state.selectedAsset) === item ? ' active' : '');
-    tile.title = `${item.group ? `${groupLabel(topGroup(item))} / ` : ''}${item.name} — клик, чтобы выбрать`;
+    tile.title = `${item.group ? `${groupLabel(topGroup(item))} / ` : ''}${item.name} — ${T('клик, чтобы выбрать')}`;
 
     const thumb = document.createElement('span');
     thumb.className = 'sprite-thumb';
@@ -8700,7 +8704,7 @@
         applyUiThemeToApp();
         syncUiControls();
         scheduleThemeSave();
-        el.custStatus.textContent = `Текстура меню · ${item.name}`;
+        el.custStatus.textContent = T('Текстура меню · {name}', { name: item.name });
         return;
       }
       const kind = target === 'water' ? 'water' : 'land';
@@ -8741,15 +8745,15 @@
       return;
     }
     try {
-      el.custStatus.textContent = 'Добавляем текстуру в библиотеку…';
+      el.custStatus.textContent = T('Добавляем текстуру в библиотеку…');
       const entry = await makeTextureEntry(res.dataUrl);
       const item = await saveTextureToLibrary(entry, res.name);
       if (item) {
-        el.custStatus.textContent = `${item.name} · в библиотеке`;
+        el.custStatus.textContent = T('{name} · в библиотеке', { name: item.name });
         switchCustomizeTab('library');
       }
     } catch (err) {
-      alert('Не удалось добавить текстуру: ' + err.message);
+      alert(T('Не удалось добавить текстуру:') + ' ' + err.message);
     }
   }
 
@@ -8827,7 +8831,7 @@
       del.type = 'button';
       del.className = 'lib-delete lib-wide';
       del.dataset.libDelete = item.id;
-      del.textContent = 'Удалить из библиотеки';
+      del.textContent = T('Удалить из библиотеки');
       del.addEventListener('click', () => deleteLibraryTexture(item));
       row.appendChild(del);
       tile.append(preview, name, row);
@@ -10605,6 +10609,13 @@
     safe(syncSheetPreview);
     safe(syncSheetNote);
     safe(syncLayerUI);
+    for (const legend of document.querySelectorAll('#biome-ranges legend[data-env-key]')) {
+      const [label, unit] = ENV_FIELDS[legend.dataset.envKey];
+      legend.textContent = T(label) + ' (' + T(unit) + ')';
+    }
+    if (state.doc && $('biome-choice').options.length) safe(syncBiomeChoices);
+    safe(syncHeightPanel);
+    safe(() => forestEditor?.sync());
     safe(syncGenUI);
     safe(syncSeedUI);
     safe(syncEmptyUI);
@@ -10954,7 +10965,7 @@
     el.heightLegendTicks.textContent = '';
     for (const s of stops) {
       const span = document.createElement('span');
-      span.textContent = s.m >= 1000 ? `${(s.m / 1000).toFixed(1)} км` : `${s.m} м`;
+      span.textContent = s.m >= 1000 ? `${(s.m / 1000).toFixed(1)} ${T('км')}` : `${s.m} ${T('м')}`;
       el.heightLegendTicks.appendChild(span);
     }
     el.heightLegend.hidden = false;
@@ -13984,7 +13995,7 @@
       if (key === 'continents' || key === 'plates' || key === 'clusters') label.textContent = String(v);
       else if (key === 'climateHeat') label.textContent = (v > 0 ? '+' : '') + v + ' °C';
       else if (key === 'shore') label.textContent = v + ' px';
-      else if (key === 'widthKm') label.textContent = v.toLocaleString('ru-RU') + ' км';
+      else if (key === 'widthKm') label.textContent = v.toLocaleString(window.AF.I18n.getLang() === 'en' ? 'en-US' : 'ru-RU') + ' ' + T('км');
       else label.textContent = v + '%';
     });
     if (el.worldWidthScale) el.worldWidthScale.value = String(worldWidthToScale(state.gen.widthKm));
@@ -14424,7 +14435,7 @@
     if (!Array.from(el.labelFont.options).some((opt) => opt.value === fontId)) {
       const opt = document.createElement('option');
       opt.value = fontId;
-      opt.textContent = `${fontId} · нет в системе`;
+      opt.textContent = T('{font} · нет в системе', { font: fontId });
       el.labelFont.appendChild(opt);
     }
     el.labelFont.value = fontId;
@@ -17875,7 +17886,7 @@
       const box = document.getElementById('app-error');
       const text = document.getElementById('app-error-text');
       if (box && text) {
-        text.textContent = 'Stilus не смог запуститься: ' + ((err && err.message) || err);
+        text.textContent = T('Stilus не смог запуститься:') + ' ' + ((err && err.message) || err);
         box.hidden = false;
       }
     });

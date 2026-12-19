@@ -687,7 +687,7 @@
               <div id="season-point" class="panel-note"></div>
               <canvas id="season-chart" width="480" height="244" hidden aria-label="Климатограмма выбранной точки" data-i18n-aria="Климатограмма выбранной точки"></canvas>
               <details id="season-values" hidden><summary data-i18n="Значения по месяцам">Значения по месяцам</summary>
-                <table><thead><tr><th data-i18n="Месяц">Месяц</th><th id="season-line-unit">°C</th><th id="season-bar-unit">мм</th></tr></thead><tbody id="season-table"></tbody></table>
+                <table><thead><tr><th data-i18n="Месяц">Месяц</th><th id="season-line-unit">°C</th><th id="season-bar-unit" data-i18n="мм">мм</th></tr></thead><tbody id="season-table"></tbody></table>
               </details>
             </div>
           </fieldset>
@@ -703,19 +703,19 @@
           <div class="biome-list" id="biome-builtins" role="group" aria-label="Биомы" data-i18n-aria="Биомы"></div>
           <h4 class="biome-list-heading" data-i18n="Пользовательские биомы">Пользовательские биомы</h4>
           <div class="biome-list" id="biome-custom" role="group" aria-label="Пользовательские биомы" data-i18n-aria="Пользовательские биомы"></div>
-          <button type="button" class="btn" id="biome-create">Создать на основе выбранного</button>
-          <button type="button" class="btn" id="biome-properties" hidden>Свойства биома</button>
+          <button type="button" class="btn" id="biome-create" data-i18n="Создать на основе выбранного">Создать на основе выбранного</button>
+          <button type="button" class="btn" id="biome-properties" hidden data-i18n="Свойства биома">Свойства биома</button>
           <div id="biome-form" hidden>
-            <label>Название <input id="biome-name" maxlength="100" required></label>
-            <label>Цвет <input id="biome-color" type="color"></label>
-            <label>Описание <textarea id="biome-description" maxlength="4000"></textarea></label>
-            <details><summary>Условия среды</summary><div id="biome-ranges"></div></details>
-            <label><input type="checkbox" id="biome-library-save"> Сохранить в мою библиотеку</label>
-            <button type="button" class="btn" id="biome-apply">Сохранить биом</button>
-            <button type="button" class="btn" id="biome-cancel">Отмена</button>
+            <label data-i18n-label="Название">Название <input id="biome-name" maxlength="100" required></label>
+            <label data-i18n-label="Цвет">Цвет <input id="biome-color" type="color"></label>
+            <label data-i18n-label="Описание">Описание <textarea id="biome-description" maxlength="4000"></textarea></label>
+            <details><summary data-i18n="Условия среды">Условия среды</summary><div id="biome-ranges"></div></details>
+            <label><input type="checkbox" id="biome-library-save"> <span data-i18n="Сохранить в мою библиотеку">Сохранить в мою библиотеку</span></label>
+            <button type="button" class="btn" id="biome-apply" data-i18n="Сохранить биом">Сохранить биом</button>
+            <button type="button" class="btn" id="biome-cancel" data-i18n="Отмена">Отмена</button>
           </div>
           <label class="field"><span data-i18n-label="Размер">Размер <b id="biome-size">32 px</b></span><input id="biome-diameter" type="range" min="8" max="160" step="4" value="32"></label>
-          <select id="biome-mode" hidden tabindex="-1" aria-hidden="true"><option value="paint">Кисть</option><option value="pick">Пипетка</option><option value="restore">Вернуть по климату</option></select>
+          <select id="biome-mode" hidden tabindex="-1" aria-hidden="true"><option value="paint" data-i18n="Кисть">Кисть</option><option value="pick" data-i18n="Пипетка">Пипетка</option><option value="restore" data-i18n="Вернуть по климату">Вернуть по климату</option></select>
           <button class="btn btn-ghost btn-wide" type="button" id="biome-restore" aria-pressed="false" data-i18n="Вернуть по климату">Вернуть по климату</button>
         </div>
         <button class="btn btn-ghost btn-wide" id="biome-close" data-i18n="Готово">Готово</button>
@@ -766,7 +766,7 @@
         <div class="country-card-only">
         <div class="water-selected" id="country-selected" data-i18n="Ничего не выбрано">Ничего не выбрано</div>
         <h3 data-i18n="Провинции">Провинции</h3>
-        <select id="province-list" class="text-input" aria-label="Провинции" hidden></select>
+        <select id="province-list" class="text-input" aria-label="Провинции" data-i18n-aria="Провинции" hidden></select>
         <label id="province-name-field" class="field" hidden>
           <span data-i18n="Название провинции">Название провинции</span>
           <input id="province-name" class="text-input" maxlength="120" />
@@ -1288,8 +1288,8 @@
             </details>
       </div>
 
-      <details id="start-biome-library" hidden><summary>Биомы из моей библиотеки</summary>
-        <p class="panel-note">Для миров с климатом. Если условия совпадают, приоритет у верхнего подключённого биома.</p>
+      <details id="start-biome-library" hidden><summary data-i18n="Биомы из моей библиотеки">Биомы из моей библиотеки</summary>
+        <p class="panel-note" data-i18n="Для миров с климатом. Если условия совпадают, приоритет у верхнего подключённого биома.">Для миров с климатом. Если условия совпадают, приоритет у верхнего подключённого биома.</p>
         <div id="start-biome-options"></div>
       </details>
       <footer class="start-actions">
