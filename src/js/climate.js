@@ -2,25 +2,18 @@
  * Климат: широтные пояса, ветры, влага, осадки и биомы на грубой сетке
  * гидросети (`Hydro.pickCell`: 2–24 px).
  *
- * Зачем отдельный файл, а не расчёт в рендере: климат — слой конвейера между
- * рельефом и гидросетью. Реки берут осадки весом стока (следующий шаг), болота —
- * влажность, рендер — биом. Всё это должно видеть одни и те же числа, а не
- * считать их по-своему.
+ * Общие поля для рек, болот, биомов, просмотра и экспорта. На карте
+ * 1600×1000 сетка содержит 0,4 млн клеток, на 6000×4000 — 0,96 млн.
+ * Шаг и начало координат общие для мира и не зависят от окна просмотра.
  *
- * Главное свойство: сетка климата та же, что у рек, и её размер НЕ зависит от
- * размера листа (шаг растёт вместе с листом). 1600×1000 — 0.4 млн клеток,
- * 24 Мп — 0.67 млн, 48 Мп — столько же. Поэтому климат не ломает §2 «идёт на
- * любом железе» и не мешает чанкам: поля читаются по мировым координатам.
- *
- * Модель нарочно простая (v1): среднегодовая температура от широты и высоты,
- * три пояса ветров, перенос влаги строчным проходом по зональному ветру,
- * орографические осадки (отсюда дождевая тень), конвекция у экватора, биомы по
- * (T, P). Течений и сезонности здесь нет — это отдельные оси.
+ * Годовая v5 использует climate-transport.js и ocean-flow.js. Модели
+ * v1–4 воспроизводят сохранённые карты до явного обновления.
  */
 (function () {
   'use strict';
 
   const AF = (window.AF = window.AF || {});
+  if (!AF.ClimateTransport && typeof require === 'function') require('./climate-transport');
 
   // Биомы. Числа лежат в данных (и потом в `.wmap`), поэтому порядок и значения
   // фиксированы: новые биомы добавляются в конец, старые не переезжают.
@@ -76,7 +69,8 @@
   const TROPIC_C = 27;      // среднегодовая на экваторе
   const POLE_DROP = 52;     // насколько полюс холоднее экватора
   const LAPSE = 6.5;        // °C на 1 км высоты
-  const MAX_ALT = 3200;     // м: высота, которую даёт elev = 1
+  const MAX_ALT = 3200;     // м при elev = 1 и верхняя граница прежних карт
+  const HIGH_ALT = 9000;    // v5 сохраняет поднятия выше нормированной поверхности
   const ALT_BASE = 0.22;    // elev ниже этого — равнина (0 м)
   const ALT_POW = 3;        // рельеф вогнутый: равнины низкие, хребты редкие
   // Осадки считаются «на пиксель пути», а клетка — это `cell` пикселей. Иначе
@@ -103,7 +97,7 @@
   const PRECIP_SCALE = 110000; // доля влаги на клетку → мм/год
   const PRECIP_MAX = 4200;
 
-  // --- модель v2 (новые карты). Старые карты без `params.climate.v` считаются
+  // --- модель v2. Старые карты без `params.climate.v` считаются
   // по v1 побитово, иначе при открытии у них поехали бы биомы.
   //
   // Что меняется:
@@ -190,6 +184,12 @@
       for (let x = 0; x < gw; x++) {
         const i = y * gw + x;
         if (!land[i]) continue;
+        // Пять одинаковых клеток уже обеспечивают большинство в окне 3×3.
+        if (x && y && x + 1 < gw && y + 1 < gh && land[i-1] && land[i+1] && land[i-gw] && land[i+gw] &&
+            biome[i-1] === biome[i] && biome[i+1] === biome[i] && biome[i-gw] === biome[i] && biome[i+gw] === biome[i]) {
+          dst[i] = biome[i];
+          continue;
+        }
         let nTouched = 0;
         let best = biome[i];
         let bestN = 0;
@@ -249,8 +249,12 @@
    * Степень 3 считается умножением: Math.pow в цикле на 0.7 млн клеток — это
    * десятки миллисекунд, а на 48 Мп уже сотни.
    */
-  function altitudeOf(elev) {
+  function altitudeOf(elev, version = 1) {
     if (!(elev > 0)) return 0;
+    if (version >= 5 && elev > 1) {
+      const t = (elev - ALT_BASE) / (1 - ALT_BASE);
+      return Math.min(HIGH_ALT, MAX_ALT * t * t * t);
+    }
     const t = clamp((elev - ALT_BASE) / (1 - ALT_BASE), 0, 1);
     return MAX_ALT * t * t * t;
   }
@@ -323,8 +327,16 @@
   }
 
   /** Широтная температура воды: океан мягче суши, высоты у него нет. */
-  function seaTempAt(lat, heat) {
+  function seaTempAt(lat, heat, version = 1) {
     const a = Math.min(Math.abs(lat), 90) / 90;
+    if (version >= 5) {
+      // Температура равновесия до обмена между соседями. У тропиков
+      // градиент мал, сильнее всего он у фронта умеренных широт.
+      // Три плавных перехода проверены по поясам OISST 1991–2020.
+      const degrees = a * 90;
+      return 28.4 - 3.8 * smoothstep((degrees - 8) / 24) -
+        16.5 * smoothstep((degrees - 25) / 26) - 13 * smoothstep((degrees - 48) / 34) + (heat || 0);
+    }
     return 27 - 40 * Math.pow(a, 1.1) + (heat || 0);
   }
 
@@ -479,16 +491,17 @@
   }
 
   /** Температура: широта (степень 1.5 — тропики шире, полюса круче) и высота. */
-  function temperatureAt(lat, altM, heat) {
-    return latitudeTemp(lat, heat) - (LAPSE * altM) / 1000;
+  function temperatureAt(lat, altM, heat, version = 1) {
+    return latitudeTemp(lat, heat, version) - (LAPSE * altM) / 1000;
   }
 
   /**
    * Широтная часть температуры. a^1.5 = a·√a — то же число, но без Math.pow
    * (он в разы дороже корня и вызывается на каждую строку).
    */
-  function latitudeTemp(lat, heat) {
+  function latitudeTemp(lat, heat, version = 1) {
     const a = Math.min(Math.abs(lat), 90) / 90;
+    if (version >= 5) return 27.5 - 56 * Math.pow(a, 2.1) + heat;
     return TROPIC_C - POLE_DROP * a * Math.sqrt(a) + heat;
   }
 
@@ -506,11 +519,15 @@
    * оттенкам. Полупустыня и лесостепь — не «ещё цвета», а разрывы в порогах:
    * раньше 120–250 мм и 500–800 мм попадали в соседний класс целиком.
    */
-  function classify(temp, precip, altM, dryMonths = 0) {
+  function classify(temp, precip, altM, dryMonths = 0, version = 1) {
     if (temp < -10) return BIOME.GLACIER;
-    if (altM > 2800) return BIOME.ALPINE;
+    if (version >= 6) {
+      // Годовые карты без месячных данных. Граница леса здесь
+      // приближённая, высота сама по себе не исключает лес.
+      if (temp < 0 && altM > 1800) return BIOME.ALPINE;
+    } else if (altM > 2800) return BIOME.ALPINE;
     if (temp < 0) return BIOME.TUNDRA;
-    if (altM > 1200 && temp >= 8) return BIOME.MONTANE;
+    if (version < 6 && altM > 1200 && temp >= 8) return BIOME.MONTANE;
     if (temp < 8) {
       if (precip >= 400) return BIOME.TAIGA;
       if (precip >= 200) return BIOME.COLD_STEPPE;
@@ -785,7 +802,11 @@
   }
 
   function windAt(cl, i, month = -1) {
-    const y = Math.floor(i/cl.gw), wind = cl.seasons?.wind;
+    const y = Math.floor(i/cl.gw), wind = cl.seasons?.wind || cl.wind;
+    if (wind?.u) {
+      const s = month < 0 ? 0 : JULY[month];
+      return { x: (wind.u[i] + wind.du[i] * s) / wind.scale, y: (wind.v[i] + wind.dv[i] * s) / wind.scale };
+    }
     if (wind) {
       const f = month < 0 ? 0 : wind.amplitude[y]*JULY[month]/127;
       return { x:wind.east[y]+wind.contrastX[i]*f, y:wind.south[y]+wind.contrastY[i]*f };
@@ -794,9 +815,13 @@
     return { x:zonalWind(Math.abs(lat)), y:meridionalWind(Math.abs(lat),Math.sign(lat)) };
   }
 
-  // Годовая морская поправка использует последнюю воду по зональному
-  // ветру — тот же источник и закон затухания, что в температурном проходе.
-  function coastalEffect(cl,i) {
+  // В v5 годовой источник — преобладающий из двух переносов. Поправка
+  // смешанная. В прежних версиях берём последнюю воду по зональному ветру.
+  function coastalEffect(cl, i, month = -1) {
+    if (cl.air) {
+      const change = month >= 0 && cl.air.thermal ? JULY[month] * cl.air.thermal[i] / 100 : 0;
+      return { source: cl.air.source[i], delta: cl.air.delta[i] + change };
+    }
     const y=Math.floor(i/cl.gw), x=i%cl.gw, lat=latitudeAt(y,cl.gh,cl.equator,cl.band);
     const step=zonalWind(Math.abs(lat))>=0 ? -1 : 1;
     for (let col=x+step; col>=0 && col<cl.gw; col+=step) {
@@ -808,6 +833,13 @@
       return { source, delta:anomaly*COAST_K*Math.exp(-Math.abs(col-x)/COAST_DECAY_CELLS) };
     }
     return {source:-1,delta:0};
+  }
+
+  function upwellingAt(cl, i, month = -1) {
+    const ocean = cl.ocean;
+    if (!ocean?.upwelling || !ocean.kind[i]) return NaN;
+    const swing = month >= 0 && ocean.upwellingSwing ? ocean.upwellingSwing[i] * JULY[month] : 0;
+    return Math.max(0, (ocean.upwelling[i] + swing) / 20);
   }
 
   // Два крайних сезонных переноса. Влага приходит из двух наветренных
@@ -864,7 +896,8 @@
     // Расстояние до воды в клетках, два прохода Манхэттена. После
     // квантования этот же байт задаёт амплитуду и запаздывание температуры.
     const reach = Math.max(2, Math.min(gw, gh) * 0.045);
-    const inland = version >= 2 ? waterDistances(land, gw, reach) : Uint8Array.from(land, v => v ? 255 : 0);
+    const inland = cl.air?.inland ?? (version >= 2 ? waterDistances(land, gw, reach) : Uint8Array.from(land, v => v ? 255 : 0));
+    if (!cl.air) {
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
       const i = y * gw + x;
       if (x) inland[i] = Math.min(inland[i], inland[i - 1] + 1);
@@ -878,13 +911,14 @@
     const classes = Uint8Array.from({ length: 256 }, (_, d) =>
       Math.round((COAST_CLASSES - 1) * (1 - Math.exp(-d / reach))));
     for (let i = 0; i < n; i++) inland[i] = classes[inland[i]];
+    }
 
     const rows = gh * COAST_CLASSES;
     const temperature = new Float32Array(rows * 12);
     const peak = new Float32Array(rows);
     const warmRainWeight = new Float32Array(rows);
     const twiceYearly = new Float32Array(gh);
-    const rainSwing = new Int8Array(n);
+    const rainSwing = cl.air?.rainSwing ?? new Int8Array(n);
     const firstSolstice = new Float32Array(gw);
     const forcing = Math.sin(tilt * Math.PI / 180);
     for (let y = 0; y < gh; y++) {
@@ -893,7 +927,7 @@
       twiceYearly[y] = 0.24 * Math.min(1, forcing / 0.4) * Math.exp(-((lat / 14) ** 2));
       for (let c = 0; c < COAST_CLASSES; c++) {
         const row = y * COAST_CLASSES + c, continental = c / (COAST_CLASSES - 1);
-        const amplitude = latitude * forcing * (12 + 58 * continental);
+        const amplitude = latitude * forcing * (cl.air ? 11 + 41 * continental : 12 + 58 * continental);
         const lag = 0.95 * (1 - continental);
         for (let m = 0; m < 12; m++) {
           const offset = amplitude * Math.cos((m - 6 - lag) * Math.PI / 6);
@@ -936,16 +970,16 @@
         }
       }
     }
-    const surface = cl.ocean ? surfaceSeasons(cl, tilt) : null;
-    const wind = version >= 3 ? buildSeasonWind(cl,tilt) : null;
-    if (wind && tilt > 0) seasonalRain(cl,wind,tilt,inland,rainSwing);
+    const surface = cl.surface ?? (cl.ocean ? surfaceSeasons(cl, tilt) : null);
+    const wind = cl.settings ? cl.wind : version >= 3 ? buildSeasonWind(cl,tilt) : null;
+    if (!cl.air && wind && tilt > 0) seasonalRain(cl,wind,tilt,inland,rainSwing);
     const seasons = { version, tilt, inland, temperature, peak, warmRainWeight, rainSwing, twiceYearly, surface, wind };
+    if (cl.air?.thermal) seasons.thermal = cl.air.thermal;
     if (version >= 4) buildSoil(cl, seasons, runoffField);
     return seasons;
   }
 
-  // Доступная растениям вода в корнеобитаемом слое, мм. Единая ёмкость
-  // позволяет сравнивать климатические нормы до появления карты грунтов.
+  // Доступная растениям вода в корнеобитаемом слое равнины, мм.
   const SOIL_CAPACITY = 150;
 
   // Месячный коэффициент формулы Удена: внеземная радиация при выбранном
@@ -971,16 +1005,16 @@
   // спрос, с ограничениями 0 и ёмкость. Годовое преобразование имеет вид
   // clamp(начало + сумма, низ, верх). При избытке фиксированная точка —
   // итог прохода от полной ёмкости, при дефиците — от пустой.
-  function soilCycle(rain, demand, stores) {
+  function soilCycle(rain, demand, stores, capacity = SOIL_CAPACITY) {
     let net = 0;
     for (let m = 0; m < 12; m++) net += rain[m] - demand[m];
-    let store = net > 0 ? SOIL_CAPACITY : 0;
-    for (let m = 0; m < 12; m++) store = clamp(store + rain[m] - demand[m], 0, SOIL_CAPACITY);
+    let store = net > 0 ? capacity : 0;
+    for (let m = 0; m < 12; m++) store = clamp(store + rain[m] - demand[m], 0, capacity);
     let dryMonths = 0;
     for (let m = 0; m < 12; m++) {
       const available = store + rain[m];
       if (demand[m] >= 20 && available < 0.65 * demand[m]) dryMonths++;
-      store = clamp(available - demand[m], 0, SOIL_CAPACITY);
+      store = clamp(available - demand[m], 0, capacity);
       stores[m] = store;
     }
     return dryMonths;
@@ -1017,14 +1051,14 @@
     return december;
   }
 
-  // 8% жидкой воды сразу уходит с поверхности. Избыток из полного
+  // На равнине 8% жидкой воды сразу уходит с поверхности. Избыток из полного
   // корнеобитаемого слоя питает медленный сток с месячным остатком 65%.
-  function drainageCycle(liquid, infiltration, demand, stores, runoff) {
+  function drainageCycle(liquid, infiltration, demand, stores, runoff, capacity = SOIL_CAPACITY) {
     const retained = 0.65;
     let aquifer = 0;
     for (let m = 0; m < 12; m++) {
       const before = stores[(m + 11) % 12];
-      runoff[m] = Math.max(0, before + infiltration[m] - demand[m] - SOIL_CAPACITY);
+      runoff[m] = Math.max(0, before + infiltration[m] - demand[m] - capacity);
       aquifer = retained * (aquifer + runoff[m]);
     }
     aquifer /= 1 - retained ** 12;
@@ -1035,11 +1069,42 @@
     }
   }
 
+  // Оценка ёмкости в мм. Склоны быстрее отводят воду, вогнутое дно
+  // дольше удерживает влагу. rect — включительные координаты общей
+  // сетки. Читаем соседей за границей участка, записываем только участок.
+  function soilStorage(cl, rect) {
+    const { gw, gh, land, alt, settings } = cl;
+    const x0 = Math.max(0, rect?.x0 ?? 0), y0 = Math.max(0, rect?.y0 ?? 0);
+    const x1 = Math.min(gw - 1, rect?.x1 ?? gw - 1), y1 = Math.min(gh - 1, rect?.y1 ?? gh - 1);
+    if (x1 < x0 || y1 < y0) return new Uint8Array(0);
+    const width = x1 - x0 + 1;
+    const capacity = new Uint8Array(width * (y1 - y0 + 1));
+    const km = settings.widthKm / gw;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * gw + x;
+      if (!land[i]) continue;
+      const a = alt[i];
+      const w = x && land[i-1] ? alt[i-1] : a, e = x+1 < gw && land[i+1] ? alt[i+1] : a;
+      const n = y && land[i-gw] ? alt[i-gw] : a, s = y+1 < gh && land[i+gw] ? alt[i+gw] : a;
+      const slope = Math.max(0, a - Math.min(w, e, n, s)) / km;
+      const hollow = Math.max(0, (w + e + n + s) * 0.25 - a) / km;
+      capacity[(y - y0) * width + x - x0] =
+        Math.round(SOIL_CAPACITY + 80 * hollow / (hollow + 3) - 100 * slope / (slope + 6));
+    }
+    return capacity;
+  }
+
   function buildSoil(cl, seasons, runoffField) {
     const initialize = !seasons.soil;
     const soil = seasons.soil ??= { factors: evaporationFactors(cl,seasons.tilt),
       moisture: new Uint8Array(cl.land.length * 12), dryMonths: new Uint8Array(cl.land.length) };
     const { factors, moisture, dryMonths } = soil;
+    if (initialize && (cl.settings?.preset === 'realistic' || cl.version >= 6)) {
+      if (cl.settings?.preset === 'realistic') soil.capacity = soilStorage(cl);
+      if (cl.version >= 6) soil.humidity = new Uint8Array(cl.land.length);
+      soil.growing = new Uint8Array(cl.land.length);
+      soil.snowMonths = new Uint8Array(cl.land.length);
+    }
     const rain = new Float64Array(12), demand = new Float64Array(12), stores = new Float64Array(12);
     if (initialize && seasons.version >= 5) seasons.snow = { december: new Float32Array(cl.land.length) };
     const snow = seasons.snow;
@@ -1048,25 +1113,50 @@
     for (let i = 0; i < cl.land.length; i++) {
       if (!cl.land[i]) continue;
       const y = Math.floor(i / cl.gw), row = (y * COAST_CLASSES + seasons.inland[i]) * 12;
+      const capacity = soil.capacity ? soil.capacity[i] : SOIL_CAPACITY;
+      const capture = soil.capacity ? clamp(0.92 + (capacity - SOIL_CAPACITY) * 0.002, 0.7, 0.98) : 0.92;
+      const annual = cl.temp[i], meanRain = cl.precip[i] / 12;
+      const swing = seasons.rainSwing[i] / 100, twice = seasons.twiceYearly[y];
+      const thermal = seasons.thermal?.[i] ?? 0;
+      // Верхняя оценка размаха позволяет пропустить снежный цикл
+      // там, где даже самый холодный месяц теплее границы снегопада.
+      const maySnow = snow && annual - seasons.peak[row / 12] - Math.abs(thermal) / 100 < 2;
       for (let m = 0; m < 12; m++) {
-        const temp = cl.temp[i] + seasons.temperature[row + m];
+        const temp = annual + seasons.temperature[row + m] + thermal * JULY[m] / 100;
         temps[m] = temp;
         demand[m] = Math.max(0, temp + 5) * factors[y * 12 + m];
-        rain[m] = monthlyRain(cl.precip[i], seasons, i, y, m);
+        const water = meanRain * rainFraction(swing, twice, m);
+        if (snow && !maySnow) {
+          liquid[m] = water;
+          rain[m] = capture * water;
+        } else rain[m] = water;
       }
-      if (snow) {
+      if (maySnow) {
         const december = snowCycle(rain, temps, liquid, pack, melt);
         if (initialize) snow.december[i] = december;
-        for (let m = 0; m < 12; m++) rain[m] = 0.92 * liquid[m];
+        for (let m = 0; m < 12; m++) rain[m] = capture * liquid[m];
       }
-      const dry = soilCycle(rain, demand, stores);
+      const dry = soilCycle(rain, demand, stores, capacity);
       if (runoffField && snow) {
-        drainageCycle(liquid,rain,demand,stores,runoff);
+        drainageCycle(liquid,rain,demand,stores,runoff,capacity);
         for (let m = 0; m < 12; m++) runoffField[i * 12 + m] = Math.round(10 * runoff[m]);
       }
       if (initialize) {
         dryMonths[i] = dry;
-        for (let m = 0; m < 12; m++) moisture[i * 12 + m] = Math.round(100 * stores[m] / SOIL_CAPACITY);
+        for (let m = 0; m < 12; m++) moisture[i * 12 + m] = Math.round(100 * stores[m] / capacity);
+        if (soil.growing) {
+          let growing = 0, snowy = 0, pet = 0;
+          for (let m = 0; m < 12; m++) {
+            pet += demand[m];
+            if (maySnow && pack[m] >= 20) snowy++;
+            else if (temps[m] >= 10) growing++;
+          }
+          soil.growing[i] = growing;
+          soil.snowMonths[i] = snowy;
+          // Осадки / потенциальное испарение в сотых долях. Холодная
+          // тайга и жаркая степь расходуют один и тот же дождь по-разному.
+          if (soil.humidity) soil.humidity[i] = Math.min(255, Math.round(100 * cl.precip[i] / Math.max(1, pet)));
+        }
       }
     }
   }
@@ -1077,23 +1167,35 @@
     return runoff;
   }
 
+  function rainFraction(swing, twice, month) {
+    return 1 + swing * JULY[month] + twice * EQUINOX[month];
+  }
+
   function monthlyRain(annual, seasons, i, y, month) {
-    return annual / 12 * (1 + seasons.rainSwing[i] / 100 * JULY[month] + seasons.twiceYearly[y] * EQUINOX[month]);
+    return annual / 12 * rainFraction(seasons.rainSwing[i] / 100, seasons.twiceYearly[y], month);
+  }
+
+  // Зональная сезонность и дополнительный перенос тепла с моря имеют
+  // нулевое среднее. Снег, почва и «Что здесь?» читают один месячный ряд.
+  function monthlyTemperature(annual, seasons, i, start, month) {
+    const base = annual + seasons.temperature[start + month];
+    return seasons.thermal ? base + seasons.thermal[i] * JULY[month] / 100 : base;
   }
 
   function surfaceTemperature(cl, i, month, normal = false) {
     const kind = cl.ocean?.kind[i];
     if (!kind) return NaN;
     const y = Math.floor(i / cl.gw), freeze = freezingPoint(kind);
-    const mean = normal ? Math.max(freeze, seaTempAt(latitudeAt(y, cl.gh, cl.equator, cl.band), cl.heat)) : cl.sst[i];
+    const mean = normal ? Math.max(freeze, seaTempAt(latitudeAt(y, cl.gh, cl.equator, cl.band), cl.heat, cl.version)) : cl.sst[i];
     if (month < 0) return mean;
     const row = (y * 4 + kind) * 13, cycle = cl.seasons?.surface;
     if (!cycle) return NaN;
     // Вблизи замерзания сжимаем обе половины цикла одинаково:
     // жидкая вода не переохлаждается, а среднее совпадает с годовым.
-    const amplitude = cycle[row + 12];
+    const swing = normal ? 0 : (cl.ocean.thermal?.[i] || 0) / 100;
+    const amplitude = cycle[row + 12] + Math.abs(swing);
     const scale = amplitude ? Math.min(1, (mean - freeze) / amplitude) : 1;
-    return Math.max(freeze, mean + cycle[row + month] * scale);
+    return Math.max(freeze, mean + (cycle[row + month] + swing * JULY[month]) * scale);
   }
 
   function seasonalValue(cl, i, key, month = -1) {
@@ -1107,7 +1209,7 @@
       let pack = s.snow.december[i], sum = 0;
       const end = month < 0 ? 11 : month;
       for (let m = 0; m <= end; m++) {
-        const temp = cl.temp[i] + s.temperature[row * 12 + m];
+        const temp = monthlyTemperature(cl.temp[i], s, i, row * 12, m);
         pack += snowfall(monthlyRain(cl.precip[i],s,i,y,m),temp);
         const melted = Math.min(pack,meltCapacity(temp));
         pack = Math.min(SNOW_LIMIT, pack - melted);
@@ -1125,24 +1227,99 @@
         return minimum;
       }
       if (month >= 0) return key === 'soil' ? s.soil.moisture[i * 12 + month] :
-        Math.max(0, cl.temp[i] + s.temperature[row * 12 + month] + 5) * s.soil.factors[y * 12 + month];
+        Math.max(0, monthlyTemperature(cl.temp[i], s, i, row * 12, month) + 5) * s.soil.factors[y * 12 + month];
       let sum = 0;
       if (key === 'soil') {
         for (let m = 0; m < 12; m++) sum += s.soil.moisture[i * 12 + m];
       } else {
         for (let m = 0; m < 12; m++) {
-          sum += Math.max(0, cl.temp[i] + s.temperature[row * 12 + m] + 5) * s.soil.factors[y * 12 + m];
+          sum += Math.max(0, monthlyTemperature(cl.temp[i], s, i, row * 12, m) + 5) * s.soil.factors[y * 12 + m];
         }
       }
       return key === 'soil' ? sum / 12 : sum;
     }
-    if (key === 'temp') return cl.temp[i] + s.temperature[row * 12 + month];
-    if (key === 'coldTemp') return cl.temp[i] - s.peak[row];
-    if (key === 'warmTemp') return cl.temp[i] + s.peak[row];
+    if (key === 'temp') return monthlyTemperature(cl.temp[i], s, i, row * 12, month);
     const swing = s.rainSwing[i] / 100;
     if (key === 'precip') return monthlyRain(cl.precip[i], s, i, y, month);
-    const share = 0.5 + swing * s.warmRainWeight[row];
+    let peak = s.peak[row], weight = s.warmRainWeight[row];
+    if (s.thermal?.[i]) {
+      // Противоположные месяцы имеют противоположные отклонения.
+      // Берём из каждой пары более тёплый месяц.
+      peak = weight = 0;
+      for (let m = 0; m < 6; m++) {
+        const dt = monthlyTemperature(0, s, i, row * 12, m);
+        peak = Math.max(peak, Math.abs(dt));
+        weight += (dt >= 0 ? JULY[m] : JULY[m + 6]) / 12;
+      }
+    }
+    if (key === 'coldTemp') return cl.temp[i] - peak;
+    if (key === 'warmTemp') return cl.temp[i] + peak;
+    const share = 0.5 + swing * weight;
     return cl.precip[i] * (key === 'warmRain' ? share : 1 - share);
+  }
+
+  // Порог 10 °C и число тёплых месяцев служат приближением границы
+  // леса. Запас от 20 мм воды в снеге задерживает начало роста.
+  // Условия рассчитываются до классификации и доступны инспектору.
+  function biomeConditions(cl, i) {
+    const soil = cl.seasons?.soil;
+    if (!soil?.growing || !cl.land[i]) return null;
+    return {
+      cold: seasonalValue(cl, i, 'coldTemp'), warm: seasonalValue(cl, i, 'warmTemp'),
+      growing: soil.growing[i], snowMonths: soil.snowMonths[i],
+      dryMonths: soil.dryMonths[i], capacity: soil.capacity?.[i] ?? SOIL_CAPACITY,
+      humidity: soil.humidity?.[i]
+    };
+  }
+
+  function seasonalBiome(mean, rain, alt, conditions) {
+    const { cold, warm, growing, dryMonths: dry, snowMonths } = conditions;
+    if (warm < 0 || snowMonths === 12) return BIOME.GLACIER;
+    if (warm < 10 || growing === 0) return alt > 1800 ? BIOME.ALPINE : BIOME.TUNDRA;
+    if (conditions.humidity != null) {
+      // v6. Выше границы леса важна продолжительность тёплого сезона.
+      // Ниже неё и склон, и плато проходят обычную проверку растительности.
+      if (alt > 1800 && (growing < 2 || snowMonths >= 10)) return BIOME.ALPINE;
+      const moisture = conditions.humidity / 100;
+      const boreal = cold < -10 || (cold < 0 && growing <= 3);
+      const chilly = mean < 8 || boreal;
+      if (moisture < 0.2) return mean >= 16 ? BIOME.DESERT : BIOME.COLD_DESERT;
+      if (moisture < 0.4 && dry >= 5) return chilly ? BIOME.COLD_STEPPE : BIOME.SEMI_DESERT;
+      if (cold >= 18 || (mean >= 21 && cold >= 15)) {
+        if (rain >= 1400 && dry < 3) return BIOME.RAINFOREST;
+        if (rain >= 900 && dry < 5) return BIOME.DRY_FOREST;
+        return moisture >= 0.48 ? BIOME.SAVANNA : BIOME.TROPICAL_DRY;
+      }
+      if (boreal) {
+        if (rain >= 250 && moisture >= 0.67 && dry < 4) return BIOME.TAIGA;
+        return rain >= 150 ? BIOME.COLD_STEPPE : BIOME.COLD_DESERT;
+      }
+      if (rain >= 1600 && dry < 2) return BIOME.TEMPERATE_RAIN;
+      if (rain >= 450 && moisture >= 0.78 && dry < 4) return BIOME.FOREST;
+      if (rain >= 330 && moisture >= 0.58 && dry < 5) return BIOME.WOODLAND;
+      return chilly ? BIOME.COLD_STEPPE : BIOME.STEPPE;
+    }
+    // Одна и та же высота в пустыне и во влажной горной стране даёт
+    // разные сообщества. Сначала проверяем доступность воды.
+    const tropical = cold >= 18 || (mean >= 21 && cold >= 15);
+    const arid = Math.max(130, 14 * mean + 7 * dry);
+    if (rain < arid) return mean >= 16 ? BIOME.DESERT : BIOME.COLD_DESERT;
+    if (rain < arid * 1.6 && dry >= 5) return mean < 8 ? BIOME.COLD_STEPPE : BIOME.SEMI_DESERT;
+    if (alt > 2800 && (growing < 4 || snowMonths > 6)) return BIOME.ALPINE;
+    if (alt > 1200 && warm >= 12 && rain >= 450 && dry < 6) return BIOME.MONTANE;
+    if (tropical) {
+      if (rain >= 1400 && dry < 3) return BIOME.RAINFOREST;
+      if (rain >= 900 && dry < 5) return BIOME.DRY_FOREST;
+      return rain >= 600 ? BIOME.SAVANNA : BIOME.TROPICAL_DRY;
+    }
+    if (cold < -10 || (cold < 0 && growing <= 3)) {
+      if (rain >= 400 && dry < 4) return BIOME.TAIGA;
+      return rain >= 200 ? BIOME.COLD_STEPPE : BIOME.COLD_DESERT;
+    }
+    if (rain >= 1600 && dry < 2) return BIOME.TEMPERATE_RAIN;
+    if (rain >= 800 && dry < 3) return BIOME.FOREST;
+    if (rain >= 500 && dry < 5) return BIOME.WOODLAND;
+    return mean < 8 ? BIOME.COLD_STEPPE : BIOME.STEPPE;
   }
 
   function biomeField(cl) {
@@ -1153,6 +1330,10 @@
     for (let i = 0; i < land.length; i++) {
       if (!land[i]) continue;
       landCells++;
+      if (cl.seasons?.soil?.growing) {
+        biome[i] = seasonalBiome(temp[i], precip[i], alt[i], biomeConditions(cl, i));
+        continue;
+      }
       let dryMonths = 0;
       // Только в тёплых низинах с достаточным годовым дождём длительность
       // сухого сезона может сменить лес на листопадный лес или саванну.
@@ -1163,23 +1344,122 @@
           if (seasonalValue(cl, i, 'precip', month) < 60) dryMonths++;
         }
       }
-      biome[i] = classify(temp[i], precip[i], alt[i], dryMonths);
+      biome[i] = classify(temp[i], precip[i], alt[i], dryMonths, cl.version);
       if (cl.seasons?.soil && dryMonths >= 3) {
         if (biome[i] === BIOME.FOREST) biome[i] = BIOME.WOODLAND;
         else if (biome[i] === BIOME.WOODLAND) biome[i] = BIOME.STEPPE;
       }
     }
-    const buffer = new Uint8Array(land.length);
-    majorityBiome(biome, land, gw, gh, buffer);
-    majorityBiome(buffer, land, gw, gh, biome);
+    // В правдоподобной модели узкий пояс у холодного берега или на
+    // гребне должен сохраняться, даже если соседи в другом поясе.
+    if (!cl.seasons?.soil?.growing) {
+      const buffer = majorityBiome(biome, land, gw, gh);
+      if (cl.settings) biome.set(buffer);
+      else majorityBiome(buffer, land, gw, gh, biome);
+    }
     for (let i = 0; i < land.length; i++) if (land[i]) shares[biome[i]]++;
     if (landCells) for (let b = 0; b < shares.length; b++) shares[b] /= landCells;
     return { biome, shares, landCells };
   }
 
-  // Наклон меняет месяцы и сезонные биомы. Годовые поля, высоты и сток
-  // сохраняются; отдельный объект нужен для точной отмены в редакторе.
+  // Локальная подпитка корней после построения русел. Индекс 0–255
+  // на общей сетке мира. В годовые осадки и обратно в сток он не входит.
+  function bankMoisture(cl, hydro) {
+    const { gw, gh, cell, ocean, land, alt } = cl;
+    const wet = new Uint8Array(land.length);
+    const capacity = cl.seasons?.soil?.capacity;
+    function spread(x, y, level, radius, supply) {
+      for (let row = Math.max(0, Math.ceil(y - radius)); row <= Math.min(gh - 1, y + radius); row++) {
+        for (let col = Math.max(0, Math.ceil(x - radius)); col <= Math.min(gw - 1, x + radius); col++) {
+          const i = row * gw + col;
+          if (!land[i]) continue;
+          const d2 = (row - y) ** 2 + (col - x) ** 2;
+          if (d2 >= radius * radius) continue;
+          // Низкая пойма удерживает воду, высокая терраса остаётся сухой.
+          const low = clamp(1 - (alt[i] - level) / 100, 0, 1);
+          const retention = capacity ? clamp(capacity[i] / 150, 0.45, 1.15) : 1;
+          const value = supply * low * retention * (1 - d2 / (radius * radius));
+          wet[i] = Math.max(wet[i], Math.round(255 * Math.min(1, value)));
+        }
+      }
+    }
+
+    // Водные клетки имеют нулевую высоту даже у горного озера.
+    // Оцениваем уровень по самому низкому берегу каждого водоёма.
+    if (ocean?.basin && hydro.gw === gw && hydro.gh === gh) {
+      const { kind, basin, basinCount } = ocean;
+      const levels = new Float32Array(basinCount + 1).fill(Infinity);
+      for (const i of hydro.salt || []) levels[basin[i]] = -Infinity;
+      const shores = [];
+      for (let i = 0; i < kind.length; i++) {
+        if (!kind[i] || kind[i] === AF.OceanFlow.OCEAN || levels[basin[i]] === -Infinity) continue;
+        const x = i % gw;
+        let low = Infinity;
+        if (x && land[i - 1]) low = alt[i - 1];
+        if (x + 1 < gw && land[i + 1]) low = Math.min(low, alt[i + 1]);
+        if (i >= gw && land[i - gw]) low = Math.min(low, alt[i - gw]);
+        if (i + gw < land.length && land[i + gw]) low = Math.min(low, alt[i + gw]);
+        if (low === Infinity) continue;
+        levels[basin[i]] = Math.min(levels[basin[i]], low);
+        shores.push(i);
+      }
+      for (const i of shores) spread(i % gw, Math.floor(i / gw), levels[basin[i]], 2.25, 0.94);
+    }
+
+    for (const river of hydro.rivers || []) {
+      if (!river.pts?.length || river.mouth?.type === 'basin') continue;
+      // Доли годового стока в процентах. Короткий паводок сам по себе
+      // не даёт постоянной зелёной полосы через всю пустыню.
+      const months = river.monthlyFlow?.length === 12 ? river.monthlyFlow.filter(q => q >= 1).length : 12;
+      if (months < 6) continue;
+      const size = clamp(((river.order || 1) - 1) / 3, 0, 1);
+      const supply = (0.8 + size * 0.2) * months / 12;
+      for (let k = 1; k < river.pts.length; k++) {
+        const [x, y] = river.pts[k - 1], [u, v] = river.pts[k];
+        const steps = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / cell));
+        for (let j = k === 1 ? 0 : 1; j <= steps; j++) {
+          const gx = (x + (u - x) * j / steps) / cell, gy = (y + (v - y) * j / steps) / cell;
+          if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) continue;
+          const i = Math.floor(gy) * gw + Math.floor(gx);
+          if (land[i]) spread(gx - 0.5, gy - 0.5, alt[i], 1.55 + size, supply);
+        }
+      }
+    }
+    return wet;
+  }
+
+  // Достаточные входы v5. В том числе берег именно на момент расчёта,
+  // который мог уже измениться в редакторе, и исходное дно океана.
+  function rebuildInputs(cl, previous) {
+    const { gw, gh, land, cell, alt, seed, equator, band, heat, wet, settings } = cl;
+    const inputs = { gw, gh, land, cell, altMeters: alt, seed, oceanLinks: cl.ocean?.links, depth: cl.ocean?.depth,
+      params: { ...settings, equator, band, heat, wet, v: cl.version, strength: cl.strength,
+        tilt: cl.tilt, seasonVersion: cl.seasons?.version } };
+    // Между двумя настройками климата берег и рельеф обычно неизменны.
+    // Сверяем каждый массив целиком. Совпадения seed для этого недостаточно.
+    if (previous?.gw === gw && previous.gh === gh && previous.cell === cell) {
+      for (const key of ['land', 'altMeters', 'oceanLinks', 'depth']) {
+        const a = inputs[key], b = previous[key];
+        if (!a || !b || a === b || a.constructor !== b.constructor || a.length !== b.length) continue;
+        let i = 0;
+        while (i < a.length && a[i] === b[i]) i++;
+        if (i === a.length) inputs[key] = b;
+      }
+    }
+    return inputs;
+  }
+
+  // Отдельный объект нужен для точной отмены в редакторе.
   function withSeasonTilt(cl, tilt, version) {
+    if (cl.settings) {
+      // Смена наклона сдвигает также зоны дождей, ветры и обмен с морем.
+      const inputs = rebuildInputs(cl);
+      inputs.params.tilt = tilt;
+      inputs.params.seasonVersion = version ?? inputs.params.seasonVersion ?? AF.Climate.SEASON_VERSION;
+      const next = build(inputs);
+      if (cl.elevCoarse) next.elevCoarse = cl.elevCoarse;
+      return next;
+    }
     const next = { ...cl, seasons: buildSeasons(cl, tilt, version) };
     if (next.seasons.version >= 2) {
       const { biome, shares } = biomeField(next);
@@ -1203,12 +1483,10 @@
     const band = clamp(num(p.band, 1), 0.4, 2.5);
     const heat = clamp(num(p.heat, 0), -10, 10);
     const wet = clamp(num(p.wet, 1), 0.4, 1.8);
-    const version = [2, 3, 4].includes(Number(p.v)) ? Number(p.v) : 1;
+    const version = [2, 3, 4, 5, 6].includes(Number(p.v)) ? Number(p.v) : 1;
 
     const n = gw * gh;
-    // Всё — «на клетку», а не «на пиксель»: сетка климата растёт вместе с
-    // листом (шаг = короткая сторона / 700), поэтому одна и та же карта на
-    // 1600 и на 24 Мп имеет одинаковое число клеток и одинаковый климат.
+    // На входе уже общая сетка рельефа и стока, включая неполные края.
     const baseCond = BASE_COND;
     const oceanCond = OCEAN_COND;
     const convRate = CONV;
@@ -1223,21 +1501,30 @@
     // --- температура и высота
     // Два прохода сглаживания (радиус ~2 клетки): биомы крупнее, чем шум
     // рельефа, иначе на малом листе (клетка 2 px) карта идёт «в крапинку».
-    const work = { tmp: new Float32Array(n), out: new Float32Array(n) };
+    const work = opts.altMeters && version >= 5 ? {} : { tmp: new Float32Array(n), out: new Float32Array(n) };
     let smoothElev = elev;
-    for (let pass = 0; pass < 2; pass++) smoothElev = smoothLand(smoothElev, land, gw, gh, work);
+    if (!opts.altMeters) for (let pass = 0; pass < 2; pass++) smoothElev = smoothLand(smoothElev, land, gw, gh, work);
     for (let gy = 0; gy < gh; gy++) {
       const lat = latitudeAt(gy, gh, equator, band);
       // Широтная часть температуры одна на строку: Math.pow в клетке — это
       // лишние миллионы вызовов на 24 Мп.
-      const base = latitudeTemp(lat, heat);
+      const base = latitudeTemp(lat, heat, version);
       for (let gx = 0; gx < gw; gx++) {
         const i = gy * gw + gx;
-        const a = altitudeOf(smoothElev[i]);
+        const a = opts.altMeters ? opts.altMeters[i] : altitudeOf(smoothElev[i], version);
         alt[i] = a;
-        temp[i] = base - (LAPSE * a) / 1000;
+        // Наклон и повторная сборка читают Float32 из alt. Используем
+        // ту же точность и при первом расчёте, в том числе на хребтах.
+        temp[i] = base - (LAPSE * (version >= 5 ? alt[i] : a)) / 1000;
       }
     }
+
+    const settings = version >= 5 ? AF.ClimateTransport.settings({ ...p, widthKm: opts.widthKm ?? p.widthKm }) : null;
+    const tilt = clamp(num(p.tilt, 23.5), 0, 90);
+    // Одна таблица площадей для градиентов ветра, подъёма холодной воды,
+    // прогрева океана и испарения. После расчёта таблица больше не нужна.
+    const pressure = settings?.preset === 'realistic' ? AF.ClimateTransport.pressureGrid(land, gw, gh, 1) : null;
+    const wind = settings ? AF.ClimateTransport.wind({ gw, gh, land, alt, equator, band, settings }, tilt, pressure) : null;
 
     // --- течения и температура воды
     // Без океана течений нет (мир-материк): тогда всё как раньше.
@@ -1247,15 +1534,22 @@
     let ocean = null;
     let sst = null;
     let iceSurface = null;
-    if (version === 4 && oceanCells) {
-      ocean = AF.OceanFlow.build({ gw, gh, cell, land, equator, band }, opts.raster, opts.oceanLinks);
+    if (version >= 4 && oceanCells) {
+      ocean = AF.OceanFlow.build({ gw, gh, cell, land, equator, band, settings, wind,
+        world: opts.world, w: opts.w, h: opts.h, depth: opts.depth }, opts.raster, opts.oceanLinks);
       const target = new Float32Array(n);
       for (let y = 0; y < gh; y++) {
-        target.fill(seaTempAt(latitudeAt(y, gh, equator, band), heat), y * gw, (y+1) * gw);
+        target.fill(seaTempAt(latitudeAt(y, gh, equator, band), heat, version), y * gw, (y+1) * gw);
       }
       // Длина переноса за время теплообмена пропорциональна высоте сетки.
-      iceSurface = AF.OceanFlow.transportHeat(ocean, target, gh * 0.065);
-      sst = iceSurface.map((v,i) => Math.max(v, freezingPoint(ocean.kind[i])));
+      iceSurface = settings ? AF.ClimateTransport.oceanHeat(
+        { gw, gh, land, equator, band, wind, settings, tilt }, ocean, target,
+        gh * (settings.preset === 'realistic' ? 0.045 : 0.04), pressure, work)
+        : AF.OceanFlow.transportHeat(ocean, target, gh * 0.065);
+      // Поле нагрева уже отработало. Переиспользуем его для температуры
+      // жидкой воды. Несрезанное значение отдельно нужно при рисовании льда.
+      sst = target;
+      for (let i = 0; i < n; i++) sst[i] = Math.max(iceSurface[i], freezingPoint(ocean.kind[i]));
     } else if (oceanCells > n * 0.01) {
       currents = buildCurrents(land, gw, gh, equator, band);
       sst = advectSst(land, gw, gh, equator, band, currents, version >= 2 ? heat : 0);
@@ -1264,7 +1558,13 @@
     // --- влага.
     // v2: возврат влаги + два свипа + шум поясов. v1: прежний строчный проход
     // без recycling — старые карты должны открываться побитово как раньше.
-    if (version >= 2) {
+    let air = null, surface = null;
+    if (settings) {
+      const fields = { gw, gh, land, alt, wind, temp, precip, moist, equator, band, heat, wet,
+        settings, sst, ocean, seed, version };
+      if (ocean) surface = surfaceSeasons(fields, tilt);
+      air = AF.ClimateTransport.atmosphere(fields, tilt, surface, pressure, work);
+    } else if (version >= 2) {
       coastTempsV2(land, sst, temp, gw, gh, equator, band, heat, ocean);
       const mm = buildMoistureV2({
         version,
@@ -1343,16 +1643,25 @@
     }
 
     // --- биомы
-    // Осадки сглаживаем так же, как высоту: биом, скачущий от клетки к клетке,
-    // на карте читается как грязь, а не как природная зона.
-    let smoothPrecip = precip;
-    for (let pass = 0; pass < 2; pass++) smoothPrecip = smoothLand(smoothPrecip, land, gw, gh, work);
-    for (let i = 0; i < n; i++) if (land[i]) precip[i] = smoothPrecip[i];
+    // До v5 осадки сглаживались отдельно. В v5 рельеф сглажен до обоих
+    // переносов. Усреднение их суммы после расчёта занесло бы дождь
+    // через горный барьер и нарушило бы пропорции опорных месяцев.
+    if (!settings) {
+      let smoothPrecip = precip;
+      for (let pass = 0; pass < 2; pass++) smoothPrecip = smoothLand(smoothPrecip, land, gw, gh, work);
+      for (let i = 0; i < n; i++) if (land[i]) precip[i] = smoothPrecip[i];
+    }
 
+    if (opts.precipOnly && settings) {
+      let sum = 0, count = 0;
+      for (let i = 0; i < n; i++) if (land[i]) { sum += precip[i]; count++; }
+      return { precip, precipMean: sum / Math.max(1, count) };
+    }
     const seasonal = [1,2,3,4,5].includes(p.seasonVersion);
     const seasons = seasonal && !opts.annualOnly
-      ? buildSeasons({ gw, gh, land, alt, temp, precip, equator, band, ocean }, clamp(num(p.tilt, 23.5), 0, 90), p.seasonVersion, opts.runoffField) : null;
-    const { biome, shares, landCells } = biomeField({ gw, gh, land, temp, precip, alt, seasons });
+      ? buildSeasons({ gw, gh, land, alt, temp, precip, equator, band, ocean, wind, settings, air, surface, version },
+        tilt, p.seasonVersion, opts.runoffField) : null;
+    const { biome, shares, landCells } = biomeField({ gw, gh, land, temp, precip, alt, seasons, settings, version });
     let precipSum = 0;
     for (let i = 0; i < n; i++) if (land[i]) precipSum += precip[i];
 
@@ -1386,7 +1695,8 @@
     }
 
     return {
-      version, seasons, seed,
+      version, seasons, seed, settings, wind, air, tilt,
+      strength: Number.isFinite(p.strength) ? clamp(p.strength, 0, 1) : undefined,
       cell,
       gw,
       gh,
@@ -1428,7 +1738,7 @@
     const gh = Math.max(2, Math.ceil(opts.gh / step));
     const land = new Uint8Array(gw * gh);
     const elev = new Float32Array(gw * gh);
-    const raster = Number(opts.params?.v) === 4 ? opts.raster : null;
+    const raster = Number(opts.params?.v) >= 4 ? opts.raster : null;
     const cell = opts.cell * step;
     for (let gy = 0; gy < gh; gy++) {
       const sy = Math.min(opts.gh - 1, gy * step);
@@ -1445,7 +1755,8 @@
       }
     }
     const cl = build({
-      cell, raster, annualOnly: true,
+      cell, raster, annualOnly: true, precipOnly: true, widthKm: opts.widthKm,
+      world: opts.world, w: opts.w, h: opts.h,
       gw,
       gh,
       land,
@@ -1453,7 +1764,7 @@
       seed: opts.seed,
       params: opts.params
     });
-    return { precip: cl.precip, gw, gh, step, mean: cl.stats.landCells ? cl.precipMean : 0 };
+    return { precip: cl.precip, gw, gh, step, mean: cl.precipMean };
   }
 
   /** Широта точки мира (px) при данных параметрах климата. */
@@ -1494,7 +1805,7 @@
     let smooth = elev;
     for (let pass = 0; pass < 2; pass++) smooth = smoothLand(smooth, land, gw, gh, work);
     const alt = opts.out && opts.out.length === n ? opts.out : new Float32Array(n);
-    for (let i = 0; i < n; i++) alt[i] = altitudeOf(smooth[i]);
+    for (let i = 0; i < n; i++) alt[i] = altitudeOf(smooth[i], opts.version);
     return alt;
   }
 
@@ -1586,23 +1897,28 @@
           out[i] = 0;
           continue;
         }
-        out[i] = altitudeOf(a[lrow + (gx - wx0)]);
+        out[i] = altitudeOf(a[lrow + (gx - wx0)], opts.version);
       }
     }
     return (x1 - x0 + 1) * (y1 - y0 + 1);
   }
 
   AF.Climate = {
-    VERSION: 4,
+    VERSION: 6,
     SEASON_VERSION: 5,
     snowCycle,
     drainageCycle,
     localRunoff,
+    bankMoisture,
+    soilStorage,
     SOIL_CAPACITY,
     soilCycle,
     windAt,
     coastalEffect,
+    upwellingAt,
+    seasonPhase: month => month < 0 ? 0 : JULY[month],
     buildSeasons,
+    rebuildInputs,
     withSeasonTilt,
     seasonalValue,
     surfaceTemperature,
@@ -1611,13 +1927,17 @@
     altitudesFrom,
     altitudesFromRect,
     classify,
+    seasonalBiome,
+    biomeConditions,
     latitudeAt,
     latitudeAtY,
     zonalWind,
+    meridionalWind,
     seaTempAt,
     temperatureAt,
     altitudeOf,
     ALT_BASE,
+    HIGH_ALT,
     BIOME,
     BIOME_LABELS,
     MAX_ALT

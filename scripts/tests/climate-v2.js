@@ -32,7 +32,7 @@ global.document = {
     })
   })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate-transport.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const { WorldGen, WorldTypes, Hydro, Climate } = global.window.AF;

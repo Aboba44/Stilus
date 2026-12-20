@@ -18,7 +18,8 @@ function run(gw, gh, seasonVersion) {
     const x=(i%gw+0.5)/gw;
     if (x>0.15 && x<0.9) { land[i]=1; elev[i]=0.06+0.79*Math.exp(-(((x-0.61)/0.025)**2)); }
   }
-  const args = {gw,gh,cell:5,seed:909,land,elev,params:{v:seasonVersion === 1 ? 2 : C.VERSION}};
+  // Контрольные хеши относятся к годовой v4. Новые версии проверяем отдельно.
+  const args = {gw,gh,cell:5,seed:909,land,elev,params:{v:seasonVersion === 1 ? 2 : 4}};
   const annual = C.build(args);
   const cl = C.build({...args, params:{...args.params,seasonVersion,tilt:23.5}});
   assert.equal(annual.seasons,null);
@@ -41,6 +42,11 @@ function run(gw, gh, seasonVersion) {
   if (seasonVersion === 4 && gw === 192) {
     assert.equal(fingerprint(cl.biome),'6b4ad1dbfb742323');
     assert.equal(cl.seasons.snow,undefined);
+  }
+  if (seasonVersion === 5 && gw === 192) {
+    assert.equal(fingerprint(cl.biome),'2bada50c3674538b');
+    assert.equal(fingerprint(cl.precip),'4e46dde04bbac2ff');
+    assert.equal(fingerprint(cl.temp),'d6ee5ef3a77f161e');
   }
   const range = i => C.seasonalValue(cl,i,'warmTemp') - C.seasonalValue(cl,i,'coldTemp');
   const idx = (x,y) => Math.floor(y*gh)*gw + Math.floor(x*gw);
@@ -106,7 +112,9 @@ function lakeInfluence() {
 
 function tropicalBiomes() {
   const gw=120,gh=100,n=gw*gh,land=new Uint8Array(n).fill(1);
-  const cl=C.build({gw,gh,land,elev:new Float32Array(n),cell:2,params:{v:C.VERSION}});
+  // В сезонной v2 при фиксированном годе меняется только распределение
+  // осадков. В новой годовой модели наклон запускает весь перенос заново.
+  const cl=C.build({gw,gh,land,elev:new Float32Array(n),cell:2,params:{v:4}});
   cl.precip.fill(1450); cl.temp.fill(26);
   const even=C.withSeasonTilt(cl,0,2), seasonal=C.withSeasonTilt(cl,70,2);
   const types=C.BIOME, y=43, i=y*gw+60;
@@ -242,6 +250,14 @@ function snowAndRivers() {
   assert.equal(open[0][4],100); assert.equal(open[1][8],100);
   assert.equal(open[2][4],75); assert.equal(open[2][8],25);
   assert.equal(closed[2][4],0); assert.equal(closed[2][8],100);
+  const downstream = (release, monthlyExcess) => window.AF.Hydro.riverSeasonality(
+    source, flow, [{ id: 2, outlet: 2, release, monthlyExcess }], new Uint8Array(4).fill(1), null, [3])[0];
+  const arid = downstream(1/3);
+  assert.equal(arid[4], 50); assert.equal(arid[8], 50);
+  const extra = new Float64Array(12);
+  extra[0] = 300;
+  const rainy = downstream(1, extra);
+  assert.equal(rainy[4], 60); assert.equal(rainy[0], 20); assert.equal(rainy[8], 20);
   console.log('Контрольный водосбор', {peakRunoff:Math.max(...runoff),
     dryMonthFlow:runoff[5],mayShare:open[2][4]});
 }

@@ -6,7 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 global.window = {};
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'worldsketch.js', 'tectonics.js', 'climate.js', 'hydro.js', 'mountains.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'worldsketch.js', 'tectonics.js',
+  'climate-transport.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(__dirname, '../../src/js', file), 'utf8'), { filename: file });
 }
 const { WorldSketch } = window.AF;
@@ -83,7 +84,7 @@ const built = WorldSketch.build({ ...opts, mask: wet, params, lakeMinShare: 0.00
 assert.ok(built.hydro.elevCoarse?.data.some((value) => value > 0), 'создан рельеф');
 assert.ok(built.hydro.climate, 'рассчитан климат');
 assert.ok(built.hydro.rivers.length > 0, 'рассчитаны реки');
-assert.ok(built.mountains.triangles.length > 0, 'рассчитаны горы');
+assert.equal(built.mountains.triangles.length, 0, 'набросок без плит не получает горы');
 assert.ok(built.world.mask[120 * w + 125] < 128, 'маленькое ручное озеро сохранилось');
 assert.equal(visit(built.world.mask, 210, 0, false).seen[(h - 1) * w + 210], 1, 'расчёт воды не закрыл пролив');
 console.log(`worldsketch: ${built.hydro.rivers.length} рек, ${built.hydro.stats.lakesCarved} новых озёр, климат и горы`);
@@ -100,4 +101,13 @@ assert.deepEqual(withPlates.world.mask, sketch.mask, 'плиты не меняю
 assert.notDeepEqual(withPlates.hydro.elevCoarse.data, built.hydro.elevCoarse.data, 'плиты влияют на высоту');
 assert.ok(withPlates.mountains.chains > 0, 'есть горные цепи по границам плит');
 assert.ok(withPlates.hydro.rivers.length > 0 && withPlates.hydro.climate, 'пересчитаны сток и климат');
+const climate = { v: window.AF.Climate.VERSION, seasonVersion: 5, preset: 'realistic', quality: 'standard' };
+const withoutPlates = WorldSketch.build({ ...sketch, params: { ...params, climate } });
+assert.ok(!withoutPlates.hydro.climate.ocean.depth, 'у наброска без плит нет тектонических глубин');
+assert.ok(withoutPlates.hydro.climate.alt.every(a => a < 610), 'без плит остаются равнины и холмы');
+assert.equal(withoutPlates.mountains.triangles.length, 0);
+const realistic = WorldSketch.build({ ...sketch, params: { ...params, tectonics: 1, climate }, ...suggestion });
+assert.deepEqual(realistic.world.mask, sketch.mask);
+assert.ok(realistic.hydro.climate.ocean.depth.some(d => d > 0), 'плиты управляют глубиной и в наброске');
+assert.ok(realistic.hydro.climate.seasons.soil.capacity.some(mm => mm > 0 && mm !== 150), 'появился местный дренаж');
 console.log(`worldsketch: ${withPlates.world.plates.length} плит, ${withPlates.mountains.chains} горных цепей, маска совпала побитово`);

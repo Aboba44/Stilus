@@ -25,38 +25,14 @@ const { MapDoc, PRESETS, WorldGen } = global.window.AF;
 const W = 1200;
 const H = 800;
 
-// Текущий блок воды. Он нарочно скопирован целиком: тест должен падать,
-// если блок перепишут, а не молча проверять что-то другое.
-const NEW_BLOCK = `          if (d < 0) {
-            const nfx = x / NF - nGx0;
-            const nfy = y / NF - nGy0;
-            let nix = nfx | 0;
-            let niy = nfy | 0;
-            if (nix < 0) nix = 0;
-            else if (nix > nMaxGx) nix = nMaxGx;
-            if (niy < 0) niy = 0;
-            else if (niy > nMaxGy) niy = nMaxGy;
-            const ntx = nfx - nix;
-            const nty = nfy - niy;
-            const nk = niy * nGw + nix;
-            const nk2 = nk + nGw;
-            const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
-              (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;
-            rippleN = wn;
-            const ws = wn * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
-            r += ws;
-            g += ws;
-            b += ws;
-          }`;
+// Заменяем только выборку ряби. Интерполяция льда и смешивание цветов
+// должны оставаться одинаковыми у обоих рендеров.
+const NEW_BLOCK = `const wn = (waterNoise[nk] * (1 - ntx) + waterNoise[nk + 1] * ntx) * (1 - nty) +
+              (waterNoise[nk2] * (1 - ntx) + waterNoise[nk2 + 1] * ntx) * nty;`;
 
-const OLD_BLOCK = `          if (d < 0) {
-            const wn = noise2(x * 0.0042, y * 0.0042, seed + 3);
-            const wn2 = noise2(x * 0.011 + 31.7, y * 0.011 - 12.3, seed + 11);
-            const ws = ((wn - 0.5) * 14 + (wn2 - 0.5) * 8) * (0.45 + shallowW * 0.55) * (1 + grainAmt * 0.5);
-            r += ws;
-            g += ws;
-            b += ws;
-          }`;
+const OLD_BLOCK = `const wn =
+              (noise2(x * 0.0042, y * 0.0042, seed + 3) - 0.5) * 14 +
+              (noise2(x * 0.011 + 31.7, y * 0.011 - 12.3, seed + 11) - 0.5) * 8;`;
 
 (async () => {
   const src = read('mapdoc.js');
@@ -113,6 +89,7 @@ const OLD_BLOCK = `          if (d < 0) {
     maxAbsDiff: max,
     fails: []
   };
+  if (!n) out.fails.push('нет образцов глубокой воды');
   if (mean > 0.5) out.fails.push('среднее расхождение больше 0.5 из 255');
   if (max > 4) out.fails.push('максимальное расхождение больше 4 из 255');
   out.ok = out.fails.length === 0;

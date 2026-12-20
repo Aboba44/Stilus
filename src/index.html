@@ -68,9 +68,13 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 5.8 5.6-2.2 5.8 2.2 5.6-2.2v14.6l-5.6 2.2-5.8-2.2-5.6 2.2zM9.1 3.6v14.6M14.9 5.8v14.6"/></svg>
       <span data-i18n="Инструменты">Инструменты</span>
     </button>
-    <button class="top-utility tools-toggle" id="systems-toggle" type="button" aria-expanded="false" aria-controls="systems-drawer">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.2 2.3 3.2 5.1 3.2 8.5s-1 6.2-3.2 8.5M12 3.5C9.8 5.8 8.8 8.6 8.8 12s1 6.2 3.2 8.5"/></svg>
-      <span data-i18n="Системы">Системы</span>
+    <button class="top-utility tools-toggle" type="button" id="land-tool" title="Инструменты суши" data-i18n-title="Инструменты суши" aria-expanded="false" aria-controls="land-flyout">
+      <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
+      <span data-i18n="Суша">Суша</span>
+    </button>
+    <button class="top-utility tools-toggle" type="button" id="water-tool" title="Инструменты воды" data-i18n-title="Инструменты воды" aria-expanded="false" aria-controls="water-flyout">
+      <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
+      <span data-i18n="Вода">Вода</span>
     </button>
 
     <button class="top-utility tools-toggle" id="tectonics-toggle" type="button" aria-expanded="false" aria-controls="tectonics-drawer">
@@ -188,65 +192,41 @@
         <span data-i18n="Надпись">Надпись</span>
       </button>
     </div>
-    <div class="tools-drawer" id="systems-drawer" aria-hidden="true" inert>
-      <div class="tool-group" id="land-group">
-        <button class="tool tool-parent" data-action="toggle-land-tools" id="land-tool" title="Инструменты суши" data-i18n-title="Инструменты суши" aria-expanded="false" aria-controls="land-flyout">
-          <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
-          <span data-i18n="Суша">Суша</span>
-          <span class="tool-caret" aria-hidden="true"></span>
-        </button>
-        <div class="tools-flyout" id="land-flyout">
-          <button class="fly-tool" data-tool="land" title="Кисть суши (B)" data-i18n-title="Кисть суши (B)">
-            <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
-            <span data-i18n="Кисть">Кисть</span>
-            <kbd>B</kbd>
-          </button>
-          <button class="fly-tool" data-action="set-height-raise" title="Поднять рельеф (G)" data-i18n-title="Поднять рельеф (G)">
-            <svg viewBox="0 0 24 24"><path d="M3 18.5 8.4 9.8l3.4 2.6 3.2-5.2 6 11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <span data-i18n="Поднять">Поднять</span>
-            <kbd>G</kbd>
-          </button>
-          <button class="fly-tool" data-action="set-height-lower" title="Опустить рельеф" data-i18n-title="Опустить рельеф">
-            <svg viewBox="0 0 24 24"><path d="M3 5.5 8.4 14.2l3.4-2.6 3.2 5.2 6-11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 5.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <span data-i18n="Опустить">Опустить</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="tool-group">
-        <button class="tool tool-parent" data-action="toggle-water-tools" id="water-tool" title="Инструменты воды" data-i18n-title="Инструменты воды" aria-expanded="false" aria-controls="water-flyout">
-          <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
-          <span data-i18n="Вода">Вода</span>
-          <span class="tool-caret" aria-hidden="true"></span>
-        </button>
-        <div class="tools-flyout" id="water-flyout">
-          <button class="fly-tool" data-tool="water" title="Кисть океана (E)" data-i18n-title="Кисть океана (E)">
-            <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
-            <span data-i18n="Океан">Океан</span>
-            <kbd>E</kbd>
-          </button>
-          <button class="fly-tool" data-tool="river" title="Провести реку (R)" data-i18n-title="Провести реку (R)">
-            <svg viewBox="0 0 24 24"><path d="M4 5.5c3.1 0 3.1 3.4 6.2 3.4S13.3 5.5 16.4 5.5s3.1 3.4 3.1 3.4M3.8 12c2.6 0 2.6 3 5.2 3s2.6-3 5.2-3 2.6 3 5.2 3M4.4 18.4c2 0 2 2.2 4 2.2s2-2.2 4-2.2 2 2.2 4 2.2 2-2.2 4-2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span data-i18n="Река">Река</span>
-            <kbd>R</kbd>
-          </button>
-          <button class="fly-tool" data-tool="lake" title="Вырезать озеро кистью (L)" data-i18n-title="Вырезать озеро кистью (L)">
-            <svg viewBox="0 0 24 24"><path d="M12 3.4c-4.4 0-7.4 3.5-7.4 7.8 0 5.1 4.3 9.4 7.4 9.4s7.4-4.3 7.4-9.4c0-4.3-3-7.8-7.4-7.8z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.6 11.2c.7-1.2 1.9-1.9 3.4-1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".6"/></svg>
-            <span data-i18n="Озеро">Озеро</span>
-            <kbd>L</kbd>
-          </button>
-          <button class="fly-tool" data-tool="marsh" title="Обвести болото (M)" data-i18n-title="Обвести болото (M)">
-            <svg viewBox="0 0 24 24"><path d="M3 8.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 13c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 17.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5v6M13.8 4.8l2.7 1.7M19.2 4.8l-2.7 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            <span data-i18n="Болото">Болото</span>
-            <kbd>M</kbd>
-          </button>
-          <button class="fly-tool" data-tool="river-erase" title="Стереть участки рек" data-i18n-title="Стереть участки рек">
-            <svg viewBox="0 0 24 24"><path d="m4 13 8.5-8.5a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L11 20H8l-4-4a2.1 2.1 0 0 1 0-3Zm3-3 8 8m-4 2h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span data-i18n="Ластик рек">Ластик рек</span>
-          </button>
-        </div>
-      </div>
-
+    <div class="tools-drawer" aria-hidden="true" inert id="land-flyout">
+      <button class="tool" type="button" data-tool="land" title="Кисть суши (B)" data-i18n-title="Кисть суши (B)">
+        <svg viewBox="0 0 24 24"><path d="M3 17.5c3.4 2.6 6.2-1.4 9-1.4 2.6 0 4.3 2.6 9 1.2L21 8c-4-2.2-6.7 1.6-9.4 1.6C8.8 9.6 7 7.4 3 8.6z"/></svg>
+        <span data-i18n="Кисть">Кисть</span>
+      </button>
+      <button class="tool" type="button" data-action="set-height-raise" title="Поднять рельеф (G)" data-i18n-title="Поднять рельеф (G)">
+        <svg viewBox="0 0 24 24"><path d="M3 18.5 8.4 9.8l3.4 2.6 3.2-5.2 6 11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span data-i18n="Поднять">Поднять</span>
+      </button>
+      <button class="tool" type="button" data-action="set-height-lower" title="Опустить рельеф" data-i18n-title="Опустить рельеф">
+        <svg viewBox="0 0 24 24"><path d="M3 5.5 8.4 14.2l3.4-2.6 3.2 5.2 6-11.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M3 5.5h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span data-i18n="Опустить">Опустить</span>
+      </button>
+    </div>
+    <div class="tools-drawer" aria-hidden="true" inert id="water-flyout">
+      <button class="tool" type="button" data-tool="water" title="Кисть океана (E)" data-i18n-title="Кисть океана (E)">
+        <svg viewBox="0 0 24 24"><path d="M12 3.5 5.6 11a6.4 6.4 0 1 0 12.8 0z"/></svg>
+        <span data-i18n="Океан">Океан</span>
+      </button>
+      <button class="tool" type="button" data-tool="river" title="Провести реку (R)" data-i18n-title="Провести реку (R)">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5c3.1 0 3.1 3.4 6.2 3.4S13.3 5.5 16.4 5.5s3.1 3.4 3.1 3.4M3.8 12c2.6 0 2.6 3 5.2 3s2.6-3 5.2-3 2.6 3 5.2 3M4.4 18.4c2 0 2 2.2 4 2.2s2-2.2 4-2.2 2 2.2 4 2.2 2-2.2 4-2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span data-i18n="Река">Река</span>
+      </button>
+      <button class="tool" type="button" data-tool="lake" title="Вырезать озеро кистью (L)" data-i18n-title="Вырезать озеро кистью (L)">
+        <svg viewBox="0 0 24 24"><path d="M12 3.4c-4.4 0-7.4 3.5-7.4 7.8 0 5.1 4.3 9.4 7.4 9.4s7.4-4.3 7.4-9.4c0-4.3-3-7.8-7.4-7.8z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.6 11.2c.7-1.2 1.9-1.9 3.4-1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".6"/></svg>
+        <span data-i18n="Озеро">Озеро</span>
+      </button>
+      <button class="tool" type="button" data-tool="marsh" title="Обвести болото (M)" data-i18n-title="Обвести болото (M)">
+        <svg viewBox="0 0 24 24"><path d="M3 8.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 13c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4M3 17.5c2 0 2 1.4 4 1.4s2-1.4 4-1.4 2 1.4 4 1.4 2-1.4 4-1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5v6M13.8 4.8l2.7 1.7M19.2 4.8l-2.7 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <span data-i18n="Болото">Болото</span>
+      </button>
+      <button class="tool" type="button" data-tool="river-erase" title="Стереть участки рек" data-i18n-title="Стереть участки рек">
+        <svg viewBox="0 0 24 24"><path d="m4 13 8.5-8.5a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L11 20H8l-4-4a2.1 2.1 0 0 1 0-3Zm3-3 8 8m-4 2h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="Ластик рек">Ластик рек</span>
+      </button>
     </div>
     <div class="tools-drawer" id="tectonics-drawer" aria-hidden="true" inert>
       <button class="tool" id="tectonics-tool" data-tectonics-section="overview" type="button" aria-pressed="false">
@@ -292,6 +272,26 @@
     </div>
     <section class="stage" id="stage">
       <canvas id="view"></canvas>
+      <button type="button" id="map-info-toggle" aria-controls="map-block" aria-expanded="false"
+        title="Сведения о карте" data-i18n-title="Сведения о карте" aria-label="Сведения о карте" data-i18n-aria="Сведения о карте">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+      </button>
+      <section class="panel-block panel-meta" id="map-block" aria-hidden="true" inert>
+        <h3 data-i18n="Карта">Карта</h3>
+        <dl>
+          <div><dt data-i18n="Размер">Размер</dt><dd id="meta-size">—</dd></div>
+          <div><dt data-i18n="Мир">Мир</dt><dd id="meta-world" data-i18n="вручную">вручную</dd></div>
+          <div><dt>Seed</dt><dd id="meta-seed">—</dd></div>
+          <div><dt data-i18n="Символов">Символов</dt><dd id="meta-stamps">0</dd></div>
+          <div><dt data-i18n="Надписей">Надписей</dt><dd id="meta-labels">0</dd></div>
+          <div><dt data-i18n="Реки">Реки</dt><dd id="meta-hydro">—</dd></div>
+          <div><dt data-i18n="История">История</dt><dd id="meta-history">0</dd></div>
+        </dl>
+        <div class="panel-project">
+          <p class="panel-note" data-i18n="Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.">Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.</p>
+        </div>
+        <p class="panel-note" data-i18n="Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
+      </section>
       <div class="biome-tip" id="biome-tip" hidden></div>
       <div class="map-legends">
       <section class="ocean-legend" id="ocean-legend" hidden aria-labelledby="ocean-legend-title">
@@ -322,7 +322,10 @@
     </section>
 
     <div class="side" id="side">
-      <aside class="panel">
+      <div id="panel-resizer" role="separator" aria-orientation="vertical" aria-controls="tool-panel" tabindex="0"
+        aria-label="Ширина правой панели" data-i18n-aria="Ширина правой панели"
+        title="Потяните для изменения ширины. Двойной щелчок — сброс" data-i18n-title="Потяните для изменения ширины. Двойной щелчок — сброс"></div>
+      <aside class="panel" id="tool-panel">
       <section class="panel-block" id="city-selection-block" hidden>
         <button class="btn btn-accent" id="city-edit-open" data-i18n="Редактировать город">Редактировать город</button>
       </section>
@@ -343,7 +346,11 @@
       <section class="panel-block" id="city-block" hidden>
         <h3 data-i18n="Предпросмотр города">Предпросмотр города</h3>
         <p class="panel-note" id="city-help" aria-live="polite" data-i18n="Щёлкните по суше, чтобы разместить город.">Щёлкните по суше, чтобы разместить город.</p>
-        <canvas id="city-preview" width="201" height="201" hidden data-i18n-aria="План города" aria-label="План города"></canvas>
+        <button type="button" class="btn" id="city-inspect" hidden>
+          <canvas id="city-preview" width="201" height="201" hidden data-i18n-aria="План города" aria-label="План города"></canvas>
+          <span data-i18n="Рассмотреть город">Рассмотреть город</span>
+        </button>
+        <p id="city-summary" class="panel-note" hidden></p>
         <label class="field"><span data-i18n="Форма роста">Форма роста</span>
           <select class="select-input" id="city-form">
             <option value="market" data-i18n="Вокруг площади">Вокруг площади</option>
@@ -372,7 +379,7 @@
           </select>
         </label>
         <label class="field"><span data-i18n="Размер участка, пиксели карты">Размер участка, пиксели карты</span>
-          <select class="select-input" id="city-size"><option>32</option><option selected>64</option><option>128</option></select>
+          <select class="select-input" id="city-size"><option>32</option><option selected>64</option><option>128</option><option>256</option></select>
         </label>
         <div class="field"><label for="city-seed">Seed</label>
           <div class="chunk-seed"><input class="num-input" id="city-seed" type="number" min="0" max="4294967295" step="1" value="1">
@@ -646,6 +653,24 @@
           <span class="hint" id="climate-hint">—</span>
         </h3>
         <div id="climate-parameters">
+          <p class="panel-note" id="climate-parameter-note" data-i18n="Параметры меняют климат и биомы. Для обновления стока пересоберите реки. Ручные реки сохранятся. Сила цвета меняет только вид. Экватор можно перетащить на карте.">Параметры меняют климат и биомы. Для обновления стока пересоберите реки. Ручные реки сохранятся. Сила цвета меняет только вид. Экватор можно перетащить на карте.</p>
+          <p class="panel-note" id="climate-biome-warning" hidden data-i18n="Защита ручных биомов отключена. При пересчёте они будут сброшены.">Защита ручных биомов отключена. При пересчёте они будут сброшены.</p>
+          <div id="climate-settings" hidden>
+            <label class="field"><span data-i18n="Расчёт климата">Расчёт климата</span>
+              <select class="select-input" id="climate-preset">
+                <option value="simple" data-i18n="Упрощённый">Упрощённый</option>
+                <option value="realistic" data-i18n="Правдоподобный">Правдоподобный</option>
+              </select>
+            </label>
+            <label class="field"><span data-i18n="Качество расчёта">Качество расчёта</span>
+              <select class="select-input" id="climate-quality">
+                <option value="economy" data-i18n="Экономное">Экономное</option>
+                <option value="standard" selected data-i18n="Стандартное">Стандартное</option>
+                <option value="high" data-i18n="Высокое">Высокое</option>
+              </select>
+            </label>
+            <p class="panel-note" data-i18n="Правдоподобный расчёт учитывает сезонные течения и дренаж почвы. Экономное качество ускоряет расчёт.">Правдоподобный расчёт учитывает сезонные течения и дренаж почвы. Экономное качество ускоряет расчёт.</p>
+          </div>
           <label class="field">
             <span data-i18n-label="Экватор">Экватор <b id="climate-equator-val">50%</b></span>
             <input type="range" id="climate-equator" min="15" max="85" step="1" value="50" />
@@ -693,7 +718,6 @@
           </fieldset>
         </div>
         <button class="btn btn-ghost btn-wide" id="climate-close" data-i18n="Готово">Готово</button>
-        <p id="climate-parameter-note" class="panel-note" data-i18n="Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».">Ползунки экватора, ширины пояса, тепла и влажности пересобирают климат сами (около 0.1–0.4 с); реки меняются по кнопке — они зависят от осадков, нарисованные рукой реки остаются. «Сила цвета» меняет только вид. Линию экватора можно тянуть мышью прямо на карте, пока панель открыта; пунктир гасится в «Видимости».</p>
       </section>
 
       <section class="panel-block" id="biome-block" hidden>
@@ -932,19 +956,7 @@
         </details>
       </section>
 
-      <section class="panel-block panel-meta" id="map-block">
-        <h3 data-i18n="Карта">Карта</h3>
-        <dl>
-          <div><dt data-i18n="Размер">Размер</dt><dd id="meta-size">—</dd></div>
-          <div><dt data-i18n="Мир">Мир</dt><dd id="meta-world" data-i18n="вручную">вручную</dd></div>
-          <div><dt>Seed</dt><dd id="meta-seed">—</dd></div>
-          <div><dt data-i18n="Символов">Символов</dt><dd id="meta-stamps">0</dd></div>
-        <div><dt data-i18n="Надписей">Надписей</dt><dd id="meta-labels">0</dd></div>
-          <div><dt data-i18n="Реки">Реки</dt><dd id="meta-hydro">—</dd></div>
-          <div><dt data-i18n="История">История</dt><dd id="meta-history">0</dd></div>
-        </dl>
-        <div class="panel-project">
-          <p class="panel-note" data-i18n="Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.">Проект-чанки (бета): карта лежит в папке частями; кисть суши/воды, сохранение — Ctrl+S.</p>
+        <div class="panel-project panel-block">
           <div class="project-regions" id="project-regions" hidden>
             <div class="project-regions-head">
               <b data-i18n="Регионы">Регионы</b>
@@ -955,8 +967,6 @@
             <p class="panel-note" data-i18n="Регион хранит область и камеру. Войдите в него, чтобы работать только внутри этой части мира.">Регион хранит область и камеру. Войдите в него, чтобы работать только внутри этой части мира.</p>
           </div>
         </div>
-        <p class="panel-note" data-i18n="Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.">Мир создаётся в меню «Новая»: здесь только его параметры, менять их в редакторе нельзя.</p>
-      </section>
       </aside>
     </div>
   </main>
@@ -1245,7 +1255,10 @@
                 <section class="start-advanced-panel" data-start-advanced-panel="basis"><div class="start-advanced-grid"></div><div class="start-fine-title" data-i18n="Тонкая настройка формы">Тонкая настройка формы</div><div class="start-advanced-grid start-fine-grid"></div><div class="start-fine-title" data-i18n="Свои типы мира">Свои типы мира</div><div class="start-user-slot"></div></section>
                 <section class="start-advanced-panel" data-start-advanced-panel="islands" hidden><div class="start-advanced-grid"></div></section>
                 <section class="start-advanced-panel" data-start-advanced-panel="water" hidden><div class="start-advanced-grid"></div></section>
-                <section class="start-advanced-panel" data-start-advanced-panel="climate" hidden><div class="start-advanced-grid"></div></section>
+                <section class="start-advanced-panel" data-start-advanced-panel="climate" hidden>
+                  <div class="start-advanced-grid"></div>
+                  <p class="panel-note" data-i18n="Правдоподобный расчёт учитывает сезонные течения и дренаж почвы. Экономное качество ускоряет расчёт.">Правдоподобный расчёт учитывает сезонные течения и дренаж почвы. Экономное качество ускоряет расчёт.</p>
+                </section>
                 <div id="start-advanced-source">
                 <label class="field"><span data-i18n-label="Суша">Суша <b data-gen-val="land">22%</b></span><input type="range" data-gen="land" min="8" max="60" step="1" value="22" /></label>
                 <label class="field"><span data-i18n-label="Скопления">Скопления <b data-gen-val="clusters">3</b></span><input type="range" data-gen="clusters" min="1" max="5" step="1" value="3" /></label>
@@ -1269,6 +1282,19 @@
                 <label class="field field-world-width"><span data-i18n-label="Ширина мира">Ширина мира <b data-gen-val="widthKm" data-i18n="40 000 км">40 000 км</b></span><input type="range" id="world-width-scale" min="0" max="1000" step="1" value="534" /><span class="world-width-exact"><input class="num-input" id="world-width-km" type="number" min="1000" max="1000000" step="1000" value="40000" inputmode="numeric" /><span data-i18n="км">км</span></span></label>
                 <p class="panel-note" data-i18n="Ширина мира задаёт километры: от неё зависят истинная ширина рек и бассейны в км². 40 000 км — Земля; у старых карт поле читается как 40 000.">Ширина мира задаёт километры: от неё зависят истинная ширина рек и бассейны в км². 40 000 км — Земля; у старых карт поле читается как 40 000.</p>
                 <div class="start-caption" data-i18n="Климат">Климат</div>
+                <label class="field" data-gen-row="climate"><span data-i18n="Расчёт климата">Расчёт климата</span>
+                  <select class="select-input" data-gen="climatePreset">
+                    <option value="simple" data-i18n="Упрощённый">Упрощённый</option>
+                    <option value="realistic" data-i18n="Правдоподобный">Правдоподобный</option>
+                  </select>
+                </label>
+                <label class="field" data-gen-row="climate"><span data-i18n="Качество расчёта">Качество расчёта</span>
+                  <select class="select-input" data-gen="climateQuality">
+                    <option value="economy" data-i18n="Экономное">Экономное</option>
+                    <option value="standard" selected data-i18n="Стандартное">Стандартное</option>
+                    <option value="high" data-i18n="Высокое">Высокое</option>
+                  </select>
+                </label>
                 <label class="field" data-gen-row="climate"><span data-i18n-label="Экватор">Экватор <b data-gen-val="climateEq">50%</b></span><input type="range" data-gen="climateEq" min="15" max="85" step="1" value="50" /></label>
                 <label class="field" data-gen-row="climate"><span data-i18n-label="Тепло">Тепло <b data-gen-val="climateHeat">0 °C</b></span><input type="range" data-gen="climateHeat" min="-10" max="10" step="1" value="0" /></label>
                 <label class="field" data-gen-row="climate"><span data-i18n-label="Влажность">Влажность <b data-gen-val="climateWet">100%</b></span><input type="range" data-gen="climateWet" min="40" max="180" step="1" value="100" /></label>
@@ -1566,6 +1592,7 @@
   <script src="js/worldsketch.js"></script>
   <script src="js/tectonics.js"></script>
   <script src="js/volcanoes.js"></script>
+  <script src="js/climate-transport.js"></script>
   <script src="js/climate.js"></script>
   <script src="js/ocean-flow.js"></script>
   <script src="js/ocean-atlas.js"></script>
@@ -1575,8 +1602,15 @@
   <script src="js/city-details.js"></script>
   <script src="js/city-walls.js"></script>
   <script src="js/city-riverbank.js"></script>
-  <script src="js/city-preview.js"></script>
   <script src="js/city-network.js"></script>
+  <script src="js/city-quarters.js"></script>
+  <script src="js/city-data.js"></script>
+  <script src="js/city-art.js"></script>
+  <script src="js/city-gardens.js"></script>
+  <script src="js/city-landmarks.js"></script>
+  <script src="js/city-scene.js"></script>
+  <script src="js/city-screen.js"></script>
+  <script src="js/city-preview.js"></script>
   <script src="js/city-district.js"></script>
   <script src="js/city-workshop.js"></script>
   <script src="js/city-editor.js"></script>
@@ -1599,6 +1633,7 @@
   <script src="js/view.js"></script>
   <script src="js/season-view.js"></script>
   <script src="js/assets.js"></script>
+  <script src="js/brush-controls.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

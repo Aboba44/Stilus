@@ -107,7 +107,7 @@ body {
 .menu-chevron { width: 11px !important; height: 11px !important; fill: none !important; transition: transform .12s; }
 .file-menu.open .menu-chevron { transform: rotate(180deg); }
 .app-menu-popup {
-  position: absolute; z-index: 46; top: calc(100% + 7px); left: 0;
+  position: fixed; z-index: 46; overflow: auto;
   width: 270px; padding: 6px;
   border: 1px solid var(--line-strong); border-radius: 9px;
   background-color: var(--card); background-image: var(--ui-veil-card), var(--ui-texture);
@@ -129,18 +129,64 @@ body {
 
 .top-right { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
 .top-right .icon-btn { width: 27px; height: 27px; }
-.top-right .icon-btn svg {
+.top-right .icon-btn svg, .brush-menu-methods .icon-btn svg {
   width: 15px; height: 15px; fill: none; stroke: currentColor;
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
 .draw-method { position: relative; flex: none; -webkit-app-region: no-drag; }
 .draw-method-popup {
-  position: absolute; top: 100%; right: 0; z-index: 100;
+  position: fixed; z-index: 100;
   display: flex; gap: 3px; padding: 6px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
   box-shadow: var(--shadow); -webkit-app-region: no-drag;
 }
 .draw-method-popup[hidden] { display: none; }
+#brush-menu {
+  position: fixed; inset: auto; margin: 0; padding: 0;
+  width: 254px;
+  overflow: auto; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 7px; box-shadow: var(--shadow);
+}
+#brush-menu { z-index: 130; }
+@media (prefers-reduced-motion: no-preference) {
+  #brush-menu {
+    opacity: 0;
+    transition: opacity .1s ease-in, display .1s allow-discrete;
+  }
+  #brush-menu[open] {
+    opacity: 1;
+    transition: opacity .15s ease-out;
+  }
+  #brush-menu .panel-block { transform: translateY(-5px); transition: transform .1s ease-in; }
+  #brush-menu[open] .panel-block { transform: none; transition: transform .15s ease-out; }
+  @starting-style {
+    #brush-menu[open] { opacity: 0; }
+    #brush-menu[open] .panel-block { transform: translateY(-5px); }
+  }
+}
+#brush-menu:not([open]) { pointer-events: none; }
+#brush-menu[open]::before {
+  content: ""; position: fixed; inset: 0; z-index: -1;
+}
+#brush-menu .panel-block { border: 0; zoom: var(--panel-scale, 1); }
+#brush-menu h3 { align-items: center; color: var(--text); margin-bottom: 8px; }
+#brush-menu .field:last-child { margin-bottom: 0; }
+.brush-menu-methods { display: flex; gap: 4px; }
+.brush-menu-methods:not(:last-child) {
+  padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line-soft);
+}
+.brush-menu-methods .icon-btn { flex: 1; }
+.brush-menu-actions { display: flex; gap: 4px; margin-bottom: 11px; }
+.brush-menu-actions .btn { flex: 1; justify-content: center; padding-inline: 5px; }
+#brush-menu .check { margin-top: 8px; }
+#brush-menu .btn-wide { margin-top: 7px; }
+#brush-menu .panel-note { margin: 8px 0 0; }
+#brush-feedback {
+  position: fixed; z-index: 130; pointer-events: none;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); box-shadow: var(--shadow); color: var(--text);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
 .draw-method .icon-btn:disabled { opacity: .4; cursor: default; }
 
 .divider { width: 1px; height: 18px; background: var(--line); margin: 0 5px; flex: none; }
@@ -238,7 +284,7 @@ body {
 .project-menu-chevron { width: 11px !important; height: 11px !important; fill: none !important; transition: transform .12s; }
 .project-menu.open .project-menu-chevron { transform: rotate(180deg); }
 .project-menu-popup {
-  position: absolute; z-index: 45; top: calc(100% + 7px); left: 0;
+  position: fixed; z-index: 45; overflow: auto;
   width: 244px; padding: 6px;
   border: 1px solid var(--line-strong); border-radius: 9px;
   background-color: var(--card); background-image: var(--ui-veil-card), var(--ui-texture);
@@ -259,6 +305,7 @@ body {
    становится чуть плотнее. Иначе «STILUS» обрезается посреди слова. */
 @media (max-width: 1240px) {
   .topbar { gap: 5px; }
+  .tools-toggle { padding-inline: 7px; gap: 5px; }
   .brand-sub { display: none; }
 }
 
@@ -268,7 +315,9 @@ body {
 @media (max-width: 1100px) {
   .topbar { gap: 4px; }
   .top-utility:not(.tools-toggle) span, .btn-plates span { display: none; }
-  .top-utility, .btn-plates { padding: 0 9px; }
+  .top-utility:not(.tools-toggle), .btn-plates { padding: 0 9px; }
+  .tools-toggle { padding-inline: 5px; font-size: 11px; }
+  .brand-name { display: none; }
 }
 
 .zoom-value {
@@ -280,7 +329,11 @@ body {
 
 /* -------------------------------------------------------------- workspace */
 
-.workspace { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) calc(268px * var(--panel-scale, 1)); min-height: 0; }
+.workspace {
+  --panel-default: 268px;
+  position: relative; display: grid; min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, var(--panel-width, calc(var(--panel-default) * var(--panel-scale, 1))), 45%);
+}
 
 /* Три строки body — сами grid-элементы. Без min-width:0 их min-content
    (длинная подсказка инструмента «Страны» в статусбаре, панель стран) распирал
@@ -290,11 +343,20 @@ body {
 /* На узком окне правая колонка чуть уже: холсту остаётся больше места.
    Правило стоит после базового `.workspace` — иначе оно бы не сработало. */
 @media (max-width: 940px) {
-  .workspace { grid-template-columns: minmax(0, 1fr) calc(240px * var(--panel-scale, 1)); }
+  .workspace { --panel-default: 240px; }
 }
 
 /* Правая колонка свойств; инструменты раскрываются сверху над холстом. */
 .side { position: relative; min-height: 0; display: flex; }
+#panel-resizer {
+  position: absolute; inset: 0 auto 0 -4px; width: 9px; z-index: 6;
+  cursor: ew-resize; touch-action: none;
+}
+#panel-resizer::after {
+  content: ""; position: absolute; inset: 0 3px 0 3px;
+  background: var(--accent); opacity: 0; transition: opacity .12s;
+}
+#panel-resizer:is(:hover, :focus-visible, .dragging)::after { opacity: .85; }
 
 .tools-toggle:active { transform: translateY(1px); }
 .tools-toggle svg {
@@ -306,18 +368,19 @@ body {
 }
 
 .tools-drawer {
+  --drawer-width: 460px;
   zoom: var(--panel-scale, 1);
-  position: absolute; top: 0; left: var(--tools-left, 8px); z-index: 6;
-  width: 460px; max-width: calc(100% - 16px); padding: 3px 5px;
+  position: absolute; top: 8px; left: 8px; z-index: 6;
+  width: var(--drawer-width); padding: 3px 5px;
   display: flex; flex-direction: row; flex-wrap: wrap; gap: 2px;
-  border: 1px solid var(--line); border-radius: 0 0 8px 8px;
+  border: 1px solid var(--line); border-radius: 8px;
   background-color: var(--panel);
   background-image: var(--ui-veil), var(--ui-texture);
   background-size: cover, 420px auto;
   background-repeat: repeat;
   box-shadow: 0 12px 30px #00000066;
   opacity: 0; pointer-events: none; visibility: hidden;
-  transform: translateY(-10px);
+  transform: none;
   transition: transform .32s cubic-bezier(.2, .9, .2, 1), opacity .2s ease,
     visibility 0s linear .32s;
 }
@@ -335,9 +398,9 @@ body {
   display: grid;
   grid-template-columns: 1.25fr 1fr .9fr 1.15fr .8fr;
 }
-#tectonics-drawer { display: grid; width: 640px; grid-template-columns: .75fr .75fr 1.2fr 1.15fr .9fr 1.3fr .85fr; }
+#tectonics-drawer { display: grid; --drawer-width: 640px; grid-template-columns: .75fr .75fr 1.2fr 1.15fr .9fr 1.3fr .85fr; }
 #tectonics-drawer .tool, #climate-drawer .tool { min-width: 0; padding-inline: 2px; }
-#tectonics-drawer svg, #climate-drawer svg {
+#land-flyout svg, #water-flyout svg, #tectonics-drawer svg, #climate-drawer svg {
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
 }
 @media (max-width: 980px) {
@@ -345,9 +408,9 @@ body {
   .tools-toggle svg { display: none; }
   .brand-sub { display: none; }
 }
-@media (max-width: 750px) {
-  #tectonics-drawer { width: 420px; grid-template-columns: repeat(4, 1fr); }
-  #tectonics-drawer .tool { white-space: normal; }
+#tectonics-drawer.wrapped, #climate-drawer.wrapped {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  overflow: auto;
 }
 .tools-drawer.open > * { opacity: 1; transform: none; }
 
@@ -365,7 +428,7 @@ body {
 
 .tool-group { position: relative; }
 .tool-parent { width: 100%; }
-#systems-drawer .tool { width: 100%; min-width: 0; }
+#land-flyout { --drawer-width: 270px; }
 .tool-caret {
   position: absolute; top: 7px; right: 5px;
   width: 4px; height: 4px;
@@ -998,8 +1061,38 @@ input[type="range"]::-webkit-slider-thumb:hover { background: var(--accent); }
 .asset-actions .btn { flex: 1; font-size: 11.5px; padding: 5px 8px; }
 .asset-actions .btn-refresh { flex: none; width: 34px; padding: 5px 0; font-size: 13px; line-height: 1; }
 
+#map-info-toggle, #map-block {
+  position: absolute; top: 8px; left: 8px; background-color: var(--panel);
+  border: 1px solid var(--line); color: var(--text-dim);
+}
+#map-info-toggle {
+  z-index: 5; display: grid; place-items: center; width: 22px; height: 24px;
+  padding: 0; border-radius: 6px; cursor: pointer; opacity: .78;
+}
+#map-info-toggle svg {
+  width: 13px; height: 13px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+#map-info-toggle[aria-expanded="true"] {
+  top: 15px; left: 15px; border-color: transparent; background: transparent; opacity: 1;
+}
+#map-info-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+#map-info-toggle:is(:hover,:focus-visible) { opacity: 1; color: var(--accent); background: var(--panel-2); }
+#map-block {
+  z-index: 4; width: min(280px, 100% - 16px); max-height: calc(100% - 16px);
+  overflow: auto; border-radius: 8px; box-shadow: var(--shadow);
+  background-image: var(--ui-veil), var(--ui-texture);
+}
+#map-block h3 { padding-left: 23px; }
+#map-block[inert] { visibility: hidden; opacity: 0; transform: translateX(-24px); }
+@media (prefers-reduced-motion: no-preference) {
+  #map-info-toggle svg { transition: transform .18s ease; }
+  #map-block { transition: opacity .16s, transform .22s cubic-bezier(.2,.9,.2,1), visibility 0s; }
+  #map-block[inert] { transition-delay: 0s, 0s, .22s; }
+}
 .panel-meta dl { margin: 0; display: grid; gap: 7px; }
-.panel-meta dl > div { display: flex; justify-content: space-between; font-size: 11.5px; }
+.panel-meta dl > div { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+.panel-meta dd { text-align: right; overflow-wrap: anywhere; }
 .panel-meta dt { color: var(--text-faint); }
 .panel-meta dd { margin: 0; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
@@ -1687,8 +1780,7 @@ body.simple-mode #tectonics-drawer,
 body.simple-mode #climate-toggle,
 body.simple-mode #climate-drawer,
 body.simple-mode #biome-tool,
-body.simple-mode #land-flyout,
-body.simple-mode #land-tool .tool-caret {
+body.simple-mode #land-flyout {
   display: none !important;
 }
 .hk-group {
@@ -2105,7 +2197,6 @@ body.simple-mode #land-tool .tool-caret {
 .country-issue-ok { border-style: dashed; cursor: default; color: var(--text-faint); }
 .country-issue-head { font-size: 10.5px; color: var(--text-faint); padding: 1px 1px 0; }
 
-.project-regions { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line-soft); }
 .project-regions-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
 .project-regions-head .btn { padding: 4px 7px; font-size: 10.5px; }
 .project-region-list { display: grid; gap: 4px; max-height: 180px; overflow: auto; margin-bottom: 6px; }
@@ -2114,13 +2205,14 @@ body.simple-mode #land-tool .tool-caret {
 .project-region-name { flex: 1; min-width: 0; padding: 4px 5px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 11.5px; }
 .project-region-go, .project-region-delete { width: 25px; height: 25px; padding: 0; }
 
-/* Проект-чанки (бета): только просмотр, инструменты правки выключены. */
-body.chunk-view [data-tool]:not([data-tool="pan"]):not([data-tool="land"]):not([data-tool="water"]):not([data-tool="lake"]):not([data-tool="forest"]):not([data-tool="stamp"]) { opacity: .4; pointer-events: none; }
+/* «Правка» в чанках выбирает только города. */
+body.chunk-view [data-tool]:not([data-tool="pan"],[data-tool="land"],[data-tool="water"],[data-tool="lake"],[data-tool="forest"],[data-tool="stamp"],[data-tool="city"],[data-tool="select"]) { opacity: .4; pointer-events: none; }
 .forest-species { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
 .forest-species .btn { font-size: 11px; padding: 4px 6px; }
 .stage.ruler-tool canvas { cursor: crosshair; }
 .stage.city-tool canvas { cursor: crosshair; }
 #city-preview { width: 100%; height: auto; border-radius: 5px; }
+#city-inspect:not([hidden]) { display: grid; width: 100%; height: auto; gap: 6px; cursor: zoom-in; }
 body.chunk-view .stage.pan-tool canvas { cursor: grab; }
 
 /* Бета чанков: регионы остаются в «Карте», действия собраны в меню шапки. */
@@ -2161,6 +2253,9 @@ body.chunk-view .project-menu-popup [data-action="world-sketch"] { display: none
 .city-editor-actions [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .city-editor-footer { justify-content: flex-end; }
 #city-edit-map { display: block; width: 100%; height: clamp(170px, 58vh, 620px); border-radius: 6px; background: var(--panel-2); cursor: crosshair; touch-action: none; }
+#city-editor.inspecting .city-editor-actions:not(.city-editor-footer), #city-editor.inspecting #city-edit-cancel { display: none; }
+#city-editor.inspecting #city-edit-map { height: clamp(170px, 96vh - 155px, 850px); cursor: grab; }
+#city-editor.inspecting #city-edit-map:active { cursor: grabbing; }
 .world-sketch-body { display: grid; gap: 14px; padding: 18px 22px; }
 .world-sketch-previews { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .world-sketch-previews figure { min-width: 0; margin: 0; }

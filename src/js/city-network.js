@@ -181,7 +181,7 @@
     const coord=v=>Number.isFinite(v)&&v>=0&&v<=e;
     const ring=r=>Array.isArray(r)&&r.length>=6&&r.length%2===0&&r.every(coord);
     const name=s=>typeof s==='string'&&/^[\w-]{1,80}$/.test(s)&&!Object.hasOwn(Object.prototype,s);
-    if(!net||!Number.isInteger(net.n)||net.n<3||net.n>401||!net.base||
+    if(!net||!Number.isInteger(net.n)||net.n<3||net.n>801||!net.base||
       ![net.base.footprint,net.base.blocks,net.base.square].every(list=>Array.isArray(list)&&list.every(ring))||
       !net.nodes||!Object.entries(net.nodes).every(([k,p])=>name(k)&&p&&coord(p.x)&&coord(p.y)))return false;
     const node=k=>name(k)&&Object.hasOwn(net.nodes,k);
@@ -193,5 +193,8 @@
       (!net.bridgeEnds||(Array.isArray(net.bridgeEnds)&&net.bridgeEnds.length===2&&net.bridgeEnds.every(node)&&
         Number.isFinite(net.bridgeWidth)&&net.bridgeWidth>0&&net.bridgeWidth<=60));
   }
-  (typeof window==='undefined'?self:window).AF.CityNetwork={extract,rebuild,project,dist,route,segment,bridgeRing,valid};
+  const apiCityNetwork = {extract,rebuild,project,dist,route,segment,bridgeRing,valid};
+  if (typeof window !== 'undefined') window.AF.CityNetwork = apiCityNetwork;
+  else if (typeof module !== 'undefined') module.exports = apiCityNetwork;
+  else self.AF.CityNetwork = apiCityNetwork;
 })();

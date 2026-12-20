@@ -42,10 +42,17 @@
     return out;
   }
 
+  // История климата хранит последний расчёт. Следующий мазок высоты
+  // не должен менять его массивы ни при первой правке, ни после повтора.
+  document.querySelector('[data-climate-section="world"]').click();
+  const quality = document.getElementById('climate-quality');
+  quality.value = 'economy';
+  quality.dispatchEvent(new Event('change', { bubbles: true }));
+  await idle();
+  if (doc.climate.settings?.quality !== 'economy') fail('качество климата не сменилось');
+  document.getElementById('climate-close').click();
+
   // --- 1. инструмент и панель
-  // «Высота» живёт в вылете «Суши», как река и озеро — в вылете «Воды».
-  document.getElementById('systems-toggle').click();
-  await wait(350);
   const landBtn = document.getElementById('land-tool');
   out.hasLandFlyout = !!document.getElementById('land-flyout');
   if (landBtn) {
@@ -137,6 +144,16 @@
   if (!same) fail('undo не вернул исходные высоты');
   if (doc.climate.seed !== climateSeed || !rainBefore.every((v,i) => v === doc.climate.precip[i]))
     fail('После отмены высот не восстановились осадки');
+  document.querySelector('[data-action="undo"]').click();
+  await idle();
+  if (doc.climate.settings?.quality !== 'standard') fail('не вернулось стандартное качество');
+  document.querySelector('[data-action="redo"]').click();
+  await idle();
+  out.climateHistory = doc.climate.settings?.quality === 'economy' &&
+    altBefore.every((v, i) => doc.climate.alt[i] === v) &&
+    rainBefore.every((v, i) => doc.climate.precip[i] === v) &&
+    before.every((v, i) => doc.hydro.elevCoarse.data[i] === v);
+  if (!out.climateHistory) fail('мазок высоты повредил предыдущий шаг истории климата');
   document.querySelector('[data-action="redo"]').click();
   await wait(500);
   let redone = true;

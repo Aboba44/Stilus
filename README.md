@@ -12,14 +12,16 @@ marshes; on top of that — country borders, symbols, labels and layers.
 
 **[Download the latest release](https://github.com/Aboba44/Stilus/releases/latest)** — free, MIT, alpha.
 
-![A world generated in Stilus: two continents, climate biomes, rivers, mountains](docs/screenshots/02-world.jpg)
+[What’s new in the 2.1.0 source tree](CHANGELOG.md) · Use the version number from the release you download in place of `<version>`.
+
+![Generated world showing elevation, plate boundaries and directions of plate motion](docs/screenshots/tectonics.png)
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | `Stilus-Setup-2.0.0.exe` | installer: shortcuts, uninstall entry, `.wmap` association |
-| Windows 10/11 x64 | `Stilus-2.0.0-portable.exe` | single file, no installation |
-| Linux x64 | `Stilus-2.0.0-linux-x86_64.AppImage` | `chmod +x` and run |
-| Linux x64 | `Stilus-2.0.0-linux-amd64.deb` | `sudo apt install ./Stilus-2.0.0-linux-amd64.deb` |
+| Windows 10/11 x64 | `Stilus-Setup-<version>.exe` | installer: shortcuts, uninstall entry, `.wmap` association |
+| Windows 10/11 x64 | `Stilus-<version>-portable.exe` | single file, no installation |
+| Linux x64 | `Stilus-<version>-linux-x86_64.AppImage` | `chmod +x` and run |
+| Linux x64 | `Stilus-<version>-linux-amd64.deb` | `sudo apt install ./Stilus-<version>-linux-amd64.deb` |
 
 Windows builds are unsigned, so SmartScreen says "unknown publisher": choose
 **More info → Run anyway**. Maps, settings and fonts live in `%APPDATA%\Stilus`
@@ -27,12 +29,17 @@ Windows builds are unsigned, so SmartScreen says "unknown publisher": choose
 
 ## Features
 
-- **Brushes** — land and water, 10–700 px (`Ctrl`+wheel), roughness and softness;
+- **Brushes** — paint land and water, right-click to adjust the active brush;
   coastline, shallow water and land shadow are drawn automatically.
 - **World generator** — 8 world types, 7 sheet sizes (1.5–48 Mpix), plates,
   tectonics, mountain chains, rivers with width by catchment, marshes.
-- **Climate** — temperature, winds, rainfall with rain shadow, 12 biomes, currents,
-  sea ice, drying rivers and salt lakes; equator and belt width are adjustable.
+- **Tectonics** — inspect plates, edit boundaries and hot spots, and preview
+  changes before rebuilding a generated world.
+- **Climate** — choose a simplified or realistic model and one of three quality
+  levels. Explore winds, rainfall, currents, biomes and seasonal water flow.
+- **Cities** — preview a medieval settlement with districts, streets and buildings
+  before placing it on the map.
+- **Large worlds** — work on sections of a chunked project as you move the camera.
 - **Countries** — draw borders freehand or with a brush, snap them to the coast,
   neighbours share one border line; thickness, dash, colour, nodes.
 - **Map views** — one-click presets in the status bar: physical, political,
@@ -41,40 +48,47 @@ Windows builds are unsigned, so SmartScreen says "unknown publisher": choose
   the map file.
 - **Symbols, labels, layers** — 11 bundled OFL fonts plus your own files, label
   bones (rotation, scale, curved baseline), layers with visibility and locks.
-- **Editing** — undo, visibility panel, PNG export, `.wmap` project files that open
-  in older/newer versions, deterministic worlds by seed.
+- **Editing** — undo, visibility panel, PNG export, `.wmap` project files and
+  reproducible world generation by seed.
 - **Interface** — Russian and English, follows the system language; hotkeys are
   remappable in Settings.
 
 ## Screenshots
 
-Start screen — sheet, world type, and what to generate:
+Choose a world type, map size and seed, or start with a blank sheet.
 
-![Start screen](docs/screenshots/01-start.jpg)
+![World creation settings with a preview of continental clusters](docs/screenshots/start.png)
 
-Close-up — biomes, rivers widened by catchment, currents, equator:
+Compare warm and cold ocean currents with the biomes along each coast.
 
-![Coastline close-up](docs/screenshots/04-detail.jpg)
+![Annual ocean current atlas with flow arrows and polar ice](docs/screenshots/currents.png)
 
-Classic parchment palette without climate:
+Follow tributaries downstream to the coast.
 
-![Classic parchment map](docs/screenshots/03-classic.jpg)
+![Close-up of a branching river network and its outlet to the sea](docs/screenshots/rivers.png)
+
+Inspect a generated city down to individual houses and gardens.
+
+![Medieval city with winding streets, a central square and gardens](docs/screenshots/city.png)
 
 ## Run from source
 
-Needs Node.js 18+ and about 200 MB for the Electron runtime.
+Install Node.js 22.12 or later and npm. From the
+repository root, run the following commands on Windows or Linux.
 
 ```bash
-npm install
-npm start          # Windows: start.bat
-bash start.sh      # Linux and macOS
+npm ci
+npm start
 ```
+
+Run `npm run check` for the standard test suite. On Windows, `npm run dist:dir`
+creates an unpacked application in `dist/win-unpacked/`.
 
 ## Limits
 
-Alpha: maps are saved compatibly, but the UI and the generator still change.
-A sheet is limited to 48 Mpix (16384 px per side); 24 Mpix takes 24–30 s and
-about 380 MB of RAM. No macOS build, no auto-update, no code signing. The bundle
+Stilus is in alpha. Keep a backup before editing an older project.
+The 48 Mpix limit applies to single sheets. Chunked projects support a
+different set of tools. No macOS build, no auto-update, no code signing. The bundle
 ships 4 demo symbols — connect your own asset folders for more.
 
 ## Documentation
@@ -85,6 +99,8 @@ ships 4 demo symbols — connect your own asset folders for more.
 - [docs/PREFS.md](docs/PREFS.md) — settings, reset and transfer, interface mode and scale
 - [docs/GENERATOR.md](docs/GENERATOR.md) — world generator internals
 - [docs/CLIMATE.md](docs/CLIMATE.md) — climate model
+- [docs/CLIMATE-REFERENCE.md](docs/CLIMATE-REFERENCE.md) — climate validation
+- [PLAN-CITIES.md](PLAN-CITIES.md) — city generator, current limits and roadmap
 - [docs/PERF.md](docs/PERF.md) — performance measurements
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to report a bug and change the code
 

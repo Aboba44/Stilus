@@ -229,5 +229,8 @@
     }
     ctx.restore();
   }
-  (typeof window !== 'undefined' ? window : self).AF.CityWalls = { build, shift, openStreets, reserve, valid, draw };
+  const apiCityWalls = { build, shift, openStreets, reserve, valid, draw };
+  if (typeof window !== 'undefined') window.AF.CityWalls = apiCityWalls;
+  else if (typeof module !== 'undefined') module.exports = apiCityWalls;
+  else self.AF.CityWalls = apiCityWalls;
 })();

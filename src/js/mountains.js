@@ -18,11 +18,8 @@
    * островов и через проливы горы остаются отдельными цепями, а не летят по
    * морю.
    *
-   * Второй источник — **рельефные горы**: высокие гряды базового рельефа вне
-   * поясов (верхние 15 % суши по высоте). Без них пятно выше 900 м оставалось
-   * без единого значка: пояс — не единственное место, где на карте горы.
-   * У таких знаков `src:'relief'` и `chain:-1`, размер — от высоты, густота
-   * падает с высотой.
+   * Только подтверждённое поднятие в поясе даёт знак. На старых картах
+   * сохранённые треугольники с src:'relief' читаются как раньше.
    *
    * Рендер рисует только контур (три ребра), без заливки — так знак читается
    * как линия гор, а не как тёмное пятно. Геометрия в мировых px, поэтому
@@ -155,7 +152,7 @@
     const seed = (opts.seed | 0) || 1;
     const tectonicOn = opts.tectonics === 1 || opts.tectonics === true;
     const out = { version: 1, cell: 1, chains: 0, triangles: [], stats: null };
-    if (!tectonicOn && !opts.reliefOnly) return out; // старые карты остаются без гор
+    if (!tectonicOn) return out;
     const terrain = opts.terrain || (AF.Hydro && AF.Hydro.terrain
       ? AF.Hydro.terrain({
           mask: opts.mask,
@@ -195,7 +192,7 @@
       });
     }
     const belts = tectonic && Array.isArray(tectonic.belts) ? tectonic.belts : [];
-    if (!belts.length && !opts.reliefOnly) {
+    if (!belts.length) {
       out.stats = { chains: 0, triangles: 0, length: 0, belts: 0, buildMs: Math.round(now() - t0) };
       return out;
     }
@@ -282,7 +279,7 @@
           const gx = clamp(Math.floor(x / cell), 0, gw - 1);
           const gy = clamp(Math.floor(y / cell), 0, gh - 1);
           const gi = gy * gw + gx;
-          const ok = land[gi] && dist[gi] >= seaGap &&
+          const ok = land[gi] && uplift?.[gi] > 0 && dist[gi] >= seaGap &&
             x > margin && y > margin && x < w - margin && y < h - margin &&
             gx >= edgeGap && gy >= edgeGap && gx < gw - edgeGap && gy < gh - edgeGap &&
             !nearRiver(x, y);
@@ -321,122 +318,6 @@
       if (chain) chains.push(chain);
     }
 
-    // --- рельефные горы: высокие места вне поясов
-    // Пояса поднятия — не единственный источник гор: базовый рельеф тоже даёт
-    // хребты, и на карте они выглядят горами, но оставались без значка (пятно
-    // выше 900 м без единого треугольника). Берём верхние 15 % суши по высоте
-    // и ставим знак на сетке с шагом в полтора размера, не ближе `spacing` к
-    // поясным — там уже стоят их знаки.
-    let reliefCount = 0;
-    if (terrain && terrain.elev) {
-      const elev = terrain.elev;
-      const BINS = 256;
-      const hist = new Uint32Array(BINS);
-      let landN = 0;
-      for (let i = 0; i < elev.length; i++) {
-        if (!land[i]) continue;
-        landN++;
-        hist[Math.round(clamp(elev[i], 0, 1) * (BINS - 1))]++;
-      }
-      let thr = 0.7;
-      if (landN) {
-        let acc = 0;
-        for (let k = 0; k < BINS; k++) {
-          acc += hist[k];
-          if (acc >= landN * 0.85) { thr = k / (BINS - 1); break; }
-        }
-      }
-      const stepCells = Math.max(2, Math.round((spacing * 1.6) / cell));
-      const stepPx = stepCells * cell;
-      const minGap = spacing * 0.95;
-      const takenX = [];
-      const takenY = [];
-      for (const t of triangles) { takenX.push(t.x); takenY.push(t.y); }
-      for (let gy = 1; gy < gh - 1; gy += stepCells) {
-        for (let gx = 1; gx < gw - 1; gx += stepCells) {
-          const i = gy * gw + gx;
-          if (!land[i] || dist[i] < seaGap || elev[i] < thr) continue;
-          const t = clamp((elev[i] - thr) / Math.max(0.05, 1 - thr), 0, 1);
-          // Не ровная сетка: выше — гуще. На плато знаки реже, на гребнях —
-          // почти в каждом узле, иначе получается решётка, а не горы.
-          const keep = hash2(gx * 3 + 1, gy * 5 + 7, seed + 533);
-          if (keep > 0.35 + 0.65 * t) continue;
-          const jx = (hash2(gx, gy, seed + 733) - 0.5) * stepPx * 0.9;
-          const jy = (hash2(gx, gy, seed + 977) - 0.5) * stepPx * 0.9;
-          const x = +(gx * cell + cell * 0.5 + jx).toFixed(1);
-          const y = +(gy * cell + cell * 0.5 + jy).toFixed(1);
-          if (x < margin || y < margin || x > w - margin || y > h - margin) continue;
-          const placed = Math.floor(y / cell) * gw + Math.floor(x / cell);
-          if (!land[placed] || dist[placed] < seaGap) continue;
-          if (nearRiver(x, y)) continue;
-          let clash = false;
-          for (let k = 0; k < takenX.length; k++) {
-            if (Math.abs(takenX[k] - x) < minGap && Math.abs(takenY[k] - y) < minGap) {
-              clash = true;
-              break;
-            }
-          }
-          if (clash) continue;
-          const grow = 0.6 + 0.5 * t;
-          const jitter = hash2(gx * 7 + 3, gy * 13 + 5, seed + 811) - 0.5;
-          triangles.push({
-            x: +x.toFixed(1),
-            y: +y.toFixed(1),
-            w: +(triW * grow).toFixed(2),
-            h: +(triH * grow).toFixed(2),
-            rot: +(jitter * 0.12).toFixed(3),
-            chain: -1,
-            rank: +(0.2 + 0.6 * t).toFixed(3),
-            src: 'relief'
-          });
-          takenX.push(x);
-          takenY.push(y);
-          reliefCount++;
-
-          // Группа-пик: у крупного знака 1–2 поменьше у основания, сбоку.
-          // Одиночный треугольник читается как значок на карте, группа — как
-          // горный узел; спутники стоят почти на той же линии основания.
-          const peers = 1 + Math.round(hash2(gx, gy, seed + 1201));
-          const side0 = hash2(gx, gy, seed + 1223) < 0.5 ? -1 : 1;
-          for (let p = 1; p <= peers; p++) {
-            const side = p === 1 ? side0 : -side0;
-            const r1 = hash2(gx + p * 7, gy + p * 11, seed + 1409);
-            const sx = x + side * triW * grow * (0.7 + 0.22 * r1);
-            const sy = y + (hash2(gx + p * 3, gy + p * 5, seed + 1447) - 0.5) * triH * grow * 0.16;
-            if (sx < margin || sy < margin || sx > w - margin || sy > h - margin) continue;
-            if (nearRiver(sx, sy)) continue;
-            const sgx = clamp(Math.floor(sx / cell), 0, gw - 1);
-            const sgy = clamp(Math.floor(sy / cell), 0, gh - 1);
-            const si = sgy * gw + sgx;
-            // Спутник остаётся в горах: та же высотная ступень и не вода.
-            if (!land[si] || dist[si] < seaGap || elev[si] < thr) continue;
-            let clash2 = false;
-            for (let k = 0; k < takenX.length; k++) {
-              if (Math.abs(takenX[k] - sx) < triW * 0.5 && Math.abs(takenY[k] - sy) < triH * 0.35) {
-                clash2 = true;
-                break;
-              }
-            }
-            if (clash2) continue;
-            const small = 0.55 + 0.2 * hash2(sgx, sgy, seed + 1511);
-            triangles.push({
-              x: +sx.toFixed(1),
-              y: +sy.toFixed(1),
-              w: +(triW * grow * small).toFixed(2),
-              h: +(triH * grow * small).toFixed(2),
-              rot: +((jitter + (hash2(sgx, sgy, seed + 1601) - 0.5) * 0.4) * 0.12).toFixed(3),
-              chain: -1,
-              rank: +((0.2 + 0.6 * t) * 0.75).toFixed(3),
-              src: 'relief'
-            });
-            takenX.push(sx);
-            takenY.push(sy);
-            reliefCount++;
-          }
-        }
-      }
-    }
-
     // Важность цепи для LOD: длина + сила. На общем плане остаются крупные.
     let maxImportance = 1e-6;
     for (const c of chains) {
@@ -452,7 +333,7 @@
     out.stats = {
       chains: chains.length,
       triangles: triangles.length,
-      relief: reliefCount,
+      relief: 0,
       length: +chains.reduce((s, c) => s + c.length, 0).toFixed(0),
       belts: belts.length,
       buildMs: Math.round(now() - t0)

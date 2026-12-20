@@ -82,6 +82,8 @@
       this.hydro = null;
       this.mountains = null;
       this.countries = null;
+      // Одна запись в index.json на город, в том числе на стыке чанков.
+      this.cities = [];
       this.climate = null;
       // Видимость — вид, а не данные (как у MapDoc).
       this.visibility = Object.assign({}, this._colorDoc.visibility || {});
@@ -244,7 +246,7 @@
     }
 
     /** Снимок прямоугольника из чанков (level0), мировые координаты. */
-    #readRect(rect) {
+    readMaskRect(rect) {
       const rw = Math.max(0, rect.x1 - rect.x0);
       const rh = Math.max(0, rect.y1 - rect.y0);
       const out = new Uint8Array(rw * rh);
@@ -375,7 +377,7 @@
       if (r.x1 <= r.x0 || r.y1 <= r.y0) return;
       if (!st.rect) {
         st.rect = r;
-        st.before = this.#readRect(r);
+        st.before = this.readMaskRect(r);
         return;
       }
       const old = st.rect;
@@ -386,7 +388,7 @@
       const oh = old.y1 - old.y0;
       // Читаем текущее состояние нового прямоугольника и возвращаем на место
       // старый «до»: в старом прямоугольнике чанки уже изменены мазком.
-      const fresh = this.#readRect(nr);
+      const fresh = this.readMaskRect(nr);
       for (let y = 0; y < oh; y++) {
         fresh.set(st.before.subarray(y * ow, (y + 1) * ow), (y + old.y0 - nr.y0) * nw + (old.x0 - nr.x0));
       }
@@ -454,7 +456,7 @@
       const st = this._stroke;
       this._stroke = null;
       if (!st || !st.rect || !st.before) return null;
-      const after = this.#readRect(st.rect);
+      const after = this.readMaskRect(st.rect);
       return { rect: st.rect, before: st.before, after };
     }
 
@@ -621,7 +623,7 @@
       doc.colors = this.colors;
       doc.style = this.style;
       doc.textures = this.textures;
-      doc.hydro = this.hydro;
+      if (doc.hydro !== this.hydro) doc.setHydro(this.hydro);
       doc.mountains = this.mountains;
       doc.countries = this.countries;
       // Не просто присваиваем: setClimate собирает палитру биомов, снега,

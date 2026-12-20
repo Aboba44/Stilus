@@ -100,7 +100,7 @@ function findDeepLand(doc, fromY, toY, minCoast, minMask, size) {
   const out = { patch: PATCH };
   const world = await WorldGen.generate(
     {
-      w: W, h: H, seed: SEED, landShare: 0.3, worldType: 'clusters',
+      w: W, h: H, seed: SEED, landShare: 0.45, worldType: 'pangaea',
       clusters: 3, continents: 5, plates: 10, islands: 0.5, coast: 0.6, rivers: 0.4
     },
     () => {}
@@ -121,7 +121,8 @@ function findDeepLand(doc, fromY, toY, minCoast, minMask, size) {
     return;
   }
 
-  // рисуем землю в нижней половине: там почти наверняка океан.
+  // Нижнюю полосу очищаем, чтобы сравнить мазок именно с исходной сушей.
+  doc.mask.fill(0, (H - 200) * W);
   // три полосы внахлёст, чтобы середина набрала плотную маску
   const cy = H - 80;
   for (const dy of [-40, 0, 40]) {

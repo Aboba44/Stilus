@@ -3,7 +3,8 @@
 /**
  * Stilus — режим интерфейса и его масштаб.
  *
- * Два независимых значения:
+ * Независимые настройки:
+ *  - panelWidth: выбранная ширина в CSS-пикселях, без неё используется стандартная.
  *  - `mode`: `full` — все инструменты, `simple` — только рисование и подписи
  *    (высота, плиты, климат и горы спрятаны). Это видимость инструментов, а не
  *    формат данных: карта, слои и история не меняются, режим можно вернуть.
@@ -29,7 +30,9 @@
     const scale = Number.isFinite(raw)
       ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(raw / SCALE_STEP) * SCALE_STEP))
       : DEFAULTS.scale;
-    return { mode, scale };
+    const result = { mode, scale };
+    if (Number.isFinite(s.panelWidth) && s.panelWidth >= 220) result.panelWidth = Math.round(s.panelWidth);
+    return result;
   }
 
   AF.UiMode = {

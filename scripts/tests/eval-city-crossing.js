@@ -37,6 +37,7 @@
     }));
   }
   clickWorld(x, y);
+  await until(()=>st.citySite && !el('city-place').disabled,'Первый план у воды');
   const marketStreets = JSON.stringify(st.citySite.plan.blocks);
   assert(getComputedStyle(el('city-wall-field')).display === 'none', 'Материал стен показан у торгового города');
   change('city-character', 'fortified');
@@ -49,10 +50,12 @@
     'Большой укреплённый город не получил башню');
   change('city-size', '64');
   change('city-character', 'port');
+  await until(()=>st.citySite && !el('city-place').disabled,'Портовый квартал');
   const port = st.citySite?.plan;
   assert(port?.character === 'port' && port.objects.some(o => o.kind === 'boatShed') &&
     JSON.stringify(port.blocks) === marketStreets && !port.walls, 'Портовый характер или сохранение планировки');
   change('city-character', 'fortified');
+  await until(()=>st.citySite && !el('city-place').disabled,'План со стеной');
   const plan = st.citySite?.plan;
   function acrossRiver(ring) {
     const qx = st.citySite.x + (ring[0] / plan.extent - .5) * st.citySite.size;

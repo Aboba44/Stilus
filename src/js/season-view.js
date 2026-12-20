@@ -73,6 +73,11 @@
       else if (branch.speed<0.025) lines.push(t('Слабое течение'));
       else lines.push(t('Годовое течение')+' → '+bearing(branch.vector.x,branch.vector.y)+' · '+
         branch.speed.toFixed(2)+' '+t('отн. ед.'));
+      const current = AF.OceanAtlas.monthlyCurrent(doc, x, y, m);
+      if (current && field.kind[i] && field.kind[i] !== AF.OceanFlow.LAKE) {
+        lines.push(t('Течение')+' · '+t(months[m])+' → '+bearing(current.vector.x, current.vector.y)+
+          ' · '+current.speed.toFixed(2)+' '+t('отн. ед.'));
+      }
       if (cl.land[i] || !cl.sst) lines.push(t('Нет рассчитанной температуры воды.'));
       else {
         const period=cl.seasons?.surface ? m : -1;
@@ -81,20 +86,46 @@
         const norm=cl.ocean ? AF.Climate.surfaceTemperature(cl,i,period,true) : AF.Climate.seaTempAt(lat,cl.version>=2 ? cl.heat : 0);
         lines.push(t('Температура воды')+' · '+t(period<0 ? 'За год' : months[period])+' · '+water.toFixed(1)+' °C',
           t('Отклонение от широтной нормы')+' '+signed(water-norm)+' °C');
+        const cooling = AF.Climate.upwellingAt(cl, i, period);
+        if (cooling >= 0.05) lines.push(t('Подъём холодной воды')+' · −'+cooling.toFixed(1)+' °C',
+          t('Охлаждение до переноса течениями.'));
       }
     } else {
       branch=branchField=null;
       if (!cl.land[i]) return lines.concat(t('Для этой суши нужен пересчёт климата.')).join('\n');
       const annual=!cl.seasons?.wind || m<0, wind=AF.Climate.windAt(cl,i,annual ? -1 : m);
-      const effect=AF.Climate.coastalEffect(cl,i);
-      lines.push(t('Ветер')+' · '+t(annual ? 'За год' : months[m])+' → '+bearing(wind.x,wind.y),
-        t('Вклад моря в среднегодовую температуру')+' '+signed(effect.delta)+' °C');
-      if (effect.source>=0) lines.push(t('Источник годовой морской поправки')+' ('+
+      const period = cl.air?.thermal ? m : -1;
+      const effect=AF.Climate.coastalEffect(cl,i,period);
+      lines.push(t('Температура')+' · '+t(m<0 ? 'За год' : months[m])+' · '+value(cl,i,'temp',m).toFixed(1)+' °C');
+      lines.push(t('Ветер')+' · '+t(annual ? 'За год' : months[m])+' → '+bearing(wind.x,wind.y));
+      lines.push((cl.air ? t('Вклад моря')+' · '+t(period < 0 ? 'За год' : months[period])+' · ' :
+        t('Вклад моря в среднегодовую температуру')+' ')+signed(effect.delta)+' °C');
+      if (effect.source>=0) lines.push(t(cl.air ? 'Основной источник за год' : 'Источник годовой морской поправки')+' ('+
         Math.min(doc.w-1,Math.floor((effect.source%cl.gw+0.5)*cl.cell))+', '+
         Math.min(doc.h-1,Math.floor((Math.floor(effect.source/cl.gw)+0.5)*cl.cell))+')');
       lines.push(t('Осадки')+' · '+t(m<0 ? 'За год' : months[m])+' · '+value(cl,i,'precip',m).toFixed(1)+' '+t(m<0 ? 'мм/год' : 'мм/мес'));
-      if (cl.seasons?.soil) lines.push(soilSummary(cl, i, m));
-      if (cl.seasons?.snow) lines.push(snowSummary(cl,i,m));
+      if (cl.seasons?.soil) lines.push(soilSummary(cl, i, m).replace(' · ', '\n'));
+      if (cl.seasons?.snow) lines.push(snowSummary(cl,i,m).replace(' · ', '\n'));
+      if (cl.settings) {
+        const manual = doc.paintedBiomeAt(x, y), match = doc.generatedBiomes?.[i];
+        const title = id => doc.customBiomes.get(id)?.name ?? t(cl.biomeLabels[id]);
+        if (manual !== undefined) lines.push(t('Биом кистью')+' · '+title(manual));
+        else if (match) lines.push(t('Авторский биом')+' · '+title(match));
+        else {
+          const local = doc.atlasBiomeAt(x, y);
+          if (local !== doc.atlasBiomeAt(x, y, false)) lines.push(t('У воды')+' · '+title(local));
+        }
+        lines.push(t('По климату')+' · '+title(cl.biome[i])+' · '+t('Высота')+' '+Math.round(cl.alt[i])+' '+t('м'));
+        const c = AF.Climate.biomeConditions(cl, i);
+        if (c) {
+          const drainage = c.capacity < AF.Climate.SOIL_CAPACITY ? t('Быстрый отток') :
+            c.capacity > AF.Climate.SOIL_CAPACITY ? t('Накопление воды') : t('Обычный дренаж');
+          lines.push(t('Холодный и тёплый месяцы')+' · '+c.cold.toFixed(1)+'…'+c.warm.toFixed(1)+' °C',
+            t('Месяцев для роста')+' '+c.growing,
+            t('Со снегом')+' '+c.snowMonths+' · '+t('с засухой')+' '+c.dryMonths,
+            drainage+' · '+t('Ёмкость почвы')+' '+c.capacity+' '+t('мм'));
+        } else if (cl.seasons?.soil) lines.push(t('Месяцев с засухой')+' '+cl.seasons.soil.dryMonths[i]);
+      }
     }
     if (cl.seasons?.snow) {
       const hit = riverAt?.(x,y);

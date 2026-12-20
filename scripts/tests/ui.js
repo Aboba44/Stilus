@@ -47,6 +47,10 @@ eq(U.normalize({ scale: 500 }).scale, 150, 'выше 150 — 150');
 eq(U.normalize({ scale: 'x' }).scale, 100, 'мусор — 100');
 eq(U.normalize({ mode: 'simple', scale: 125 }).scale, 125, '125 остаётся');
 
+eq(U.normalize({ panelWidth: 324 }).panelWidth, 324, 'выбранная ширина');
+eq(U.normalize({ panelWidth: 180 }).panelWidth, undefined, 'слишком узкая панель');
+eq(U.normalize({ panelWidth: Infinity }).panelWidth, undefined, 'неверная ширина');
+
 if (fails.length) {
   console.error('ПРОВАЛЫ:');
   for (const f of fails) console.error('  ✗ ' + f);

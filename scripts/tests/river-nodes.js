@@ -75,6 +75,8 @@ const junctionOf = (hydro) => hydro.rivers.find((r) => r.mouth && r.mouth.type =
     }
     for (const [id, n] of byNode) if (n < 1) fail(`${type}: узел ${id} ничей`);
     if (type !== 'clusters') continue;
+    // Сравниваем исходные узлы до отрыва устья и сдвига ствола.
+    const initialNodes = JSON.stringify(hydro.nodes);
 
     // --- Авторемонт: оторванное устье.
     const r = junctionOf(hydro);
@@ -121,12 +123,8 @@ const junctionOf = (hydro) => hydro.rivers.find((r) => r.mouth && r.mouth.type =
 
     // --- Детерминизм.
     const again = await build('clusters');
-    const a = JSON.stringify(hydro.nodes.slice(0, 20));
-    const b = JSON.stringify(again.nodes.slice(0, 20));
-    if (again.nodes.length !== 126 && again.nodes.length !== hydro.nodes.length) {
-      out.nodesAgain = again.nodes.length;
-    }
-    if (a !== b) fail('узлы не детерминированы');
+    out.nodesAgain = again.nodes.length;
+    if (initialNodes !== JSON.stringify(again.nodes)) fail('узлы не детерминированы');
   }
 
   // --- Старая карта: узлов нет, связи восстанавливаются из геометрии.

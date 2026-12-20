@@ -24,7 +24,9 @@
     };
   };
 
-  document.querySelector('#start-sizes [data-step="xs"]').click();
+  const sizeSelector = '#start-sizes [data-step="xs"]';
+  for (let i = 0; i < 600 && !document.querySelector(sizeSelector); i++) await wait(100);
+  document.querySelector(sizeSelector).click();
   document.getElementById('start-create').click();
   for (let i = 0; i < 1200 && (!window.__stilus.hasMap || window.__stilus.generating || !document.getElementById('start-screen').hidden); i++) await wait(50);
   await wait(80);
@@ -44,7 +46,7 @@
   } else {
     eq(toggle.previousElementSibling?.id, 'project-menu', 'кнопка сразу после Проекта');
     eq(toggle.parentElement?.id, 'topbar', 'кнопка в верхней панели');
-    eq(out.drawer.top, rect(document.getElementById('topbar')).bottom, 'панель вплотную к шапке');
+    eq(out.drawer.top, rect(document.getElementById('view')).top + 8, 'отступ от края холста');
     eq(getComputedStyle(drawer).flexDirection, 'row', 'горизонтальное направление');
     const tools = [...drawer.children].map(rect);
     eq(new Set(tools.map(r => r.top)).size, 1, 'инструменты в один ряд');
@@ -93,23 +95,51 @@
   eq(getComputedStyle(drawer).visibility, 'hidden', 'панель скрыта');
   toggle.click();
   await wait(400);
-  const systems = document.getElementById('systems-toggle');
-  const systemsDrawer = document.getElementById('systems-drawer');
-  systems.click();
-  await wait(400);
-  eq(drawer.inert, true, 'панель карты закрыта');
-  eq(systemsDrawer.inert, false, 'панель систем открыта');
-  eq([...systemsDrawer.children].map(b => b.querySelector(':scope > .tool')?.id || b.id).join(','), 'land-tool,water-tool', 'состав систем');
-  for (const id of ['land-tool', 'water-tool']) {
-    const button = document.getElementById(id);
+  const land = document.getElementById('land-tool');
+  const water = document.getElementById('water-tool');
+  const waterDrawer = document.getElementById('water-flyout');
+  eq(toggle.nextElementSibling, land, 'Суша после Инструментов');
+  eq(land.nextElementSibling, water, 'Вода после Суши');
+  eq(water.nextElementSibling.id, 'tectonics-toggle', 'Тектоника после Воды');
+  for (const button of [land, water]) {
+    const menu = document.getElementById(button.getAttribute('aria-controls'));
     button.click();
-    eq(button.getAttribute('aria-expanded'), 'true', id + ' раскрывается');
-    button.click();
+    await wait(400);
+    eq(drawer.inert, true, 'панель карты закрыта');
+    eq(menu.inert, false, button.id + ' раскрывается');
+    eq(document.querySelectorAll('.tools-drawer.open').length, 1, 'открыта одна панель');
+    const items = [...menu.children];
+    eq(items.length, button === land ? 3 : 5, 'состав ' + button.id);
+    eq(new Set(items.map(item => rect(item).top)).size, 1, 'один ряд');
+    for (const item of items) {
+      const box = rect(item);
+      if (box.left < 0 || box.right > innerWidth || item.scrollWidth > item.clientWidth + 1) fail(item.title);
+      if (rect(item.querySelector('svg')).bottom > rect(item.querySelector('span')).top) fail('значок ' + item.title);
+    }
   }
+  for (const button of [land, water]) {
+    const menu = document.getElementById(button.getAttribute('aria-controls'));
+    for (const item of menu.children) {
+      if (menu.inert) button.click();
+      item.click();
+      eq(window.__stilus.tool, item.dataset.tool || 'height', item.title);
+      eq(menu.inert, true, 'панель закрыта после выбора');
+    }
+  }
+  land.click();
   document.getElementById('climate-toggle').click();
   document.getElementById('biome-tool').click();
   eq(window.__stilus.climatePanel && window.__stilus.biomePanel, true, 'открытие редактора биомов');
   eq(document.getElementById('biome-block').hidden, false, 'панель биомов видна');
+  for (const mode of ['restore', 'paint']) {
+    document.getElementById('view').dispatchEvent(new PointerEvent('pointerdown', {
+      button: 2, buttons: 2, bubbles: true, clientX: 400, clientY: 300
+    }));
+    const menu = document.getElementById('brush-menu');
+    eq(menu.open, true, 'меню биомов');
+    menu.querySelectorAll('.brush-menu-actions button')[mode === 'restore' ? 1 : 0].click();
+    eq(document.getElementById('biome-mode').value, mode, 'режим биомов');
+  }
   eq(document.getElementById('climate-block').hidden, true, 'панель климата скрыта');
   const doc = window.__stilus.doc;
   const lock = document.getElementById('biome-lock');
@@ -121,8 +151,12 @@
   document.getElementById('climate-toggle').click();
   document.getElementById('climate-tool').click();
   const heat = document.getElementById('climate-heat');
-  const recalc = () => { heat.value = heat.value === '0' ? '1' : '0'; heat.dispatchEvent(new Event('change', {bubbles:true})); };
-  recalc();
+  const recalc = async () => {
+    heat.value = heat.value === '0' ? '1' : '0';
+    heat.dispatchEvent(new Event('change', {bubbles:true}));
+    for (let n = 0; n < 600 && document.getElementById('busy').classList.contains('show'); n++) await wait(50);
+  };
+  await recalc();
   eq(doc.biomePaint.get(1), 1, 'защищён встроенный биом');
   eq(doc.biomePaint.get(2), customId, 'защищён авторский биом');
   document.getElementById('climate-toggle').click();
@@ -131,7 +165,7 @@
   eq(lock.getAttribute('aria-pressed'), 'false', 'замок открыт');
   document.getElementById('climate-toggle').click();
   document.getElementById('climate-tool').click();
-  recalc();
+  await recalc();
   eq(doc.biomePaint.size, 0, 'ручные биомы сброшены');
   eq(doc.customBiomes.has(customId), true, 'авторский биом сохранён');
   document.querySelector('[data-action="undo"]').click();
@@ -147,16 +181,16 @@
   eq(document.getElementById('biome-block').hidden, true, 'панель биомов скрыта');
   eq(document.getElementById('climate-block').hidden, false, 'панель климата видна');
   document.getElementById('climate-close').click();
-  systems.click();
+  water.click();
   document.getElementById('tectonics-toggle').click();
-  eq(systemsDrawer.inert, true, 'тектоника закрывает системы');
+  eq(waterDrawer.inert, true, 'тектоника закрывает воду');
   eq(document.getElementById('tectonics-drawer').inert, false, 'открывается меню тектоники');
   document.getElementById('tectonics-tool').click();
   eq(window.__stilus.tectonicsOverview, true, 'открытие обзора тектоники');
   document.getElementById('tectonics-overview-close').click();
   toggle.click();
   await wait(400);
-  eq(systemsDrawer.inert, true, 'панель систем закрыта');
+  eq(waterDrawer.inert, true, 'панель воды закрыта');
   eq(drawer.inert, false, 'возврат к карте');
   out.ok = out.fails.length === 0;
   return out;

@@ -21,6 +21,7 @@
  * Готово, когда diff = 0 во всех честных случаях.
  *
  * node scripts/tests/seam-chunks.js
+ * node scripts/tests/seam-chunks.js --realistic
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,11 +33,13 @@ global.window = {};
 global.document = {
   createElement: () => ({ width: 0, height: 0, getContext: () => null })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'hydro.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js',
+  'climate-transport.js', 'climate.js', 'ocean-flow.js', 'hydro.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 
-const { MapDoc, PRESETS, WorldGen, Hydro } = global.window.AF;
+const { MapDoc, PRESETS, WorldGen, Hydro, Climate, Tectonics } = global.window.AF;
+const preset = process.argv.includes('--realistic') ? 'realistic' : 'simple';
 
 const W = 1600;
 const H = 1000;
@@ -91,6 +94,7 @@ function makeChunk(source, box, halo, style, useTextures) {
   // мир и оформление — общие для карты, а не для чанка
   doc.world = source.world;
   if (source.hydro) doc.setHydro(source.hydro);
+  if (source.climate) doc.setClimate(source.climate);
   doc.setStyle(style);
   if (useTextures) doc.setTextures({ land: TEXTURE, water: TEXTURE });
 
@@ -175,10 +179,13 @@ function stitch(a, b, rect, axis, seam, stride) {
   // пересекает шов, и он обязан рендериться одинаково.
   const hydro = Hydro.build({
     mask: base.mask, w: W, h: H, seed: SEED, rivers: 0.45, carveLakes: true,
-    climate: { equator: 0.5, heat: 0, wet: 1, v: 2 }
+    world, widthKm: 40000, tectonics: 1, plates: world.plates, hotspots: world.hotspots,
+    crust: world.params.crust, tectonicVersion: Tectonics.VERSION,
+    climate: { equator: 0.5, heat: 0, wet: 1, v: Climate.VERSION, seasonVersion: Climate.SEASON_VERSION,
+      preset, quality: 'standard', tilt: 23.5 }
   });
   if (hydro.carvedMask) base.mask = hydro.carvedMask;
-  // Климат v2 тоже должен давать шов = 0: поля считаются по мировым координатам.
+  // У монолита и участков общее поле в мировых координатах.
   base.setClimate(hydro.climate);
   // Болото через шов: сгенерированные болота могут не попасть ровно на стык,
   // поэтому добавляем явный полигон поперёк обеих границ. Он лежит на
@@ -201,6 +208,7 @@ function stitch(a, b, rect, axis, seam, stride) {
   base.setHydro(hydro);
 
   const out = {
+    preset, climateVersion: base.climate?.version,
     seamX: SEAM_X,
     seamY: SEAM_Y,
     halo: HALO,
@@ -214,6 +222,8 @@ function stitch(a, b, rect, axis, seam, stride) {
   if (painted < 5000) out.fails.push(`мазок почти не изменил маску: ${painted} px`);
   if (!hydro.rivers.length) out.fails.push('гидросеть не построилась — шов рек не проверяется');
   if (!hydro.marshes.length) out.fails.push('болота не сгенерировались — шов болот не проверяется');
+  if (base.climate?.settings?.preset !== preset || !base.climate?.ocean) out.fails.push('нет климатической сетки');
+  if (preset === 'realistic' && !base.climate?.ocean?.depth) out.fails.push('нет данных о глубине');
 
   // Контроль: болото обязано реально менять картинку, иначе diff = 0 на шве
   // ничего не доказывает.
@@ -234,6 +244,12 @@ function stitch(a, b, rect, axis, seam, stride) {
     const md = diffImages(a, b);
     out.marshPixels = md.pixels;
     if (md.pixels < 300) out.fails.push(`болото не рисуется: изменилось ${md.pixels} px`);
+    const bare = img(rw, rh);
+    base.setClimate(null);
+    base.renderInto(bare, rw, rh, rx, ry, 1);
+    base.setClimate(hydro.climate);
+    out.climatePixels = diffImages(a, bare).pixels;
+    if (!out.climatePixels) out.fails.push('отключение климата не изменило полосу стыка');
   }
 
   const axes = [
@@ -268,8 +284,10 @@ function stitch(a, b, rect, axis, seam, stride) {
 
         // полоса не должна быть однородной: океан без суши и без мазка ничего не проверяет
         if (stride === 1 && variant.name === 'обычный') {
-          const landShare = countLand(ref);
+          const landShare = countLand(base.mask, rect);
+          out.landShare = landShare;
           if (landShare < 0.05) out.fails.push(`шов ${ax.axis}: в полосе почти нет суши (${(landShare * 100).toFixed(1)}%)`);
+          if (landShare > 0.95) out.fails.push(`шов ${ax.axis}: в полосе почти нет воды`);
         }
       }
     }
@@ -314,12 +332,12 @@ function stitch(a, b, rect, axis, seam, stride) {
   process.exit(out.ok ? 0 : 1);
 })();
 
-function countLand(im) {
+// У тёмного леса и воды бывает одинаковая яркость. Берём реальные
+// пиксели маски в проверяемой полосе при шаге 1.
+function countLand(mask, { wx0, wy0, outW, outH }) {
   let land = 0;
-  for (let i = 0; i < im.data.length; i += 4) {
-    // суша светлее воды: сравниваем с серединой по яркости
-    const y = im.data[i] * 0.3 + im.data[i + 1] * 0.59 + im.data[i + 2] * 0.11;
-    if (y > 150) land++;
+  for (let y = wy0; y < wy0 + outH; y++) {
+    for (let x = wx0; x < wx0 + outW; x++) if (mask[y * W + x] >= 128) land++;
   }
-  return land / (im.data.length / 4);
+  return land / (outW * outH);
 }

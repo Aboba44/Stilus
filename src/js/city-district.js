@@ -35,6 +35,29 @@
     }
     return true;
   }
+  // При застройке проверяем только соседние владения. Размер ячейки
+  // ограничивает число записей и для произвольного масштаба ручной карты.
+  function occupancy(extent,used,overlaps) {
+    const size=Math.max(14,extent/128), buckets=new Map();
+    function visit(box,add) {
+      const tx=Math.floor(box.right/size), ty=Math.floor(box.bottom/size);
+      for (let j=Math.floor(box.top/size);j<=ty;j++)
+        for (let i=Math.floor(box.left/size);i<=tx;i++) {
+          const key=j*130+i, group=buckets.get(key);
+          if (add) {
+            if (group) group.push(box);
+            else buckets.set(key,[box]);
+          } else if (group) for (const other of group) if (overlaps(box,other)) return true;
+        }
+      return false;
+    }
+    for (const other of used) visit(other,true);
+    return box=>{
+      if (visit(box,false)) return false;
+      visit(box,true);
+      return true;
+    };
+  }
   function fill(plan,site,area,seed,density,rebuild,overlaps,shape) {
     const rows=records(plan);
     const kept=rows.filter(r=>!rebuild || r.locked || !containsLot(area,r.house) || (r.yard && !containsLot(area,r.yard)));
@@ -46,20 +69,20 @@
     window.AF.CityWalls.reserve(cells,plan.walls,step);
     const geometry=api().geometry(cells);
     if(step!==2) geometry.blocks=geometry.blocks.map(r=>r.map(v=>v*step/2));
-    const lots=api().streetLots(geometry,grid,seed);
+    const lots=api().streetLots({...geometry,town:plan.town,hall:plan.hall},grid,seed);
     const used=[...kept.flatMap(r=>[r.house,r.yard]),...(plan.objects||[]).map(o=>o.ring),
       ...(plan.hall||[]),plan.bridge?.ring,...(plan.reservedLots||[])].filter(Boolean).map(shape);
-    const added=[];
+    const added=[],reserve=occupancy(plan.extent,used,overlaps);
     let random=seed>>>0;
     for(const lot of lots) {
       random=(Math.imul(random,1664525)+1013904223)>>>0;
       if(random/4294967296>=density/100 || !containsLot(area,lot.house) || !containsLot(area,lot.yard))continue;
       const parcel=shape(lot.house.slice(0,4).concat(lot.yard.slice(4)));
-      if(used.some(other=>overlaps(parcel,other)))continue;
-      added.push(lot);used.push(parcel);
+      if(reserve(parcel))added.push(lot);
     }
+    const keptSet=new Set(kept);
     return {plan:added.length || kept.length!==rows.length ? housing(plan,[...added,...kept]) : plan,
-      added:added.map(r=>r.house), removed:rows.filter(r=>!kept.includes(r)).map(r=>r.house)};
+      added:added.map(r=>r.house), removed:rows.filter(r=>!keptSet.has(r)).map(r=>r.house)};
   }
-  window.AF.CityDistrict={rectangle,centre,records,housing,hit,fill};
+  window.AF.CityDistrict={rectangle,centre,records,housing,hit,fill,occupancy};
 })();

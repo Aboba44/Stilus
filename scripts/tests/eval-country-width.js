@@ -41,8 +41,8 @@
     eq(row.workspace, row.inner, `${width}: workspace шире окна`);
     if (row.side) eq(row.side.right <= row.inner + 1, true, `${width}: панель за окном`);
     if (row.drawer) {
-      const gap = row.drawer.right - row.side.left;
-      eq(gap >= 0 && gap <= 2, true, `${width}: щель ящика ${gap} px`);
+      const gap = row.side.left - row.drawer.right;
+      eq(gap >= 8, true, `${width}: отступ от боковой панели ${gap} px`);
     }
     if (row.hint) eq(row.hint.scroll >= row.hint.client, true, `${width}: подсказка не обрезается`);
     out.rows.push(row);

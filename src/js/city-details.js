@@ -186,18 +186,25 @@
     return ['trade', 'fortified', 'craft'][(seed >>> 0) % 3];
   }
 
-  function placeObjects(objects, lots, start, form, site, seed, character, bankSquare) {
+  function placeObjects(objects, lots, start, form, site, seed, character, bankSquare, wards, landmarks) {
     const { n, land } = site;
     const reserved = new Set(), mid = n - 1;
     const byKind = kind => objects.find(obj => obj.kind === kind);
     const port = byKind('pier');
-    function place(kind, target, radius, preferLarge = false, waterfront = false) {
-      if (byKind(kind)) return;
+    const candidates=[];
+    for (let i=start;i<lots.length;i++) {
+      const r=outline(lots[i]), [x,y]=centre(r);
+      const width=Math.hypot(r[2]-r[0],r[3]-r[1]);
+      candidates.push({i,x,y,width,district:wards?.kindAt(x/2,y/2)});
+    }
+    function place(kind, target, radius, preferLarge = false, waterfront = false, district) {
+      if (!district && byKind(kind)) return;
       let best = -1, min = Infinity;
-      for (let i = start; i < lots.length; i++) {
+      for (const lot of candidates) {
+        const {i,x,y,width}=lot;
+        if (district && (lot.district!==district || Math.abs(x-target[0])>radius ||
+            Math.abs(y-target[1])>radius)) continue;
         if (reserved.has(i)) continue;
-        const r = outline(lots[i]), [x, y] = centre(r);
-        const width = Math.hypot(r[2] - r[0], r[3] - r[1]);
         const d = Math.hypot(x - target[0], y - target[1]);
         if (d > radius || width < (preferLarge ? 7 : 4)) continue;
         if (waterfront) {
@@ -257,6 +264,20 @@
     place('garden', outer, mid * .68, true);
     if (form === 'road' || n > 101) place('smithy', byKind('stable') ? centre(byKind('stable').ring) : outer, 70);
     if (bankSquare) place(form === 'road' ? 'exchange' : 'inn', bankSquare, 33, true, true);
+    // У площадей и слобод большой столицы есть собственные места притяжения.
+    // Берём только свободный участок этого района с уже проверенным выходом.
+    if (wards && n>=401) for (const p of wards.centres) {
+      const x=2*p.x,y=2*p.y;
+      const options=landmarks[p.kind];
+      if (!options || Math.hypot(x-mid,y-mid)<135) continue;
+      const pick=(seed ^ Math.imul(p.x,73856093) ^ Math.imul(p.y,19349663))>>>0;
+      const kind=options[pick%options.length];
+      const near=objects.some(o=>{
+        const [a,b]=centre(o.ring);
+        return Math.hypot(a-x,b-y)<(o.kind===kind?105:36);
+      });
+      if (!near) place(kind,[x,y],54,kind!=='well',false,p.kind);
+    }
     return reserved;
   }
 
@@ -388,5 +409,8 @@
     for (const obj of plan.objects || []) symbol(ctx, obj);
     if (plan.bridge) symbol(ctx, plan.bridge);
   }
-  (typeof window !== 'undefined' ? window : self).AF.CityDetails = { names, crossing, pier, cityCharacter, placeObjects, valid, hitWaterwork, draw };
+  const apiCityDetails = { names, crossing, pier, cityCharacter, placeObjects, valid, hitWaterwork, draw };
+  if (typeof window !== 'undefined') window.AF.CityDetails = apiCityDetails;
+  else if (typeof module !== 'undefined') module.exports = apiCityDetails;
+  else self.AF.CityDetails = apiCityDetails;
 })();

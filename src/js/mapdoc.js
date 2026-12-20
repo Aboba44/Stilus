@@ -414,6 +414,7 @@
     /** Климат из гидросети: поля на грубой сетке (см. `climate.js`). */
     setClimate(climate) {
       if (climate !== this.climate) this._biomeAtlas = null;
+      this.invalidateBanks();
       this.climate = climate || null;
       this._climColors = null;
       this._heightRamp = null;
@@ -526,6 +527,7 @@
      * побитово одинаковый результат.
      */
     refreshHeights(rect) {
+      this.invalidateBanks();
       const cl = this.climate;
       const ec = this.hydro && this.hydro.elevCoarse;
       const F = window.AF && window.AF.Climate;
@@ -545,6 +547,7 @@
         };
         if (altRect.x1 >= altRect.x0 && altRect.y1 >= altRect.y0) {
           F.altitudesFromRect({
+            version: cl.version,
             land: cl.land,
             elev: ec.data,
             max: ec.max,
@@ -574,6 +577,7 @@
       }
 
       cl.alt = F.altitudesFrom({
+        version: cl.version,
         land: cl.land,
         elev: ec.data,
         max: ec.max,
@@ -826,7 +830,7 @@
       if (!cl || !cl.alt || !cl.land) return null;
       if (this._heightRamp && this._heightRamp.cl === cl) return this._heightRamp.data;
       const F = window.AF && window.AF.Climate;
-      const max = (F && F.MAX_ALT) || 3200;
+      const max = cl.version >= 5 ? F.HIGH_ALT : (F && F.MAX_ALT) || 3200;
       const BINS = 256;
       const ramp = this.heightRampColors();
       const binOf = (a) => {
@@ -997,7 +1001,7 @@
         let tr = t[0];
         let tg = t[1];
         let tb = t[2];
-        if (F && F.classify) {
+        if (F && F.classify && !(cl.version >= 6)) {
           const T = cl.temp[i];
           const P = cl.precip[i];
           const A = cl.alt ? cl.alt[i] : 0;
@@ -1095,7 +1099,11 @@
       return null;
     }
 
-    atlasBiomeAt(x, y) {
+    invalidateBanks() {
+      this._banks = null;
+    }
+
+    atlasBiomeAt(x, y, includeBanks = true) {
       const manual = this.paintedBiomeAt(x, y);
       if (manual !== undefined) return manual;
       const cl = this.climate;
@@ -1112,16 +1120,31 @@
       const c = a + (iy + 1 < cl.gh ? cl.gw : 0), d = c + b - a;
       const { winners, weights } = atlas;
       const first = winners[a];
-      if (first === winners[b] && first === winners[c] && first === winners[d]) {
-        return first === 255 ? -1 : first;
-      }
       const tx = u - ix, ty = v - iy, count = BIOME_TINTS.length;
-      let best = 0, winner = -1;
-      for (let id = 0; id < count; id++) {
-        const top = weights[a * count + id] * (1 - tx) + weights[b * count + id] * tx;
-        const bottom = weights[c * count + id] * (1 - tx) + weights[d * count + id] * tx;
-        const score = top * (1 - ty) + bottom * ty;
-        if (score > best) { best = score; winner = id; }
+      let winner = first === 255 ? -1 : first;
+      if (first !== winners[b] || first !== winners[c] || first !== winners[d]) {
+        let best = 0;
+        winner = -1;
+        for (let id = 0; id < count; id++) {
+          const top = weights[a * count + id] * (1 - tx) + weights[b * count + id] * tx;
+          const bottom = weights[c * count + id] * (1 - tx) + weights[d * count + id] * tx;
+          const score = top * (1 - ty) + bottom * ty;
+          if (score > best) { best = score; winner = id; }
+        }
+      }
+      // Узкая пойма не должна исчезать при сглаживании региональных биомов.
+      // Ручные и авторские биомы уже выбраны выше.
+      if (includeBanks && cl.version >= 5 && this.hydro) {
+        const { BIOME, bankMoisture } = window.AF.Climate;
+        if (winner === BIOME.DESERT || winner === BIOME.SEMI_DESERT || winner === BIOME.COLD_DESERT) {
+          const wet = this._banks ??= bankMoisture(cl, this.hydro);
+          const amount = (wet[a] * (1 - tx) + wet[b] * tx) * (1 - ty) +
+            (wet[c] * (1 - tx) + wet[d] * tx) * ty;
+          if (amount >= 70) {
+            if (winner === BIOME.COLD_DESERT) return BIOME.COLD_STEPPE;
+            return amount >= 142 ? BIOME.WOODLAND : BIOME.STEPPE;
+          }
+        }
       }
       return winner;
     }
@@ -1444,6 +1467,7 @@
 
     setHydro(hydro) {
       this.hydro = hydro || null;
+      this.invalidateBanks();
       // Маска солёных озёр — производная от гидросети, пересобирается лениво.
       this._saltMask = undefined;
     }
@@ -1469,8 +1493,7 @@
     }
 
     clearHydro() {
-      this.hydro = null;
-      this._saltMask = undefined;
+      this.setHydro(null);
     }
 
     /**

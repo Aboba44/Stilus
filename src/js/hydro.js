@@ -214,7 +214,7 @@
    * После нормировки рифты понижают сушу, а пояса прибавляют поднятие.
    * Сток и врезание русел рассчитываются уже на полученном рельефе.
    */
-  function buildElevation(land, gw, gh, cell, seed, tectonics) {
+  function buildElevation(land, gw, gh, cell, seed, tectonics, physical = false) {
     const dist = distanceToSea(land, gw, gh);
     const radius = Math.max(3, Math.round(Math.min(gw, gh) / 8));
     const smooth = boxBlur(dist, gw, gh, radius);
@@ -249,6 +249,21 @@
       }
     }
     for (let i = 0; i < e.length; i++) if (e[i] > 0) e[i] /= emax;
+    if (physical) {
+      // Нормированный уклон нужен для водосбора. Единица в его верхней
+      // точке не означает гору. Обычная суша даёт до 600 м, остальное
+      // высотное различие возникает только из поля тектонических поднятий.
+      // Обратная шкала Climate.altitudeOf сохраняет формат кисти и .wmap.
+      const { uplift, riftDepth, forelandDepth, transformDepth } = tectonics || {};
+      for (let i = 0; i < e.length; i++) {
+        if (!land[i]) continue;
+        const depth = Math.max(riftDepth?.[i] || 0, forelandDepth?.[i] || 0, transformDepth?.[i] || 0);
+        const plain = Math.max(0, e[i] - depth);
+        const metres = 600 * plain * plain + 20000 * (uplift?.[i] || 0);
+        e[i] = elevationFromMetres(metres);
+      }
+      return { elev: e, dist };
+    }
     // Тектоника — после нормировки и только на суше. Ноль в поле не меняет
     // результат: e + 0 === e, поэтому tectonics=0 остаётся побитово старым.
     if (tectonics) {
@@ -263,6 +278,15 @@
       }
     }
     return { elev: e, dist };
+  }
+
+  function elevationFromMetres(metres) {
+    return 0.22 + 0.78 * Math.cbrt(Math.min(9000, metres) / 3200);
+  }
+
+  function physicalRelief(opts) {
+    const version = opts.climate?.v ?? opts.runoffClimate?.version ?? opts.world?.params?.climate?.v;
+    return version >= 6 || opts.world?.params?.reliefVersion === 2;
   }
 
   /**
@@ -692,7 +716,7 @@
    * притоки в озёра, второй — уже с полным водосбором озера, вылитым в точку
    * перелива. Так река ниже озера не теряет воду, которую собрала выше.
    */
-  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell, weight, transit, climate) {
+  function flowNetwork(elev, filled, land, label, lakes, gw, gh, cell, weight, transit, climate, runoffMean) {
     const n = gw * gh;
     const recv = new Int32Array(n).fill(-1);
     const sink = new Int32Array(n);
@@ -715,7 +739,7 @@
 
     function accumulate(injectLakes) {
       // Вес клетки: без климата — просто площадь, с климатом — площадь,
-      // умноженная на относительные осадки. Среднее веса по суше равно 1,
+      // умноженная на относительный сток (у старых карт на осадки). Среднее веса по суше равно 1,
       // поэтому порог «это уже река» и ширина сохраняют прежний смысл.
       for (let i = 0; i < n; i++) {
         if (land[i]) area[i] = weight ? cell * cell * weight[i] : cell * cell;
@@ -766,14 +790,40 @@
           }
           rain /= lake.cells.length;
           temp /= lake.cells.length;
-          // Годовой баланс на единицу площади зеркала. Расход сети хранится
-          // в эквивалентной площади, поэтому переводим его через средние
-          // осадки суши и долю поверхностного стока (грубая оценка).
-          const runoffMm = Math.max(1, climate.precipMean * 0.35);
+          // Годовой баланс на единицу площади зеркала. В v5 перевод
+          // эквивалентной площади в мм использует тот же средний сток,
+          // что у притоков. У старых карт сохраняется прежняя оценка.
+          const runoffMm = runoffMean > 0 ? runoffMean :
+            runoffMean === 0 ? 1 : Math.max(1, climate.precipMean * 0.35);
           const supply = rain + lake.inflow / lake.areaPx * runoffMm;
-          const evaporation = clamp(400 + 38 * temp, 160, 1800);
+          let evaporation = clamp(400 + 38 * temp, 160, 1800);
+          if (runoffMean != null) {
+            const budget = new Float64Array(12);
+            evaporation = 0;
+            for (const c of lake.cells) {
+              const row = Math.floor(c / gw) * 12;
+              for (let m = 0; m < 12; m++) {
+                const sst = AF.Climate.surfaceTemperature(climate, c, m);
+                const water = Number.isFinite(sst) ? sst : AF.Climate.seasonalValue(climate, c, 'temp', m);
+                const loss = Math.max(0, water + 5) * climate.seasons.soil.factors[row + m] *
+                  clamp(water / 3, 0, 1);
+                evaporation += loss;
+                budget[m] += AF.Climate.seasonalValue(climate, c, 'precip', m) - loss;
+              }
+            }
+            evaporation /= lake.cells.length;
+            // Годовой дефицит забирает долю притока. Положительный
+            // избыток над зеркалом даёт собственный сезонный приток.
+            let wet = 0;
+            for (const b of budget) wet += Math.max(0, b);
+            const surplus = Math.max(0, rain - evaporation) * 10 * lake.areaPx / (cell * cell);
+            if (wet > 0 && surplus > 0) {
+              lake.monthlyExcess = budget.map(v => surplus * Math.max(0, v) / wet);
+            }
+          }
           lake.balance = { rain, evaporation, supply };
           lake.total = Math.max(0, (supply - evaporation) * lake.areaPx / runoffMm);
+          if (runoffMean != null) lake.release = lake.inflow ? Math.min(1, lake.total / lake.inflow) : 0;
           if (!lake.total && lake.inflow > 0 && supply >= evaporation * 0.5) {
             lake.endorheic = true;
             lake.outlet = -1;
@@ -785,7 +835,13 @@
         if (t <= 1) continue;
         const dst = byId.get(t);
         if (!dst) continue;
-        if (lake.outlet >= 0) dst.inflow += lake.total;
+        if (lake.outlet >= 0) {
+          let delivered = lake.total;
+          if (transit && runoffMean != null) {
+            for (let j = lake.outlet; recv[j] >= 0; j = recv[j]) delivered *= transit[j];
+          }
+          dst.inflow += delivered;
+        }
         if (--indegL[t] === 0) ql.push(dst);
       }
     }
@@ -807,10 +863,11 @@
   // для всей сети и сокращается при переводе в доли годового расхода.
   function riverSeasonality(source, flow, lakes, land, transit, stations) {
     const n = land.length, next = flow.recv.slice(), incoming = new Uint32Array(n);
-    const outlets = new Map(lakes.map(lake => [lake.id,lake.outlet]));
+    const outlets = new Map(lakes.map(lake => [lake.id,lake]));
+    const excess = lakes.filter(lake => lake.outlet >= 0 && lake.monthlyExcess);
     for (let i = 0; i < n; i++) {
       if (!land[i]) continue;
-      if (next[i] < 0) next[i] = outlets.get(flow.sink[i]) ?? -1;
+      if (next[i] < 0) next[i] = outlets.get(flow.sink[i])?.outlet ?? -1;
       if (next[i] >= 0) incoming[next[i]]++;
     }
     const order = new Int32Array(n);
@@ -825,10 +882,13 @@
     const series = stations.map(() => []);
     for (let m = 0; m < 12; m++) {
       work.fill(0);
+      for (const lake of excess) work[lake.outlet] += lake.monthlyExcess[m];
       for (let k = 0; k < count; k++) {
         const i = order[k], j = next[i];
         work[i] += source[i*12+m];
-        if (j >= 0) work[j] += work[i] * (transit ? transit[i] : 1);
+        if (j < 0) continue;
+        const release = flow.recv[i] < 0 ? outlets.get(flow.sink[i])?.release : undefined;
+        work[j] += work[i] * (release ?? (transit ? transit[i] : 1));
       }
       stations.forEach((i,s) => series[s].push(work[i]));
     }
@@ -2549,7 +2609,8 @@
     // Тектоника: то же поле поднятий, что потом читают горы. Считается один
     // раз на сборку; при tectonics=0 поля нет и рельеф прежний побитово.
     const tectonics = tectonicsField(opts, w, h, seed, cell, mask);
-    const baseTerrain = buildElevation(land, gw, gh, cell, seed, tectonics);
+    const physical = physicalRelief(opts);
+    const baseTerrain = buildElevation(land, gw, gh, cell, seed, tectonics, physical);
     let elev = baseTerrain.elev;
     // Расстояние до воды в клетках: уже посчитано для рельефа, пригодится
     // болотам (низина у воды) и не требует второго прохода.
@@ -2582,10 +2643,14 @@
     // сырых краях — и мелкие. Полный климат считается позже (он сам зависит от
     // вырезанных озёр), поэтому для порога берём грубую оценку осадков на
     // сетке вдвое реже.
+    const climateWorld = opts.tectonics === 0 ? null : opts.world ?? (opts.tectonics ? { seed, plates: opts.plates,
+      params: { tectonics: opts.tectonics, tectonicVersion: opts.tectonicVersion, crust: opts.crust } } : null);
+    const climateWidth = opts.widthKm ?? opts.world?.params?.widthKm;
     let lakeEst = null;
     if (opts.carveLakes && opts.climate && AF.Climate && AF.Climate.estimate) {
       try {
         lakeEst = AF.Climate.estimate({
+          world: climateWorld, widthKm: climateWidth, w, h,
           cell,
           gw,
           gh,
@@ -2708,7 +2773,8 @@
         // считается от ОДНИХ И ТЕХ ЖЕ данных и при генерации, и при открытии
         // файла, поэтому биомы после сохранения не сдвигаются. Погрешность
         // 1/255 выше сетки — на температуру и дождь влияет на сотые доли.
-        let emax = 0;
+        // Для кисти оставляем весь диапазон до 9 км даже на мире без плит.
+        let emax = physical ? elevationFromMetres(9000) : 0;
         for (let i = 0; i < n; i++) if (land[i] && elev[i] > emax) emax = elev[i];
         if (!(emax > 0)) emax = 1;
         const quant = new Uint8Array(n);
@@ -2723,6 +2789,7 @@
         hydro.elevCoarse = { max: emax, cell, gw, gh, data: quant };
         if (opts.climate.seasonVersion >= 5) monthlyRunoff = new Uint16Array(n * 12);
         hydro.climate = AF.Climate.build({
+          world: climateWorld, widthKm: climateWidth, w, h,
           runoffField: monthlyRunoff,
           cell,
           gw,
@@ -2739,14 +2806,32 @@
       }
     }
 
-    // --- вес стока: осадки.
+    // --- вес стока. С v5 доля доступной воды берётся из тех же месяцев,
+    // что и профиль устья. Для прежних карт сохраняем оценку по осадкам.
     // Без климата веса нет, и реки побитово прежние. С климатом вес —
     // осадки, нормированные так, что среднее по суше равно 1: числа
     // водосбора остаются в «площадях», порог и ширина не меняют смысла.
     // Пустыня получает минимум (родники и оазисы — не ноль), тропики —
     // максимум, чтобы сеть там была гуще, а реки полноводнее.
-    let flowWeight = null;
-    if (hydro.climate) {
+    let flowWeight = null, runoffMean;
+    if (hydro.climate?.settings && hydro.climate.seasons?.snow) {
+      // Восстановленная карта и полная генерация используют одни и те же
+      // десятые доли миллиметра. Эту же сетку ниже читает riverSeasonality.
+      monthlyRunoff ??= AF.Climate.localRunoff(hydro.climate);
+      flowWeight = new Float32Array(n);
+      let sum = 0, count = 0;
+      for (let i = 0; i < n; i++) {
+        if (!land[i]) continue;
+        let amount = 0;
+        for (let m = 0; m < 12; m++) amount += monthlyRunoff[i * 12 + m];
+        flowWeight[i] = amount;
+        sum += amount;
+        count++;
+      }
+      const mean = sum / Math.max(1, count);
+      runoffMean = mean / 10;
+      if (mean > 0) for (let i = 0; i < n; i++) flowWeight[i] /= mean;
+    } else if (hydro.climate) {
       const precip = hydro.climate.precip;
       let sum = 0;
       let cnt = 0;
@@ -2818,7 +2903,8 @@
     // При пересчёте известен только текущий берег. Проверяем узкие проливы
     // по нему: мелкий залив может быть отрезан от моря на сетке стока.
     else if (!opts.carveLakes || opts.preserveSourceWater) water = joinRasterLakes(water, workMask, null, w, h, gw, cell);
-    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell, flowWeight, flowTransit, hydro.climate);
+    const flow = flowNetwork(elev, filled, land, water.label, water.lakes, gw, gh, cell,
+      flowWeight, flowTransit, hydro.climate, runoffMean);
     hydro.salt = [];
     for (const lake of water.lakes) if (lake.endorheic) {
       for (const c of lake.cells) hydro.salt.push(c);
@@ -3444,7 +3530,8 @@
     let landCells = 0;
     for (let i = 0; i < n; i++) landCells += land[i];
     const tectonics = tectonicsField(opts, w, h, seed, cell, mask);
-    let elev = buildElevation(land, gw, gh, cell, seed, tectonics).elev;
+    const physical = physicalRelief(opts);
+    let elev = buildElevation(land, gw, gh, cell, seed, tectonics, physical).elev;
     let filled = priorityFlood(elev, land, gw, gh, seed);
     const noWater = new Int32Array(n);
     const landArea0 = Math.max(1, landCells * cell * cell);
@@ -3620,6 +3707,7 @@
       if (land[i] && src[i] > 0) elev[i] = (src[i] / 255) * max;
     }
     const climate = AF.Climate.build({
+      world: opts.world, widthKm: opts.widthKm ?? opts.world?.params?.widthKm, w, h,
       cell,
       gw,
       gh,
@@ -3765,6 +3853,10 @@
     const cell = pickCell(w, h);
     const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
     const kind = AF.OceanFlow.waterKinds({ gw, gh, cell }, { w, h, data: mask, scale: 1 });
+    return oceanFloorGrid(world, w, h, { gw, gh, cell, kind });
+  }
+
+  function oceanFloorGrid(world, w, h, { gw, gh, cell, kind }) {
     // В обратной маске тот же проход измеряет расстояние от воды до суши.
     const distance = distanceToSea(kind, gw, gh);
     return AF.Tectonics.oceanFloor(world, w, h, { gw, gh, cell, kind }, distance);
@@ -3772,6 +3864,7 @@
 
   AF.Hydro = {
     bathymetry,
+    oceanFloorGrid,
     build,
     riverSeasonality,
     lakeMinShareFrom,

@@ -36,8 +36,15 @@
   if (!st.toolsOpen) byId('tools-toggle').click();
   tool('city');
   const place = byId('city-place');
+  async function ready() {
+    for (let i=0;i<600 && place.disabled;i++) await wait(50);
+    assert(!place.disabled && st.citySite, 'Предпросмотр не готов. '+byId('city-help').textContent);
+    assert(byId('city-summary').textContent.includes(String(st.citySite.plan.houses.length)), 'Число домов');
+  }
   assert(place.disabled, 'Можно поставить город без черновика');
   click(shore.x + 0.5, shore.y + 0.5);
+  assert(place.disabled && !st.citySite, 'Генерация заняла поток интерфейса');
+  await ready();
   assert(!byId('city-block').hidden && !canvas.hidden && st.citySite, 'План не открылся');
   const market = canvas.toDataURL();
   const change = (id, value) => {
@@ -45,20 +52,24 @@
     byId(id).dispatchEvent(new Event('change', { bubbles: true }));
   };
   change('city-form', 'road');
+  await ready();
   assert(canvas.toDataURL() !== market, 'Обе формы одинаковы');
   const initialSeed = byId('city-seed').value;
   const variants = new Set();
   for (const form of ['grid', 'radial', 'old-town', 'coastal', 'terraced', 'multi-centre']) {
     change('city-form', form);
+    await ready();
     assert(st.citySite.form === form && st.citySite.plan.houses.length, 'Не построен город ' + form);
     variants.add(canvas.toDataURL());
     window.AF.CityPreview.readCities([{ ...st.citySite, id: form }]);
   }
   assert(variants.size === 6, 'Шаблоны совпали');
   byId('city-seed-roll').click();
+  await ready();
   assert(st.citySite.seed === Number(byId('city-seed').value), 'Бросок не обновил предпросмотр');
   change('city-seed', initialSeed);
   change('city-form', 'market');
+  await ready();
   assert(canvas.toDataURL() === market, 'Исходный план не восстановился');
   const density = byId('city-density');
   const originalPlan = st.citySite.plan;
@@ -77,6 +88,7 @@
   change('city-size', '128');
   assert(place.disabled, 'Во время роста доступна постановка старого плана');
   change('city-size', '32');
+  await ready();
   const small = canvas.toDataURL();
   await wait(100);
   assert(st.citySite?.size === 32 && canvas.toDataURL() === small, 'Отменённый расчёт подменил меньший город');
@@ -85,6 +97,7 @@
   assert(st.citySite.size === 128 && canvas.toDataURL() !== market, 'Не меняется размер');
   change('city-size', '64');
   change('city-seed', '42');
+  await ready();
   assert(canvas.toDataURL() !== market, 'Seed не меняет план');
   click(shore.x + 20.5, shore.y + 0.5);
   assert(!st.citySite && canvas.hidden && place.disabled, 'На воде остался город');
@@ -97,11 +110,14 @@
   click(shore.x + 0.5, shore.y + 0.5);
   assert(before === [st.dirty, st.undo.length, st.redo.length].join(), 'Предпросмотр изменил карту или историю');
   change('city-form', 'old-town');
+  await ready();
   assert(st.citySite.form === 'old-town', 'Старогородская планировка недоступна');
   const unturned = JSON.stringify(st.citySite.plan.blocks);
   change('city-rotation', '90');
+  await ready();
   assert(st.citySite.rotation === 90 && JSON.stringify(st.citySite.plan.blocks) !== unturned, 'Поворот не изменил предпросмотр');
   change('city-rotation', '0');
+  await ready();
   assert(JSON.stringify(st.citySite.plan.blocks) === unturned, 'Нулевой угол не вернул исходный план');
   const approved = st.citySite.plan;
   place.click();
@@ -111,14 +127,17 @@
   assert(doc.cities.length === 1, 'Повторное нажатие создало копию');
   const first = doc.cities[0];
   for (let x = Math.ceil(shore.x + 80); x < doc.w - 32 && !st.citySite; x += 8) {
-    if (doc.mask[shore.y * doc.w + x] > 128) click(x + 0.5, shore.y + 0.5);
+    if (doc.mask[shore.y * doc.w + x] > 128) {
+      const site=window.AF.CityPreview.sampleSite(doc,{x:x+.5,y:shore.y+.5},64);
+      if (site.land.every(Boolean)) { click(x + 0.5, shore.y + 0.5); await ready(); }
+    }
   }
   // У восточного берега правее первого города может быть только океан.
   for (let y = 65; y < doc.h - 65 && !st.citySite; y += 16) {
     for (let x = 65; x < doc.w - 65 && !st.citySite; x += 16) {
       if (Math.hypot(x-shore.x,y-shore.y)<100 || doc.mask[y*doc.w+x]<=128) continue;
       const site=window.AF.CityPreview.sampleSite(doc,{x:x+.5,y:y+.5},64);
-      if (site.land.every(Boolean)) click(x+.5,y+.5);
+      if (site.land.every(Boolean)) { click(x+.5,y+.5); await ready(); }
     }
   }
   assert(st.citySite, 'Нет суши для второго города');
@@ -159,6 +178,7 @@
   change('city-size', '64');
   click(first.x, first.y);
   change('city-seed', '99');
+  await ready();
   assert(st.citySite && !place.disabled, 'Нет третьего черновика');
   action('save');
   await until(() => !st.dirty && !byId('busy').classList.contains('show'), 'Карта не сохранена');
@@ -207,7 +227,7 @@
   };
   // Города из первой версии сохраняют пустые кварталы при открытии.
   for (const city of file.cities) {
-    delete city.plan.objects; delete city.plan.bridge; delete city.plan.character;
+    delete city.plan.objects; delete city.plan.bridge; delete city.plan.character; delete city.plan.town;
     delete city.plan.hall; delete city.plan.houses; delete city.plan.yards; delete city.density;
   }
   assert((await window.api.saveMap({ json: JSON.stringify(file) })).ok, 'Не подготовлены города прежней версии');
@@ -226,7 +246,8 @@
   await until(() => !st.dirty && !byId('busy').classList.contains('show'), 'Правка старого города не сохранена');
   // Эмулируем старый .wmap без секции городов в отдельной тестовой папке.
   delete file.cities;
-  assert((await window.api.saveMap({ json: JSON.stringify(file) })).ok, 'Старая карта не подготовлена');
+  const legacyWrite=await window.api.saveMap({ json: JSON.stringify(file) });
+  assert(legacyWrite.ok, 'Старая карта не подготовлена. '+JSON.stringify(legacyWrite));
   const previous = st.doc;
   action('open');
   await until(() => st.doc !== previous && !byId('busy').classList.contains('show'), 'Старая карта не открылась');

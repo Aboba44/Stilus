@@ -1,10 +1,11 @@
 {
   "name": "stilus",
   "productName": "Stilus",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Редактор фэнтези-карт в духе Wonderdraft",
   "main": "main.js",
   "scripts": {
+    "postinstall": "node -e \"if (!process.env.ELECTRON_SKIP_BINARY_DOWNLOAD && require('fs').existsSync('node_modules/electron')) require('electron')\"",
     "start": "node scripts/launch.js",
     "samples": "node scripts/make-sample-assets.js",
     "check": "node scripts/check.js",
@@ -38,7 +39,7 @@
   "desktopName": "stilus.desktop",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^33.2.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "build": {
@@ -55,15 +56,23 @@
       "main.js",
       "preload.js",
       "package.json",
-      "src/**/*"
+      "src/**/*",
+      "!src/assets/**/*",
+      "src/assets/stilus-icon.png",
+      "src/assets/stilus-logo.webp",
+      "src/assets/stilus-mark.webp",
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md"
     ],
     "extraResources": [
       {
         "from": "assets-samples",
         "to": "assets-samples",
         "filter": [
-          "**/*",
-          "!**/.samples-installed"
+          "mountains/peak-01.png",
+          "mountains/peak-02.png",
+          "trees/forest-01.png",
+          "towns/town-01.png"
         ]
       }
     ],

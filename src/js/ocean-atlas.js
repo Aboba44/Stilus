@@ -8,7 +8,7 @@
 
   // Нормальная скорость на общей грани одинакова в обеих клетках.
   // Внутри клетки интерполируем каждую компоненту между её двумя гранями.
-  function velocity(f, x, y, out) {
+  function velocity(f, x, y, out, phase = 0) {
     const gx = Math.floor(x), gy = Math.floor(y);
     if (gx < 0 || gy < 0 || gx >= f.gw || gy >= f.gh) return 0;
     const i = gy*f.gw + gx;
@@ -16,6 +16,11 @@
     const west = gx ? f.east[i-1] : 0, north = gy ? f.south[i-f.gw] : 0;
     out.x = west + (x-gx)*(f.east[i]-west);
     out.y = north + (y-gy)*(f.south[i]-north);
+    if (phase && f.swing) {
+      const w = gx ? f.swing.east[i-1] : 0, n = gy ? f.swing.south[i-f.gw] : 0;
+      out.x += phase * (w + (x-gx)*(f.swing.east[i]-w));
+      out.y += phase * (n + (y-gy)*(f.swing.south[i]-n));
+    }
     return Math.hypot(out.x,out.y);
   }
 
@@ -251,5 +256,12 @@
     }
     return {vector,speed,path};
   }
-  AF.OceanAtlas = { draw, pixelSize, colors, hasUnratedWater, inspect };
+  function monthlyCurrent(doc, x, y, month) {
+    const f = AF.OceanFlow.forMap(doc), cell = doc.climate.cell;
+    if (!f?.swing || month < 0) return null;
+    const vector = { x: 0, y: 0 };
+    const speed = velocity(f, x / cell, y / cell, vector, AF.Climate.seasonPhase(month));
+    return { speed, vector };
+  }
+  AF.OceanAtlas = { draw, pixelSize, colors, hasUnratedWater, inspect, monthlyCurrent };
 })();

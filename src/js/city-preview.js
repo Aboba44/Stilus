@@ -9,6 +9,7 @@
   const details = (typeof window !== 'undefined' ? window : self).AF.CityDetails;
   const cityWalls = (typeof window !== 'undefined' ? window : self).AF.CityWalls;
   const riverbank = (typeof window !== 'undefined' ? window : self).AF.CityRiverbank;
+  const quarters = (typeof window !== 'undefined' ? window : self).AF.CityQuarters;
 
   function heightAt(grid, x, y) {
     if (!grid?.data) return 0;
@@ -21,9 +22,15 @@
   }
 
   function sampleSite(doc, center, size) {
-    const N = clamp(2 * Math.round(size / (2 * CELL_SIZE)) + 1, 3, 401);
+    const N = clamp(2 * Math.round(size / (2 * CELL_SIZE)) + 1, 3, 801);
     const step = size / (N - 1);
     const left = center.x - size / 2, top = center.y - size / 2;
+    // Одно окно исходной маски на весь участок, вместе с ещё не сохранёнными
+    // мазками. Дробное положение центра оставляем для выборки высот и рек.
+    const x0 = Math.max(0, Math.floor(left)), y0 = Math.max(0, Math.floor(top));
+    const x1 = Math.min(doc.w, Math.floor(center.x + size / 2) + 1);
+    const y1 = Math.min(doc.h, Math.floor(center.y + size / 2) + 1);
+    const patch = !doc.mask && size <= 256 && doc.readMaskRect?.({ x0, y0, x1, y1 });
     const land = new Uint8Array(N * N);
     // 1 — вода в маске карты, 2 — русло на суше. За краем листа оба поля пусты.
     const water = new Uint8Array(N * N);
@@ -34,7 +41,9 @@
         const x = center.x + (i - (N - 1) / 2) * step, k = j * N + i;
         const px = Math.floor(x), py = Math.floor(y);
         if (px >= 0 && py >= 0 && px < doc.w && py < doc.h) {
-          land[k] = Number(doc.mask[py * doc.w + px] >= 128);
+          const value = patch ? patch[(py - y0) * (x1 - x0) + px - x0]
+            : doc.mask ? doc.mask[py * doc.w + px] : doc.sample(px, py);
+          land[k] = Number(value >= 128);
           if (!land[k]) water[k] = 1;
         }
         height[k] = heightAt(doc.hydro?.elevCoarse, x, y);
@@ -109,6 +118,58 @@
     return seen;
   }
 
+  // После переноса старого ядра новая дорога может упереться в прежний
+  // квартал. Ищем кратчайший проезд по свободной земле до связной улицы.
+  // По реке пройти можно только в пределах сохранённого моста.
+  function joinStreets(cells, fixed, bridge) {
+    const n = Math.sqrt(cells.length), mid = (cells.length - 1) / 2;
+    const walk = cells.slice();
+    if (bridge) {
+      const r = bridge.ring;
+      for (let y = Math.ceil(Math.min(r[1],r[5])/2); y <= Math.max(r[1],r[5])/2; y++)
+        for (let x = Math.ceil(Math.min(r[0],r[4])/2); x <= Math.max(r[0],r[4])/2; x++)
+          if (!cells[y*n+x]) walk[y*n+x] = STREET;
+    }
+    const reached = connected(walk, STREET);
+    if (!reached[mid] || !cells.some((v,k) => v >= STREET && !reached[k])) return;
+    const offsets = [1,-1,n,-n];
+    const prev = new Int32Array(cells.length), queue = new Int32Array(cells.length);
+    // Распространяем расстояние от всех выходов в предместья однократно.
+    let end = 0;
+    for (let k = 0; k < cells.length; k++) if (reached[k] && cells[k] >= STREET) {
+      queue[end++] = k;
+      prev[k] = -1;
+    }
+    for (let head = 0; head < end; head++) {
+      const k = queue[head];
+      for (const d of offsets) {
+        const j = k+d;
+        if (!cells[j] || fixed[j] === BLOCK || prev[j]) continue;
+        prev[j] = k;
+        queue[end++] = j;
+      }
+    }
+    // Первый подход к каждой отрезанной ветви уже самый короткий.
+    const branch = [];
+    for (let i = 0; i < end; i++) {
+      const k = queue[i];
+      if (cells[k] < STREET || reached[k]) continue;
+      for (let j = prev[k]; j > 0 && !reached[j]; j = prev[j]) {
+        cells[j] = STREET;
+        reached[j] = 1;
+      }
+      branch.length = 0;
+      branch.push(k);
+      reached[k] = 1;
+      for (let p = 0; p < branch.length; p++) for (const d of offsets) {
+        const j = branch[p]+d;
+        if (cells[j] >= STREET && !reached[j]) { reached[j] = 1; branch.push(j); }
+      }
+    }
+    for (let k = 0; k < cells.length; k++)
+      if (!fixed[k] && cells[k] >= STREET && !reached[k]) cells[k] = BLOCK;
+  }
+
   // Ось дороги растёт от площади в две стороны. Каждый следующий отрезок
   // сравнивает уклон и запас суши впереди, переносит прежний поворот плавно.
   function mainRoad(site, cs, sn, phase) {
@@ -175,7 +236,6 @@
     return (value ^ (value >>> 15)) >>> 0;
   }
 
-  const layouts = ['market', 'road', 'grid', 'radial', 'old-town', 'coastal', 'terraced', 'multi-centre'];
   const lineDistance = (v, spacing) => Math.abs(v - spacing * Math.round(v / spacing));
 
   // Извилистые границы соседних кварталов становятся переулками старого города.
@@ -270,7 +330,15 @@
       }
     }
     const gates = Array.from({ length: 6 }, (_, i) => (i + (random() - 0.5) * 0.36) * TAU / 6);
-    const lanes = Array.from({ length: 23 }, (_, i) => (i - 11 + 0.45 + random() * 0.28) * 26);
+    const laneOffset = N>401 ? 18 : 11;
+    const lanes = new Float64Array(2*laneOffset+1);
+    for (let i=-11;i<=11;i++) lanes[laneOffset+i]=(i+.45+random()*.28)*26;
+    // На новом максимальном размере поперечные улицы продолжаются до
+    // окраины. Сохраняем фазу, наклон и случайные числа всех прежних рядов.
+    if (form === 'road' && N > 401) for (let i=12;i<=18;i++) {
+      lanes[laneOffset+i]=(i+.45+random()*.28)*26;
+      lanes[laneOffset-i]=(-i+.45+random()*.28)*26;
+    }
     for (let j = 1; j < N - 1; j++) {
       for (let i = 1; i < N - 1; i++) {
         const k = j * N + i;
@@ -351,10 +419,10 @@
           const square = Math.abs(u + 0.17 * v) < 12 && Math.abs(v) < 8;
           const side = Math.abs(v) + 2 * Math.sin(u / 21 + phase);
           const parallel = side > 12 && Math.abs(side - 23 * Math.round(side / 23)) < 1.35;
-          const lane = clamp(Math.round(u / 26) + 11, 1, lanes.length - 2);
+          const lane = clamp(Math.round(u / 26) + laneOffset, 1, lanes.length - 2);
           let street = Math.abs(v) < 2.35 || parallel;
           for (let l = lane - 1; !street && l <= lane + 1; l++) {
-            street = Math.abs(u - lanes[l] - (l % 2 ? 0.32 : -0.24) * v) < 1.3;
+            street = Math.abs(u - lanes[l] - ((l-laneOffset)%2 ? -0.24 : 0.32) * v) < 1.3;
           }
           cells[k] = square ? SQUARE : street ? STREET : BLOCK;
         } else {
@@ -425,11 +493,13 @@
     const N = Math.sqrt(cells.length);
     const stride = 2 * N + 1;
     const links = new Map();
+    const match = new Uint8Array(256);
+    for (let i=0;i<match.length;i++) match[i]=Number(inside(i));
     for (let y = 0; y < N - 1; y++) {
       for (let x = 0; x < N - 1; x++) {
         const k = y * N + x;
-        const mask = Number(inside(cells[k])) + 2 * inside(cells[k + 1]) +
-          4 * inside(cells[k + N + 1]) + 8 * inside(cells[k + N]);
+        const mask = match[cells[k]] + 2 * match[cells[k + 1]] +
+          4 * match[cells[k + N + 1]] + 8 * match[cells[k + N]];
         if (!mask || mask === 15) continue;
         const origin = 2 * (y * stride + x);
         const edges = [origin + 1, origin + stride + 2, origin + 2 * stride + 1, origin + stride];
@@ -438,12 +508,13 @@
       }
     }
     const rings = [];
-    while (links.size) {
-      const start = links.keys().next().value;
+    for (const start of links.keys()) {
       let cur = start, prevDirection = 0;
       const points = [];
       do {
-        const next = links.get(cur), direction = next - cur;
+        const next = links.get(cur);
+        if (next===undefined) throw Error('Незамкнутый контур городской сетки');
+        const direction = next - cur;
         if (direction !== prevDirection) points.push(cur % stride, Math.floor(cur / stride));
         links.delete(cur);
         prevDirection = direction;
@@ -487,37 +558,65 @@
 
   // Решётка проверяет все клетки, которых касается выпуклый дом. Разделяющими
   // осями служат x, y и нормали стен. Между домами остаётся проход к дворам.
-  function fitHouse(corners, cells, built, ground = BLOCK) {
-    const N = Math.sqrt(cells.length);
+  function plotShape(corners, path = false) {
     const walls = [];
-    let left = N, top = N, right = 0, bottom = 0;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     for (let j = 0; j < 4; j++) {
-      const [x, y] = corners[j], [x2, y2] = corners[(j + 1) % 4];
-      const dx = x2 - x, dy = y2 - y;
-      walls.push([dy, -dx, x * dy - y * dx]);
-      left = Math.min(left, x); right = Math.max(right, x);
-      top = Math.min(top, y); bottom = Math.max(bottom, y);
+      const a = corners[j], b = corners[(j + 1) % 4];
+      const nx = b[1] - a[1], ny = a[0] - b[0];
+      walls.push([nx, ny, a[0] * nx + a[1] * ny]);
+      left = Math.min(left, a[0]); right = Math.max(right, a[0]);
+      top = Math.min(top, a[1]); bottom = Math.max(bottom, a[1]);
     }
-    // Узкая межа иногда попадает в тот же пиксель, что и соседний дом.
-    // Сравниваем сами многоугольники, чтобы пиксель не разрывал весь ряд.
-    for (const other of built) {
-      if (right < other.left || left > other.right || bottom < other.top || top > other.bottom) continue;
-      const separate = (outline, vertices) => outline.some(([a, b, c]) =>
-        vertices.every(([x, y]) => a * x + b * y <= c));
-      if (!separate(walls, other.corners) && !separate(other.walls, corners)) return false;
+    return { left, right, top, bottom, corners, walls, path };
+  }
+
+  // Узкая межа бывает меньше клетки. Сравниваем сами многоугольники.
+  function separate(outline, vertices) {
+    for (const [a,b,c] of outline) {
+      let outside = true;
+      for (let i = 0; i < 4; i++) {
+        const p = vertices[i];
+        if (a*p[0]+b*p[1] > c+1e-9) { outside = false; break; }
+      }
+      if (outside) return true;
     }
+    return false;
+  }
+
+  function fitHouse(plot, cells, ground = BLOCK) {
+    const N = Math.sqrt(cells.length);
+    const { left, top, bottom, right, walls } = plot;
     for (let y = Math.ceil(top - 0.5); y <= bottom + 0.5; y++) {
       for (let x = Math.ceil(left - 0.5); x <= right + 0.5; x++) {
-        if (walls.some(([a, b, c]) => a * x + b * y < c - (Math.abs(a) + Math.abs(b)) / 2)) continue;
-        const k = y * N + x;
-        if (x < 0 || x >= N || cells[k] !== ground) return false;
+        if (x >= 0 && x < N && cells[y * N + x] === ground) continue;
+        // Касание границы не меняет владельца при переносе на целое число клеток.
+        if (!walls.some(([a,b,c]) => a*x + b*y < c - (Math.abs(a)+Math.abs(b)) / 2 - 1e-8)) return false;
       }
     }
-    built.push({ left, right, top, bottom, corners, walls });
     return true;
   }
 
-  function houseLots(cells, seed, blocks = contours(cells, v => v === BLOCK), previous = []) {
+  // Короткий выход от середины фасада до тротуара. Домам и дворам нельзя
+  // перекрывать даже чужой выход. Две дорожки могут сходиться в одну.
+  function entrance(corners, cells, n) {
+    const [a,b] = corners;
+    const width = Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if (!width) return null;
+    const tx = (b[0]-a[0])/width, ty = (b[1]-a[1])/width;
+    const x = (a[0]+b[0])/2, y = (a[1]+b[1])/2;
+    const point = (u,d) => [x+tx*u-ty*d,y+ty*u+tx*d];
+    for (let d = 0; d <= 5; d += .125) {
+      const i = Math.round(x-ty*d), j = Math.round(y+tx*d);
+      const v = cells[j*n+i];
+      if (!v || i < 0 || i >= n) return null;
+      if (v >= STREET)
+        return plotShape([point(-.16,0),point(-.16,d),point(.16,d),point(.16,0)],true);
+    }
+    return null;
+  }
+
+  function houseLots(cells, seed, blocks = contours(cells, v => v === BLOCK), previous = [], wards, hall = []) {
     const N = Math.sqrt(cells.length);
     let value = seed >>> 0;
     const random = () => {
@@ -525,28 +624,50 @@
       return value / 4294967296;
     };
     const lots = previous.slice();
-    const bands = new Map();
-    function reserve(corners) {
-      const ys = corners.map(p => p[1]);
-      const first = Math.floor(Math.min(...ys) / 12), last = Math.floor(Math.max(...ys) / 12);
-      const nearby = [];
-      for (let row = first; row <= last; row++) {
-        for (const plot of bands.get(row) || []) {
-          if (row === first || plot.top >= row * 12) nearby.push(plot);
-        }
+    // Соседей ищем в ячейках 12×12. Число проверок на дом не зависит от
+    // длины улицы, даже когда город занимает весь участок в 256 пикселей.
+    const buckets = new Map(), stride = Math.ceil(N/12) + 2;
+    const occupied = new Uint8Array(cells.length);
+    function markInterior(plot) {
+      const {left,right,top,bottom,walls}=plot;
+      for (let y=Math.ceil(top);y<=bottom;y++) for (let x=Math.ceil(left);x<=right;x++) {
+        let inside=true;
+        for (const [a,b,c] of walls) if (a*x+b*y<=c+1e-7) { inside=false; break; }
+        if (inside) occupied[y*N+x]=1;
       }
-      if (!fitHouse(corners, cells, nearby)) return false;
-      const plot = nearby[nearby.length - 1];
-      for (let row = first; row <= last; row++) {
-        if (!bands.has(row)) bands.set(row, []);
-        bands.get(row).push(plot);
+    }
+    function visit(plot, add) {
+      const top = Math.floor(plot.top/12), bottom = Math.floor(plot.bottom/12);
+      const left = Math.floor(plot.left/12), right = Math.floor(plot.right/12);
+      for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+        const k = y*stride+x;
+        const list = buckets.get(k);
+        if (add) {
+          if (list) list.push(plot);
+          else buckets.set(k,[plot]);
+        } else if (list) for (const other of list) {
+          if ((other.path && plot.path) || plot.right < other.left || plot.left > other.right ||
+              plot.bottom < other.top || plot.top > other.bottom) continue;
+          if (!separate(plot.walls,other.corners) && !separate(other.walls,plot.corners)) return false;
+        }
       }
       return true;
     }
+    function reserve(corners, inherited = false) {
+      const plot = plotShape(corners);
+      if (!inherited && (!visit(plot,false) || !fitHouse(plot,cells))) return false;
+      const path = entrance(corners,cells,N);
+      if (!inherited && (!path || !visit(path,false))) return false;
+      visit(plot,true);
+      markInterior(plot);
+      if (path) visit(path,true);
+      return true;
+    }
+    for (const ring of hall) visit(plotShape([0,2,4,6].map(i => [ring[i]/2, ring[i+1]/2])),true);
     for (const lot of previous) {
       const ring = [...lot.corners.slice(0, 4), ...lot.yard.slice(4)];
       const corners = [0, 2, 4, 6].map(i => [ring[i] / 2, ring[i + 1] / 2]);
-      reserve(corners);
+      reserve(corners, true);
     }
     const at = (x, y) => cells[Math.round(y) * N + Math.round(x)] || 0;
     for (const ring of blocks) {
@@ -570,13 +691,16 @@
             skewB * Math.max(0, 1 - (length - along) / reach));
           return [x + tx * shift + ty * inward, y + ty * shift - tx * inward];
         };
-        const count = Math.max(1, Math.round(length / (4.8 + random() * 1.9)));
+        const zone = wards?.profile(x + tx * length/2 + ty * 2, y + ty * length/2 - tx * 2);
+        const width = zone ? zone.width * (.89 + random() * .22) : 4.8 + random() * 1.9;
+        const count = Math.max(1, Math.round(length / width));
         const weights = Array.from({ length: count }, () => 0.72 + random() * 0.65);
         const scale = length / weights.reduce((a, b) => a + b, 0);
         let start = 0;
         for (const weight of weights) {
           const end = start + weight * scale;
-          const a = start + 0.36, b = end - 0.36;
+          const gap = zone?.gap ?? .36;
+          const a = start + gap, b = end - gap;
           start = end;
           if (b - a < 2.25) continue;
           // Только фасад, обращённый на улицу. Берег и внешняя граница не улицы.
@@ -588,8 +712,8 @@
           if (kind < STREET || street(a) < STREET || street(b) < STREET) continue;
           const distance = Math.hypot(x + tx * (a + b) / 2 - (N - 1) / 2, y + ty * (a + b) / 2 - (N - 1) / 2);
           const centrality = Math.exp(-distance / 60);
-          const rank = random() ** (kind === SQUARE ? 3 : 0.65 + 1.6 * centrality);
-          const depth = 6.2 + random() * 4.5;
+          const rank = random() ** (kind === SQUARE ? 3 : zone ? zone.density + centrality : .65 + 1.6 * centrality);
+          const depth = zone ? zone.depth * (.86 + random() * .32) : 6.2 + random() * 4.5;
           // Дом занимает уличную часть участка; тыл резервируется под двор.
           for (const back of [depth, depth * 0.76, depth * 0.56]) {
             if (back < 5) continue;
@@ -598,7 +722,7 @@
             const [fa, fb, rb, ra] = corners;
             if ((rb[0] - ra[0]) * tx + (rb[1] - ra[1]) * ty < 2.2) continue;
             if (!reserve(corners)) continue;
-            const builtPart = kind === SQUARE ? 0.81 : 0.56 + 0.17 * centrality + 0.1 * rank;
+            const builtPart = kind === SQUARE ? .81 : zone ? zone.built + .065 * (rank-.5) : .56 + .17 * centrality + .1 * rank;
             const wall = (f, r) => f.map((v, j) => v + (r[j] - v) * builtPart);
             const wa = wall(fa, ra), wb = wall(fb, rb);
             const encode = pts => pts.flat().map(v => Math.round(v * 2000) / 1000);
@@ -631,15 +755,25 @@
         if (at(x + nx, y + ny) !== BLOCK) continue;
         const point = (side, depth) => [Math.round((x + depth * nx - side * ny) * 2000) / 2000,
           Math.round((y + depth * ny + side * nx) * 2000) / 2000];
+        const zone = wards?.profile(x+nx*3,y+ny*3);
         const width = 3.8 + (order % 13) / 10;
         let placed = false;
-        for (const [span, front, depth] of [[width, 1.65, 5.25], [3.65, 2.65, 4.65], [3.3, 1.2, 4.1], [3.6, 4.3, 4.5]]) {
+        const specs = zone?.yard === 'garden' ? [[8.3,1.5,9.4],[6.4,1.35,7.1],[5.8,1.2,5.8]]
+          : zone?.yard === 'shack' ? [[3.45,1.4,4.6],[3,1.5,4],[2.65,1.15,3.5]]
+          : [[width, 1.65, 5.25], [3.65, 2.65, 4.65], [3.3, 1.2, 4.1], [3.6, 4.3, 4.5]];
+        for (const [span, front, depth] of specs) {
           const back = front + depth;
+          // Две точки по оси участка. Даже после округления до узла сетки
+          // они строго внутри. Попадание в застройку заведомо даёт наложение.
+          if (occupied[Math.round(y+(front+1)*ny)*N+Math.round(x+(front+1)*nx)] ||
+              occupied[Math.round(y+(back-1)*ny)*N+Math.round(x+(back-1)*nx)]) continue;
           const corners = [point(-span / 2, front), point(span / 2, front),
             point(span / 2, back), point(-span / 2, back)];
           if (!reserve(corners)) continue;
-          const seam = [point(-span / 2, back - 1.1), point(span / 2, back - 1.1)];
-          lots.push({ rank: 0.70 + 0.30 * (order / 4294967296),
+          const seamAt = zone ? front + zone.built * depth : back - 1.1;
+          const seam = [point(-span / 2, seamAt), point(span / 2, seamAt)];
+          const min = zone?.yard === 'shack' ? .14 : zone?.yard === 'stall' ? .31 : zone?.yard === 'garden' ? .63 : zone ? .56 : .7;
+          lots.push({ rank: min + (1-min) * (order / 4294967296),
             corners: encode([corners[0], corners[1], seam[1], seam[0]]),
             yard: encode([seam[0], seam[1], corners[2], corners[3]]) });
           placed = true;
@@ -655,31 +789,33 @@
     return lots.filter(lot => lot.rank < density / 100).map(lot => lot[part]);
   }
 
+  function fillRings(cells, step, rings, kind) {
+    const n = Math.sqrt(cells.length);
+    const rows = Array.from({ length: n }, () => []);
+    for (const ring of rings) {
+      for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        const y0 = ring[j + 1] / step, y1 = ring[i + 1] / step;
+        for (let y = Math.ceil(Math.min(y0, y1)); y < Math.max(y0, y1); y++) {
+          rows[y].push((ring[j] + (ring[i] - ring[j]) * (y - y0) / (y1 - y0)) / step);
+        }
+      }
+    }
+    for (let y = 0; y < n; y++) {
+      const xs = rows[y].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        cells.fill(kind, y * n + Math.ceil(xs[i]), y * n + Math.ceil(xs[i + 1]));
+      }
+    }
+  }
+
   // Восстанавливаем клетки по утверждённым контурам, включая отверстия в
   // кварталах. Размер сетки ограничен размером локального редактора.
   function editGrid(plan, site) {
     const { n, land } = site, step = plan.extent / (n - 1);
     const cells = new Uint8Array(n * n);
-    function fill(rings, kind) {
-      const rows = Array.from({ length: n }, () => []);
-      for (const ring of rings) {
-        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-          const y0 = ring[j + 1] / step, y1 = ring[i + 1] / step;
-          for (let y = Math.ceil(Math.min(y0, y1)); y < Math.max(y0, y1); y++) {
-            rows[y].push((ring[j] + (ring[i] - ring[j]) * (y - y0) / (y1 - y0)) / step);
-          }
-        }
-      }
-      for (let y = 0; y < n; y++) {
-        const xs = rows[y].sort((a, b) => a - b);
-        for (let i = 0; i + 1 < xs.length; i += 2) {
-          cells.fill(kind, y * n + Math.ceil(xs[i]), y * n + Math.ceil(xs[i + 1]));
-        }
-      }
-    }
-    fill(plan.footprint, STREET);
-    fill(plan.square, SQUARE);
-    fill(plan.blocks, BLOCK);
+    fillRings(cells, step, plan.footprint, STREET);
+    fillRings(cells, step, plan.square, SQUARE);
+    fillRings(cells, step, plan.blocks, BLOCK);
     for (let i = 0; i < cells.length; i++) if (!land[i]) cells[i] = 0;
     cityWalls.reserve(cells, plan.walls, step);
     return { cells, step };
@@ -688,7 +824,10 @@
   function streetLots(plan, grid, seed) {
     const scale = grid.step / 2;
     const blocks = plan.blocks.map(ring => ring.map(v => v / scale));
-    return houseLots(grid.cells, seed, blocks).map(lot => ({
+    const district=plan.town && quarters.index(plan.town);
+    const wards=district && {profile:(x,y)=>quarters.profiles[district(x*grid.step,y*grid.step)] || quarters.profiles.homes};
+    const hall=plan.hall?.map(ring=>ring.map(v=>v/scale));
+    return houseLots(grid.cells, seed, blocks, [], wards, hall).map(lot => ({
       house: lot.corners.map(v => v * scale), yard: lot.yard.map(v => v * scale)
     }));
   }
@@ -696,7 +835,7 @@
   function fitsBlock(ring, grid) {
     if (ring.length !== 8) return false;
     const corners = [0, 2, 4, 6].map(i => [ring[i] / grid.step, ring[i + 1] / grid.step]);
-    return fitHouse(corners, grid.cells, []);
+    return fitHouse(plotShape(corners), grid.cells);
   }
 
   // Зал рынка стоит у края площади. Длинный фасад следует её оси, середина
@@ -718,7 +857,7 @@
             const corners = [[-width / 2, 3], [width / 2, 3], [width / 2, -3], [-width / 2, -3]]
               .map(([u, v]) => [m + cs * (along + u) - sn * (side * offset + v),
                 m + sn * (along + u) + cs * (side * offset + v)]);
-            if (fitHouse(corners, cells, [], SQUARE)) return [corners.flat().map(v => Math.round(v * 2000) / 1000)];
+            if (fitHouse(plotShape(corners), cells, SQUARE)) return [corners.flat().map(v => Math.round(v * 2000) / 1000)];
           }
         }
       }
@@ -730,7 +869,7 @@
   // от угла участка, поэтому положение старых вершин сдвигается на отступ.
   function buildDistricts(site, form, seed, rotation = 0, character = 'auto') {
     let previous = null;
-    for (const n of [101, 201, 401]) {
+    for (const n of [101, 201, 401, 801]) {
       if (n > site.n) break;
       const pad = (site.n - n) / 2;
       const crop = source => {
@@ -773,11 +912,14 @@
         if (crossing) { bridge = crossing.bridge; tip = crossing.tip; retained.push(...crossing.lots); }
       }
       if (bridge && n >= 201) bankGrowth = riverbank.grow(stage, cells, tip, mixSeed(seed), form, bridge, bankGrowth);
+      if (previous) joinStreets(cells, fixed, bridge);
       if (!objects.some(o => o.kind === 'pier') && stage.water?.some(Boolean)) {
         const pier = details.pier(stage, cells, fixed, bridge, seed);
         if (pier) objects.push(pier);
       }
-      const plan = geometry(cells);
+      // На промежуточных шагах нужны только кварталы. Внешний контур
+      // и мостовые берём из окончательной сетки.
+      const plan = 2*n-1>site.n ? geometry(cells) : {blocks:contours(cells,v=>v===BLOCK)};
       plan.character = details.cityCharacter(character, form, objects.some(o => o.kind === 'pier'), seed);
       if (previous?.plan.walls) {
         const walls = cityWalls.openStreets(cityWalls.shift(previous.plan.walls, n - previous.n), cells, n);
@@ -790,47 +932,24 @@
       const buildable = plan.walls ? cells.slice() : cells;
       cityWalls.reserve(buildable, plan.walls, 2);
       plan.hall = hall?.length ? hall : marketHall(buildable);
-      const allLots = houseLots(buildable, seed, plan.blocks, retained);
-      const reserved = details.placeObjects(objects, allLots, retained.length, form, stage, seed, plan.character, bankGrowth?.squarePoint);
+      const wards = quarters.grow(stage, cells, seed, plan.character, objects.find(o => o.kind === 'pier'), tip,
+        bankGrowth?.squarePoint, previous?.wards);
+      const allLots = houseLots(buildable, seed, plan.blocks, retained, wards, plan.hall);
+      const reserved = details.placeObjects(objects, allLots, retained.length, form, stage, seed,
+        plan.character, bankGrowth?.squarePoint, wards, quarters.landmarks);
       // Объекты младшего города занимают те же участки при расширении.
       for (let i = 0; i < inherited; i++) if (previous.reserved.has(i)) reserved.add(i);
       plan.objects = objects;
       if (bridge) plan.bridge = bridge;
-      previous = { n, cells, plan, lots: allLots.filter((_, i) => !reserved.has(i)), allLots, reserved, tip, bankGrowth };
+      previous = { n, cells, plan, lots: allLots.filter((_, i) => !reserved.has(i)), allLots, reserved, tip, bankGrowth, wards };
     }
     if (!previous) return null;
     const { n, cells, plan, lots } = previous;
+    plan.town = quarters.serialize(previous.wards, seed, contours);
     return { n, cells, plan, lots };
   }
 
-  function readCities(raw) {
-    if (raw == null) return [];
-    const ids = new Set();
-    const valid = Array.isArray(raw) && raw.every(city => {
-      if (!city || typeof city.id !== 'string' || !city.id || ids.has(city.id) ||
-          !Number.isFinite(city.x) || !Number.isFinite(city.y) ||
-          !Number.isFinite(city.size) || city.size <= 0 || !Number.isInteger(city.seed) ||
-          !layouts.includes(city.form)) return false;
-      ids.add(city.id);
-      const plan = city.plan;
-      if (!plan || !Number.isFinite(plan.extent) || plan.extent <= 0 || (!plan.footprint?.length &&
-          !(plan.manual === true && (plan.houses?.length || plan.objects?.length)))) return false;
-      if (plan.network !== undefined && !window.AF.CityNetwork?.valid(plan.network, plan.extent)) return false;
-      if (plan.houseLocks !== undefined && (!Array.isArray(plan.houseLocks) ||
-          plan.houseLocks.length !== plan.houses?.length || !plan.houseLocks.every(v => typeof v === 'boolean'))) return false;
-      if (!details.valid(plan) || !cityWalls.valid(plan.walls, plan.extent)) return false;
-      if (plan.houseAssets != null && (!Array.isArray(plan.houseAssets) ||
-          plan.houseAssets.length !== plan.houses?.length ||
-          !plan.houseAssets.every(rel => rel === null || (typeof rel === 'string' && rel.length > 0)))) return false;
-      if (plan.hall != null && (!Array.isArray(plan.hall) || !plan.hall.every(r=>r?.length===8))) return false;
-      if (city.density !== undefined && (!Number.isInteger(city.density) || city.density < 0 || city.density > 100)) return false;
-      return [plan.footprint, plan.blocks, plan.square, plan.houses ?? [], plan.yards ?? [], plan.hall ?? [], plan.reservedLots ?? []].every(rings => Array.isArray(rings) &&
-        rings.every(ring => Array.isArray(ring) && ring.length >= 6 && ring.length % 2 === 0 &&
-          ring.every(v => Number.isFinite(v) && v >= 0 && v <= plan.extent)));
-    });
-    if (!valid) throw new Error(window.AF.I18n.t('Повреждены данные города.'));
-    return raw;
-  }
+  const readCities = raw => window.AF.CityData.readCities(raw);
 
   function contains(city, point) {
     const u = (point.x - city.x) / city.size + 0.5, v = (point.y - city.y) / city.size + 0.5;
@@ -901,8 +1020,8 @@
 
   // Слегка скругляем ступени городской сетки только при рисовании.
   const groundPaths = new WeakMap();
-  function groundPath(rings) {
-    let path = groundPaths.get(rings);
+  function groundPath(rings,key=rings) {
+    let path = groundPaths.get(key);
     if (path) return path;
     path = new Path2D();
     for (const original of rings) {
@@ -922,8 +1041,36 @@
       }
       path.closePath();
     }
-    groundPaths.set(rings, path);
+    groundPaths.set(key, path);
     return path;
+  }
+
+  const groundBounds=new WeakMap();
+  // Не сглаживаем тысячи дворов за экраном. Внешний контур и отверстия
+  // отбираем по пересечению прямоугольников, даже если все вершины снаружи.
+  function visibleGround(c,m,extent) {
+    if (m.b || m.c || m.a<=0 || m.d<=0 ||
+        m.a*extent<c.canvas.width*1.25 && m.d*extent<c.canvas.height*1.25) return groundPath;
+    const x0=-m.e/m.a-5, x1=(c.canvas.width-m.e)/m.a+5;
+    const y0=-m.f/m.d-5, y1=(c.canvas.height-m.f)/m.d+5;
+    return rings=>{
+      const path=new Path2D();
+      for (const ring of rings) {
+        let box=groundBounds.get(ring);
+        if (!box) {
+          let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+          for (let i=0;i<ring.length;i+=2) {
+            l=Math.min(l,ring[i]); t=Math.min(t,ring[i+1]);
+            r=Math.max(r,ring[i]); b=Math.max(b,ring[i+1]);
+          }
+          box={l,t,r,b};
+          groundBounds.set(ring,box);
+        }
+        if (box.l<=x1 && box.r>=x0 && box.t<=y1 && box.b>=y0)
+          path.addPath(groundPath([ring],ring));
+      }
+      return path;
+    };
   }
 
   const groundPatterns = new Map();
@@ -1069,14 +1216,64 @@
     ctx.restore();
   }
 
+  // При отсечении одного и того же векторного контура границей полосы
+  // Canvas меняет покрытие субпикселей. В PNG (1:1) берём целый отпечаток
+  // города и копируем целые пиксели. Кэш ограничен последними 16 городами.
+  const prints = new WeakMap(), printOrder = [];
   function drawPlan(ctx, plan, x, y, size, selectionWidth = 0, imageFor) {
+    const m = ctx.getTransform();
+    if (size <= 256 && size / plan.extent < .4 && !selectionWidth &&
+        m.a === 1 && m.d === 1 && !m.b && !m.c && Number.isInteger(m.e) && Number.isInteger(m.f)) {
+      const left = Math.floor(x - size / 2) - 3, top = Math.floor(y - size / 2) - 3;
+      const dx = x - left, dy = y - top, side = Math.ceil(size) + 7;
+      let item = prints.get(plan);
+      if (!item || item.dx !== dx || item.dy !== dy || item.size !== size ||
+          item.houses !== plan.houses || item.material !== plan.walls?.material) {
+        const canvas = new OffscreenCanvas(side, side);
+        paintPlan(canvas.getContext('2d', {willReadFrequently:true}), plan, dx, dy, size, 0, imageFor);
+        item = { canvas, dx, dy, size, houses:plan.houses, material:plan.walls?.material };
+      }
+      if (!plan.houseAssets) {
+        if (!prints.has(plan)) printOrder.push(new WeakRef(plan));
+        if (printOrder.length > 16) prints.delete(printOrder.shift().deref());
+        prints.set(plan,item);
+      }
+      ctx.drawImage(item.canvas, left, top);
+      return;
+    }
+    paintPlan(ctx, plan, x, y, size, selectionWidth, imageFor);
+  }
+
+  function paintPlan(ctx, plan, x, y, size, selectionWidth, imageFor) {
     ctx.save();
     ctx.translate(x - size / 2, y - size / 2);
     ctx.scale(size / plan.extent, size / plan.extent);
     const transform = ctx.getTransform(), pixels = Math.hypot(transform.a, transform.b);
-    const footprint = groundPath(plan.footprint), blocks = groundPath(plan.blocks), plaza = groundPath(plan.square);
+    const ground = plan.town ? visibleGround(ctx,transform,plan.extent) : groundPath;
+    const footprint = ground(plan.footprint), blocks = ground(plan.blocks), plaza = ground(plan.square);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'medium';
+    if (plan.town) {
+      globalThis.AF.CityScene.draw(ctx,plan,pixels,{footprint,blocks,plaza,groundPath:ground,pathFor},imageFor,drawHouseAsset);
+    } else paintLegacy(ctx,plan,pixels,footprint,blocks,plaza,imageFor);
+    if (plan.town) globalThis.AF.CityLandmarks.crossings(ctx,plan,pixels);
+    else {
+      cityWalls.draw(ctx, plan.walls, pixels);
+      details.draw(ctx, plan);
+    }
+    if (selectionWidth > 0) {
+      ctx.strokeStyle = '#ffcd64';
+      ctx.lineWidth = selectionWidth * plan.extent / size;
+      ctx.stroke(footprint);
+      if (!plan.footprint.length) {
+        ctx.stroke(pathFor(plan.houses || []));
+        for (const obj of plan.objects || []) ctx.stroke(pathFor([obj.ring], obj));
+      }
+    }
+    ctx.restore();
+  }
+
+  function paintLegacy(ctx,plan,pixels,footprint,blocks,plaza,imageFor) {
     ctx.save();
     ctx.clip(footprint, 'evenodd');
     ctx.fillStyle = '#d8c6a4';
@@ -1114,27 +1311,20 @@
       } else {
         for (let i = 0; i < plan.houses.length; i++) {
           const ring = plan.houses[i], rel = plan.houseAssets?.[i], img = rel && imageFor?.(rel);
+          if (img?.overlay) continue;
           if (img?.width && img.height) drawHouseAsset(ctx, ring, img);
           else paintRoof(ctx, houseSquare(ring), pixels);
         }
       }
     }
     for (const hall of plan.hall || []) paintRoof(ctx, hall, pixels, true);
-    cityWalls.draw(ctx, plan.walls, pixels);
-    details.draw(ctx, plan);
-    if (selectionWidth > 0) {
-      ctx.strokeStyle = '#ffcd64';
-      ctx.lineWidth = selectionWidth * plan.extent / size;
-      ctx.stroke(footprint);
-      if (!plan.footprint.length) {
-        ctx.stroke(pathFor(plan.houses || []));
-        for (const obj of plan.objects || []) ctx.stroke(pathFor([obj.ring], obj));
-      }
-    }
-    ctx.restore();
   }
 
-  function drawTerrain(canvas, site) {
+  function drawTerrain(canvas, site, plan) {
+    if (plan?.town) {
+      globalThis.AF.CityScene.landscape(canvas,site,plan.extent,contours,groundPath);
+      return;
+    }
     const { n: N, centerIndex: CENTER } = site;
     if (canvas.width !== N) canvas.width = canvas.height = N;
     const ctx = canvas.getContext('2d');
@@ -1153,11 +1343,13 @@
   }
 
   function draw(canvas, site, plan) {
+    if (screen) return screen.preview(canvas,site,plan);
     drawTerrain(canvas, site);
     drawPlan(canvas.getContext('2d'), plan, site.n / 2, site.n / 2, site.n - 1);
   }
 
-  const api = { sampleSite, generate, buildDistricts, geometry, houseLots, housesAt, readCities, contains,
-    draw, drawTerrain, drawPlan, editGrid, streetLots, fitsBlock, houseSquare, paintRoof };
+  const screen = typeof window !== 'undefined' && window.AF.CityScreen;
+  const api = { drawView:screen?.draw, whenReady:screen?.whenReady, outline:groundPath, sampleSite, generate, buildDistricts, geometry, houseLots, housesAt, readCities, contains,
+    draw, drawTerrain, drawPlan, drawHouseAsset, fillRings, editGrid, streetLots, fitsBlock, houseSquare, paintRoof };
   (typeof window !== 'undefined' ? window : self).AF.CityPreview = api;
 })();

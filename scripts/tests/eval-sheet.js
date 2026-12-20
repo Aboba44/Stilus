@@ -18,7 +18,8 @@
     steps: stepBtns.length,
     types: document.querySelectorAll('#world-types .type-option').length,
     layers: document.querySelectorAll('#start-layers input[type=checkbox]').length,
-    sliders: document.querySelectorAll('#start-screen [data-gen]').length,
+    sliders: document.querySelectorAll('#start-screen input[type=range][data-gen]').length,
+    selectors: document.querySelectorAll('#start-screen select[data-gen]').length,
     panelSliders: document.querySelectorAll('.panel [data-gen]').length,
     generateButtons: document.querySelectorAll('[data-action="generate-world"]').length,
     legacy: document.querySelectorAll('#start-legacy .size-option').length
@@ -27,11 +28,11 @@
   if (out.counts.steps !== 7) fail('ступеней размера не 7');
   if (out.counts.types !== 8) fail('типов мира не 8');
   if (out.counts.layers !== 4) fail('галочек слоёв не 4');
-  // 15: базовые 9 + климат (4) + озёрность + ширина отмели.
-  if (out.counts.sliders !== 15) fail('ползунков в меню не 15');
+  if (out.counts.sliders !== 20) fail('ползунков в меню не 20');
+  if (out.counts.selectors !== 2) fail('не найдены два списка настроек климата');
   if (out.counts.panelSliders !== 0) fail('в правой панели остались ползунки генератора');
   if (out.counts.generateButtons !== 0) fail('кнопка «Сгенерировать мир» ещё на месте');
-  if (out.counts.legacy !== 5) fail('готовых размеров не 5');
+  if (out.counts.legacy !== 0) fail('вернулись устаревшие готовые размеры');
 
   // --- матрица: каждая пропорция × каждая ступень -----------------------
   let worstArea = 0;
@@ -132,11 +133,15 @@
   out.climateOff = {
     eqDisabled: document.querySelector('[data-gen="climateEq"]').disabled,
     wetDisabled: document.querySelector('[data-gen="climateWet"]').disabled,
+    presetDisabled: document.querySelector('[data-gen="climatePreset"]').disabled,
+    qualityDisabled: document.querySelector('[data-gen="climateQuality"]').disabled,
     rowClass: document.querySelector('[data-gen-row="climate"]').className
   };
   if (!out.climateOff.eqDisabled || !out.climateOff.wetDisabled) fail('ползунки климата не погасли');
+  if (!out.climateOff.presetDisabled || !out.climateOff.qualityDisabled) fail('списки климата остались доступны');
   climate.checked = true;
   climate.dispatchEvent(new Event('change', { bubbles: true }));
+  if (document.querySelector('#start-screen select[data-gen]:disabled')) fail('списки климата не включились');
 
   // Ползунок отмели должен доходить до состояния и перерисовывать подпись.
   const shore = document.querySelector('[data-gen="shore"]');

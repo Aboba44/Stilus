@@ -12,6 +12,7 @@
     throw Error('Не дождались: ' + label);
   };
   const event = (node, type) => node.dispatchEvent(new Event(type, { bubbles: true }));
+  const climateReady = () => until(() => !$('busy').classList.contains('show'), 'пересчёт климата');
   const action = async name => { window.__stilusAction(name); await wait(70); };
   const tool = name => (name === 'height' ? document.querySelector('[data-action="set-height-raise"]')
     : document.querySelector(`[data-tool="${name}"]`)).click();
@@ -41,15 +42,14 @@
   const section = name => {
     $('climate-toggle').click();
     const menu = $('climate-drawer');
-    ok(!menu.inert && $('systems-drawer').inert && $('tools-drawer').inert, 'Открыто только меню климата');
+    ok(!menu.inert && $('land-flyout').inert && $('water-flyout').inert && $('tools-drawer').inert, 'Открыто только меню климата');
     const button = menu.querySelector('[data-climate-section="' + name + '"]');
     const rect = button.getBoundingClientRect();
     ok(rect.left >= 0 && rect.right <= innerWidth && button.scrollWidth <= button.clientWidth + 1, 'Размещение кнопки ' + name);
     button.click();
     ok(menu.inert && button.getAttribute('aria-pressed') === 'true', 'Выбран раздел ' + name);
   };
-  $('systems-toggle').click();
-  ok(!$('systems-drawer').querySelector('[data-climate-section]'), 'Климатические кнопки остались в системах');
+  $('water-tool').click();
   section('world');
   if (!doc.climate.seasons) $('season-enable').click();
   const available = () => [...$('season-layer').options].filter(o => !o.disabled).map(o => o.value).join(',');
@@ -83,7 +83,9 @@
   const generated = snapshot(), count = st.undo.length;
   const originalSeed = doc.climate.seed;
   change('climate-heat', 1); event($('climate-heat'), 'change');
+  await climateReady();
   change('climate-heat', 0); event($('climate-heat'), 'change');
+  await climateReady();
   ok(originalSeed === doc.world.seed && originalSeed === doc.climate.seed, 'При пересчёте сменился seed климата');
   ok(same(generated.precip, doc.climate.precip) && same(generated.biome, doc.climate.biome) &&
     same(generated.temp, doc.climate.temp), 'Ползунок туда и обратно изменил осадки, температуру или биомы');
@@ -92,6 +94,7 @@
   const before = snapshot();
   for (const value of [2, 4, 6]) change('climate-heat', value);
   event($('climate-heat'), 'change');
+  await climateReady();
   const after = snapshot();
   ok(st.undo.length === countAfterRoundtrip + 1 && countAfterRoundtrip === count + 2, 'Один жест температуры создал не один шаг истории');
   ok(doc.world.params.climate.heat === 6 && !same(doc.climate.temp, before.temp), 'Температура не пересчиталась');
@@ -118,6 +121,7 @@
   for (const [id, value] of [['climate-equator', 35], ['climate-band', 150], ['climate-wet', 120]]) {
     const old = snapshot(), n = st.undo.length;
     change(id, value); event($(id), 'change');
+    await climateReady();
     const next = snapshot();
     ok(st.undo.length === n + 1, 'Нет шага истории: ' + id);
     await action('undo'); ok(matches(old), 'Нет точной отмены: ' + id);
@@ -136,6 +140,7 @@
   send('pointerdown', doc.w / 2, y);
   send('pointermove', doc.w / 2, y + 60);
   send('pointerup', doc.w / 2, y + 60);
+  await climateReady();
   const dragAfter = snapshot();
   ok(dragAfter.equator !== dragBefore.equator, 'Экватор не переместился');
   await action('undo'); ok(matches(dragBefore), 'Отмена перетаскивания экватора');
@@ -147,11 +152,13 @@
   doc.biomePaint.set(0, 65536);
   const locked = snapshot();
   change('climate-heat', 5); event($('climate-heat'), 'change');
+  await climateReady();
   ok(doc.biomePaint.get(0) === 65536, 'Закрытый замок не защитил биом');
   await action('undo'); ok(matches(locked), 'Отмена с закрытым замком');
   $('biome-lock').click();
   const unlocked = snapshot(), unlockedCount = st.undo.length;
   change('climate-heat', 4); event($('climate-heat'), 'change');
+  await climateReady();
   const cleared = snapshot();
   ok(doc.biomePaint.size === 0 && st.undo.length === unlockedCount + 1, 'Сброс биомов отделён от шага климата');
   await action('undo'); ok(matches(unlocked), 'Одна отмена не вернула климат вместе с ручным биомом');

@@ -9,6 +9,7 @@
  *   node scripts/tests/hydro-audit.js --types=clusters,pangaea --seeds=1,7 --size=800x500
  *   node scripts/tests/hydro-audit.js --strict --summary --determinism
  *   node scripts/tests/hydro-audit.js --climate --lake-share=0.0002
+ *   node scripts/tests/hydro-audit.js --climate-v6 --realistic --strict --summary
  *   node scripts/tests/hydro-audit.js --rebuild --climate --types=pangaea --seeds=1 --max-straight=24
  *   node scripts/tests/hydro-audit.js --size=1600x1000 --sheet=shots/hydro-before-after.png
  */
@@ -29,7 +30,10 @@ const value = (name, fallback) => {
 };
 const strict = argv.includes('--strict');
 const summary = argv.includes('--summary');
-const climate = argv.includes('--climate');
+const latestClimate = argv.includes('--climate-v5') || argv.includes('--climate-v6');
+const climate = latestClimate || argv.includes('--climate');
+const preset = argv.includes('--realistic') ? 'realistic' : 'simple';
+if (!latestClimate && preset === 'realistic') throw new Error('Укажите --climate-v6 или --climate-v5 для правдоподобного расчёта');
 const determinism = argv.includes('--determinism');
 const rebuild = argv.includes('--rebuild');
 const maxStraight = Number(value('max-straight', 'Infinity'));
@@ -51,11 +55,13 @@ global.document = {
     })
   })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'hydro.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate-transport.js', 'climate.js', 'ocean-flow.js', 'hydro.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const AF = global.window.AF;
-const { WorldGen, WorldTypes, Hydro } = AF;
+const { WorldGen, WorldTypes, Hydro, Tectonics } = AF;
+const climateParams = latestClimate ? { v: argv.includes('--climate-v6') ? 6 : 5, seasonVersion: 5, tilt: 23.5, preset, quality: 'standard' }
+  : climate ? { v: 2 } : null;
 const lakeMinShare = Number(value('lake-share', Hydro.lakeMinShareFrom()));
 if (!Number.isInteger(W) || !Number.isInteger(H) || W < 64 || H < 64 || !types.length || !seeds.length ||
     !Number.isFinite(lakeMinShare) || lakeMinShare < 0) throw new Error('Проверьте --size, --types, --seeds и --lake-share');
@@ -374,7 +380,8 @@ async function audit(type, seed) {
     islands: 0.55, coast: 0.65, rivers: 0
   }, () => {});
   const opts = { mask: world.mask, w: W, h: H, seed, rivers: 0.45, carveLakes: true, cleanSourceLakes: true,
-    lakeMinShare, climate: climate ? { v: 2 } : null, tectonics: climate ? 1 : 0, plates: world.plates, hotspots: world.hotspots,
+    lakeMinShare, climate: climateParams, tectonics: climate ? 1 : 0, plates: world.plates, hotspots: world.hotspots,
+    ...(latestClimate ? { world, widthKm: 40000, tectonicVersion: Tectonics.VERSION, crust: world.params.crust } : {}),
     debug: true };
   if (rebuild) {
     opts.mask = Hydro.build(opts).carvedMask || world.mask;
@@ -383,6 +390,10 @@ async function audit(type, seed) {
   }
   const before = beforeAF && beforeAF.Hydro.build(opts);
   const hydro = Hydro.build(opts);
+  if (latestClimate && (hydro.climate?.version !== 5 || hydro.climate.settings?.preset !== preset ||
+    hydro.climate.seasons?.version !== 5 || !hydro.climate.ocean)) {
+    throw new Error('Аудит требует климат v5 с выбранным пресетом и расчётом океана');
+  }
   if (sheet) capturePanels({ ...world, mask: opts.mask }, before, hydro, type, seed);
   const mask = hydro.carvedMask || opts.mask;
   let hash;
@@ -496,7 +507,7 @@ function lakeRasterSize(mask, w, h, hydro, c) {
   }
   const sum = (key) => rows.reduce((n, r) => n + key(r), 0);
   const report = {
-    size: `${W}x${H}`, worlds: rows.length, climate, rebuild, lakeMinShare,
+    size: `${W}x${H}`, worlds: rows.length, climate, climateParams, rebuild, lakeMinShare,
     totals: {
       rivers: sum((r) => r.rivers), lakes: sum((r) => r.lakes),
       isolatedLakes: sum((r) => r.isolatedLakes), mouthGaps: sum((r) => r.mouthGaps),

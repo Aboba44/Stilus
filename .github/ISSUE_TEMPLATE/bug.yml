@@ -13,7 +13,7 @@ body:
     attributes:
       label: Stilus version
       description: Visible in the title bar or in the release page you downloaded.
-      placeholder: "2.0.0"
+      placeholder: "2.1.0"
     validations:
       required: true
 

@@ -45,13 +45,13 @@
   check(doc.climate.seasons.version === 2 && !doc.climate.seasons.wind, 'При открытии сохранены прежние сезоны');
   const v3Rain = doc.climate.precip.slice();
   action('edit-climate'); $('climate-upgrade').click();
-  check(doc.climate.version === 4 && doc.climate.ocean, 'Явное обновление модели');
+  check(doc.climate.version === Climate.VERSION && doc.climate.ocean, 'Явное обновление модели');
   action('undo');
   await until(() => doc.climate.version === 3 && st.redo.length > 0, 'Отмена обновления');
   check(doc.climate.precip.every((v,i) => v === v3Rain[i]), 'Отмена восстановила прежний климат');
   check(doc.climate.seasons.version === 2, 'Отмена восстановила прежние сезоны');
   action('redo');
-  await until(() => doc.climate.version === 4 && st.redo.length === 0, 'Возврат к новой модели');
+  await until(() => doc.climate.version === Climate.VERSION && st.redo.length === 0, 'Возврат к новой модели');
   check(doc.climate.gw === gw && doc.climate.gh === gh, 'Размер климатической сетки');
   const closed = field();
   check(doc.climate.seasons.version === Climate.SEASON_VERSION && doc.climate.seasons.wind && doc.climate.seasons.soil,

@@ -586,10 +586,11 @@
         ctx.restore();
       }
 
+      window.AF.CityScreen?.begin(ctx);
       for (const city of doc.cities || []) {
         if (Math.abs(city.x - this.cx) > (vw / zoom + city.size) / 2 ||
             Math.abs(city.y - this.cy) > (vh / zoom + city.size) / 2) continue;
-        window.AF.CityPreview.drawPlan(ctx, city.plan, city.x, city.y, city.size, state.citySel === city.id ? 4 / zoom : 0, state.cityImage);
+        window.AF.CityPreview.drawView(ctx, city.plan, city.x, city.y, city.size, state.citySel === city.id ? 4 / zoom : 0, state.cityImage, state.cityRefresh);
       }
 
       if (state.grid) this.#drawGrid(ctx, doc);
@@ -703,7 +704,7 @@
       if (state.citySite) {
         const { x, y, size } = state.citySite;
         ctx.save();
-        window.AF.CityPreview.drawPlan(ctx, state.citySite.plan, x, y, size);
+        window.AF.CityPreview.drawView(ctx, state.citySite.plan, x, y, size, 0, null, state.cityRefresh);
         ctx.lineWidth = 2.5 / zoom;
         ctx.strokeStyle = '#443b30';
         ctx.strokeRect(x - size / 2, y - size / 2, size, size);
@@ -712,6 +713,7 @@
         ctx.strokeRect(x - size / 2, y - size / 2, size, size);
         ctx.restore();
       }
+      window.AF.CityScreen?.end(ctx);
 
       // Линейка — временная аннотация, не часть документа.
       if (state.ruler && state.ruler.a && state.ruler.b) {

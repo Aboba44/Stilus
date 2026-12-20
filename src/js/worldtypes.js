@@ -61,6 +61,11 @@
     widthKm: [1000, 1000000]
   });
 
+  const GEN_CHOICES = {
+    climatePreset: ['simple', 'realistic'],
+    climateQuality: ['economy', 'standard', 'high']
+  };
+
   const GEN_DEFAULTS = {
     type: 'clusters',
     land: WT.land != null ? WT.land : 22,
@@ -79,6 +84,8 @@
     islandSize: pct(WT.islandSize, 145),
     lakes: 50,
     shore: 34,
+    climatePreset: 'simple',
+    climateQuality: 'standard',
     climateEq: 50,
     climateHeat: 0,
     climateWet: 100,
@@ -155,6 +162,7 @@
     RANGES,
     FIELDS,
     GEN_RANGES,
+    GEN_CHOICES,
     GEN_DEFAULTS,
     totalContinents,
     cleanName,

@@ -69,6 +69,7 @@
     const work = window.AF.CityWorkshop.workshop({session:()=>edit, canvas, ctx, paint, controls,
       metrics, position, hint, overlaps, shape, imageFor});
     function controls() {
+      if (edit.inspect) return;
       const adding = edit.adding, selected = edit.selected >= 0;
       $('city-edit-select').setAttribute('aria-pressed', String(!adding));
       $('city-edit-add').setAttribute('aria-pressed', String(adding));
@@ -101,9 +102,12 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       ctx.translate(w / 2, h / 2); ctx.scale(scale, scale); ctx.translate(-edit.cx, -edit.cy);
-      const { plan, terrain } = edit, size = plan.extent, step = size / (terrain.width - 1);
+      const { plan, terrain } = edit, size = plan.extent, step = size / (edit.site.n - 1);
       ctx.drawImage(terrain, -step / 2, -step / 2, size + step, size + step);
-      city.drawPlan(ctx, work.display(), size / 2, size / 2, size, 0, imageFor);
+      window.AF.CityScreen.begin(ctx);
+      city.drawView(ctx, edit.inspect ? plan : work.display(), size / 2, size / 2, size, 0, imageFor, paint);
+      window.AF.CityScreen.end(ctx);
+      if (edit.inspect) return;
       function mark(ring, fill, stroke) {
         if (!ring) return;
         ctx.beginPath(); ctx.moveTo(ring[0], ring[1]);
@@ -114,13 +118,20 @@
       if (edit.adding) {
         for (const slot of edit.free) mark(slot.ring, 'rgba(33,105,86,.18)', '#477765');
         if (edit.hover) {
-          const square = city.houseSquare(edit.hover.house);
-          city.paintRoof(ctx, square, scale * dpr);
-          mark(square, 'transparent', '#164a3e');
+          const house=edit.hover.house;
+          if (plan.town) {
+            city.drawPlan(ctx,{extent:size,town:plan.town,footprint:[],blocks:[],square:[],
+              houses:[house],yards:[edit.hover.yard]},size/2,size/2,size);
+            mark(house,'transparent','#164a3e');
+          } else {
+            const square = city.houseSquare(house);
+            city.paintRoof(ctx, square, scale * dpr);
+            mark(square, 'transparent', '#164a3e');
+          }
         }
       } else if (edit.selected >= 0) {
         const ring = plan.houses[edit.selected];
-        mark(plan.houseAssets?.[edit.selected] ? ring : city.houseSquare(ring), 'transparent', '#f0b548');
+        mark(plan.town || plan.houseAssets?.[edit.selected] ? ring : city.houseSquare(ring), 'transparent', '#f0b548');
       }
       work.overlay(mark, scale);
     }
@@ -134,10 +145,10 @@
       edit.adding = adding; edit.selected = -1; edit.hover = null;
       if (adding) {
         edit.slots ??= city.streetLots(edit.plan, edit.grid, edit.original.seed);
-        const used = occupied(), free = [];
+        const reserve = window.AF.CityDistrict.occupancy(edit.plan.extent,occupied(),overlaps), free = [];
         for (const lot of edit.removed.concat(edit.slots)) {
           const site = shape(outline(lot));
-          if (!used.some(other => overlaps(site, other)) && !free.some(other => overlaps(site, other))) {
+          if (reserve(site)) {
             free.push({ ...site, ...lot });
           }
         }
@@ -221,31 +232,39 @@
     $('city-edit-remove').onclick = remove;
     $('city-edit-cancel').onclick = () => dialog.close();
     $('city-edit-done').onclick = () => {
-      if (edit.plan !== edit.original.plan) onCommit(edit.original, edit.plan);
+      if (!edit.inspect && edit.plan !== edit.original.plan) onCommit(edit.original, edit.plan);
       dialog.close();
     };
-    dialog.addEventListener('close', () => { if (!dialog.open) { work.close(); edit = null; drag = null; } });
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) {
+        window.AF.CityScreen.begin(ctx);
+        window.AF.CityScreen.end(ctx);
+        work.close(); edit = null; drag = null;
+      }
+    });
     dialog.addEventListener('keydown', e => {
+      if (edit?.inspect) return;
       if(work.key(e) || ['INPUT','SELECT'].includes(e.target.tagName)) return;
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); }
     });
     canvas.onwheel = e => {
       e.preventDefault();
       const p = position(e);
-      edit.zoom = Math.min(12, Math.max(0.65, edit.zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
+      const limit=Math.max(12,edit.plan.extent/28);
+      edit.zoom = Math.min(limit, Math.max(0.65, edit.zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
       const q = position(e);
       edit.cx += p.x - q.x; edit.cy += p.y - q.y;
       paint();
     };
     canvas.onpointerdown = e => {
       canvas.focus({preventScroll:true});
-      if(work.down(e)) return;
+      if(!edit.inspect && work.down(e)) return;
       if (e.button !== 0 || !e.isPrimary) return;
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: edit.cx, cy: edit.cy, moved: false };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ввод без активного указателя */ }
     };
     canvas.onpointermove = e => {
-      if(work.move(e)) return;
+      if(!edit.inspect && work.move(e)) return;
       if (drag && e.pointerId === drag.id) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.hypot(dx, dy) >= 3) drag.moved = true;
@@ -262,32 +281,45 @@
         const object = edit.plan.objects?.find(o => hit(o.ring, p.x, p.y));
         const name = bridge && hit(bridge.ring, p.x, p.y) ?
           (bridge.kind === 'road' ? 'Дорожный мост' : 'Пешеходный мостик') : window.AF.CityDetails.names[object?.kind];
-        canvas.title = name ? t(name) : '';
+        const kind=edit.plan.town && window.AF.CityQuarters.index(edit.plan.town)(p.x,p.y);
+        const ward=window.AF.CityQuarters.profiles[kind]?.name;
+        canvas.title=name ? t(name) : ward ? t(ward) : '';
       }
     };
     canvas.onpointerup = e => {
-      if(work.up(e)) return;
+      if(!edit.inspect && work.up(e)) return;
       if (!drag || drag.id !== e.pointerId) return;
-      if (!drag.moved && ('select' === $('city-work-tool').value)) selectAt(position(e));
+      if (!edit.inspect && !drag.moved && ('select' === $('city-work-tool').value)) selectAt(position(e));
       drag = null;
     };
     canvas.onpointercancel = canvas.onlostpointercapture = () => { drag = null; if(edit) work.cancel(); };
     canvas.onpointerleave = () => { canvas.title = ''; if (edit?.hover) { edit.hover = null; paint(); } };
     new ResizeObserver(paint).observe(canvas);
-    return (doc, original) => {
+    return (doc, original, previewSite = null) => {
       canvas.title = '';
-      const plan = original.plan, site = city.sampleSite(doc, original, original.size);
+      const inspect=!!previewSite;
+      const plan = original.plan, site = previewSite || city.sampleSite(doc, original, original.size);
       const terrain = document.createElement('canvas');
-      city.drawTerrain(terrain, site);
+      city.drawTerrain(terrain, site, plan);
       const rings=[...plan.footprint,...(plan.houses || []),...(plan.yards || []),...(plan.hall || []),
         ...(plan.objects || []).map(o=>o.ring),...(plan.walls?.runs || []),...(plan.bridge?[plan.bridge.ring]:[])];
       const boxes = rings.length ? rings.map(bounds) : [bounds([0,0,plan.extent,plan.extent])];
       const left = Math.min(...boxes.map(b => b.left)), right = Math.max(...boxes.map(b => b.right));
       const top = Math.min(...boxes.map(b => b.top)), bottom = Math.max(...boxes.map(b => b.bottom));
-      edit = { original, plan, site, terrain, grid: city.editGrid(plan, site), selected:-1, removed: [], free: [],
+      edit = { original, plan, site, inspect, terrain, grid: inspect ? null : city.editGrid(plan, site), selected:-1, removed: [], free: [],
         width: Math.max(1, right - left) * 1.08, height: Math.max(1, bottom - top) * 1.08,
         cx: (left + right) / 2, cy: (top + bottom) / 2, zoom: 1 };
-      work.open(); dialog.showModal(); mode(false);
+      dialog.classList.toggle('inspecting',inspect);
+      const title=$('city-editor-title');
+      title.dataset.i18n=inspect?'Предпросмотр города':'Редактировать город';
+      title.textContent=t(title.dataset.i18n);
+      if (inspect) {
+        $('city-edit-done').disabled=false;
+        hint('Приближайте колесом, перемещайте план мышью. Наведите указатель на квартал, чтобы узнать его тип.');
+        dialog.showModal(); paint();
+      } else {
+        work.open(); dialog.showModal(); mode(false);
+      }
     };
   }
   window.AF.CityEditor = { bind };

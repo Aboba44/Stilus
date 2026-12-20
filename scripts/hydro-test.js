@@ -56,7 +56,8 @@ const out = process.argv[2] || path.join(root, 'shots', 'hydro.png');
 const W = Number(process.argv[3] || 1600);
 const H = Number(process.argv[4] || 1000);
 const seed = Number(process.argv[5] || 20261127);
-const type = process.env.WORLD_TYPE || 'clusters';
+// Для этого seed у Пангеи есть впадины с питающими реками.
+const type = process.env.WORLD_TYPE || 'pangaea';
 const density = process.env.RIVERS != null ? Number(process.env.RIVERS) : 0.45;
 
 const failures = [];

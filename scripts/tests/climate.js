@@ -33,7 +33,7 @@ global.document = {
     })
   })
 };
-for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
+for (const file of ['appearance.js', 'mapdoc.js', 'worldgen.js', 'tectonics.js', 'climate-transport.js', 'climate.js', 'ocean-flow.js', 'hydro.js', 'mountains.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const { WorldGen, WorldTypes, Hydro, Climate } = global.window.AF;
@@ -444,7 +444,7 @@ function shadowPairs(c, elev, land, latFrom, latTo) {
         if (a < 18 || a > 38) continue;
         // Источник морской поправки — последняя вода по зональному ветру.
         const dir = Climate.zonalWind(a) >= 0 ? 1 : -1;
-        const target = Climate.seaTempAt(lat);
+        const target = Climate.seaTempAt(lat, updated.heat, updated.version);
         for (let gx = 0; gx < cl.gw; gx++) {
           const i = gy * cl.gw + gx;
           if (!cl.land[i]) continue;

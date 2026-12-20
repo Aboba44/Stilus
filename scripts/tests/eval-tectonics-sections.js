@@ -51,7 +51,7 @@
   };
   const sections = ['overview', 'plate', 'boundary', 'crust', 'volcano', 'hotspot', 'events'];
   check($('tectonics-toggle').nextElementSibling === $('climate-toggle') &&
-    !$('systems-drawer').contains($('tectonics-tool')), 'Расположение меню');
+    $('tectonics-drawer').contains($('tectonics-tool')), 'Расположение меню');
   click('tectonics-toggle');
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   check($('tectonics-drawer').inert, 'Esc закрывает меню');

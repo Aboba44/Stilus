@@ -207,6 +207,7 @@
     });
     const hydro = AF.Hydro.build({
       w, h, mask, seed, climate: params.climate, rivers: params.rivers, widthKm: params.widthKm,
+      world: { w, h, seed, params, plates, hotspots },
       carveLakes: !tectonics, preserveSourceWater: true, lakeMinShare,
       tectonics, plates, hotspots, tectonicData
     });
@@ -222,7 +223,7 @@
       elev: Float32Array.from(heights.data, (height) => height / 255 * heights.max)
     };
     const mountains = AF.Mountains.build({
-      w, h, seed, terrain, rivers: hydro.rivers, reliefOnly: true, tectonics, tectonicData
+      w, h, seed, terrain, rivers: hydro.rivers, tectonics, tectonicData
     });
     const world = { w, h, seed, mask: hydro.carvedMask || mask, params, plates, hotspots, river: null };
     return { world, hydro, mountains };

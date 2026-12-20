@@ -55,11 +55,15 @@
       const out=before.filter(f=>!b.has(f.ring)),inc=after.filter(f=>!a.has(f.ring));
       if(!out.length&&!inc.length)return;
       const moving=new Set(inc.map(f=>f.ring));
-      const base={...to,houses:[],houseAssets:[],objects:(to.objects||[]).filter(o=>!moving.has(o.ring)),
+      if(out.length+inc.length>48)return;
+      const base={...to,houses:[],yards:[],houseAssets:[],objects:(to.objects||[]).filter(o=>!moving.has(o.ring)),
         hall:(to.hall||[]).filter(r=>!moving.has(r))};
-      (to.houses||[]).forEach((r,i)=>{if(!moving.has(r)){base.houses.push(r);base.houseAssets.push(to.houseAssets?.[i]);}});
+      (to.houses||[]).forEach((r,i)=>{if(!moving.has(r)){
+        base.houses.push(r);if(to.yards?.[i])base.yards.push(to.yards[i]);base.houseAssets.push(to.houseAssets?.[i]);
+      }});
       const pieces=(list,plan,incoming)=>list.map(f=>({ring:f.ring,centre:D.centre(f.ring),incoming,
-        mini:{extent:plan.extent,footprint:[],blocks:[],square:[],
+        mini:{extent:plan.extent,town:plan.town,footprint:[],blocks:[],square:[],
+          yards:f.kind==='house'&&plan.yards?.[f.i]?[plan.yards[f.i]]:[],
           houses:f.kind==='house'?[f.ring]:[],houseAssets:f.kind==='house'?[plan.houseAssets?.[f.i]]:[],
           hall:f.kind==='hall'?[f.ring]:[],objects:f.kind==='object'?[plan.objects[f.i]]:[]}}));
       const movingParts=[...pieces(landing?[]:out,from,false),...pieces(inc,to,true)];
@@ -295,7 +299,16 @@
       g.moved ||= N.dist(g.p,p)*metrics().scale>=3;g.q=p;
       if(g.type==='objects'&&g.moved&&selected.length){
         const d=snap({x:p.x-g.p.x,y:p.y-g.p.y},ev.altKey);
-        g.preview=transform(session().plan,selected,d.x,d.y);
+        const source=session().plan;
+        if(!g.base){
+          // Неподвижная часть имеет одну запись кэша на весь жест.
+          // Под указателем меняется только выбранная группа.
+          const picked=new Set(selected.map(item=>item.kind+item.i));
+          g.base={...D.housing(source,D.records(source).filter((_,i)=>!picked.has('house'+i))),
+            hall:(source.hall||[]).filter((_,i)=>!picked.has('hall'+i)),
+            objects:(source.objects||[]).filter((_,i)=>!picked.has('object'+i))};
+        }
+        g.preview=transform(source,selected,d.x,d.y);
       }
     }
     const box=g=>D.rectangle(Math.min(g.p.x,g.q.x),Math.min(g.p.y,g.q.y),Math.abs(g.p.x-g.q.x),Math.abs(g.p.y-g.q.y));
@@ -324,7 +337,7 @@
       else return false;
       ev.preventDefault();ev.stopPropagation();return true;
     }
-    function display(){return gesture?.preview||proposal?.plan||animation?.base||session().plan;}
+    function display(){return gesture?.base||proposal?.plan||animation?.base||session().plan;}
     function overlay(mark,scale){
       const e=session(),p=e.plan;
       if(animation){
@@ -344,6 +357,19 @@
       const dot=(q,color,r=3)=>{ctx.beginPath();ctx.arc(q.x,q.y,r/scale,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();};
       if(tool()==='select'||tool()==='place'){
         const current=gesture?.preview||p;
+        if(gesture?.preview){
+          const mini={extent:p.extent,town:p.town,footprint:[],blocks:[],square:[],
+            houses:[],yards:[],houseAssets:[],objects:[],hall:[]};
+          for(const {kind,i} of selected){
+            if(kind==='house'){
+              mini.houses.push(current.houses[i]);
+              mini.yards.push(current.yards?.[i]);
+              mini.houseAssets.push(current.houseAssets?.[i]);
+            }else if(kind==='hall')mini.hall.push(current.hall[i]);
+            else mini.objects.push(current.objects[i]);
+          }
+          city.drawPlan(ctx,mini,p.extent/2,p.extent/2,p.extent,0,imageFor);
+        }
         for(const key of selected){
           const ring=key.kind==='house'?current.houses?.[key.i]:key.kind==='object'?current.objects?.[key.i]?.ring:current.hall?.[key.i];
           if(!ring)continue;

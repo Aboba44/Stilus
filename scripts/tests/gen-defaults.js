@@ -20,7 +20,7 @@ for (const file of ['worldgen.js', 'worldtypes.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, 'src', 'js', file), 'utf8'), { filename: file });
 }
 const { WorldTypes, WorldTypePresets } = global.window.AF;
-const { GEN_DEFAULTS, GEN_RANGES } = WorldTypePresets;
+const { GEN_DEFAULTS, GEN_RANGES, GEN_CHOICES } = WorldTypePresets;
 const fails = [];
 
 if (!GEN_DEFAULTS || !GEN_RANGES) fails.push('GEN_DEFAULTS/GEN_RANGES не экспортированы');
@@ -36,8 +36,13 @@ for (const key of Object.keys(ranges)) {
   }
 }
 for (const key of Object.keys(defaults)) {
-  if (key !== 'type' && !(key in ranges)) fails.push(`у «${key}» нет предела`);
+  if (key !== 'type' && !(key in ranges) && !(key in GEN_CHOICES)) fails.push(`у «${key}» нет предела`);
 }
+for (const [key, choices] of Object.entries(GEN_CHOICES)) {
+  if (!choices.includes(defaults[key])) fails.push('Неизвестное значение ' + key);
+}
+if (defaults.climatePreset !== 'simple' || defaults.climateQuality !== 'standard')
+  fails.push('Для новых карт нужен упрощённый климат стандартного качества');
 
 const T = WorldTypes.clusters;
 const shape = {
@@ -63,7 +68,7 @@ if (!ranges.widthKm || ranges.widthKm[0] !== 1000 || ranges.widthKm[1] !== 10000
 }
 
 const report = {
-  keys: Object.keys(ranges).length,
+  keys: Object.keys(ranges).length + Object.keys(GEN_CHOICES).length,
   defaults: Object.keys(defaults).length - 1,
   widthKm: defaults.widthKm,
   type: defaults.type,

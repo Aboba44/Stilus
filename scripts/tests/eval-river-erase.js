@@ -10,9 +10,10 @@
   const fails = [];
   const check = (condition, message) => { if (!condition) fails.push(message); };
 
+  for (let i = 0; i < 600 && !document.querySelector('#start-sizes [data-step="xs"]'); i++) await wait(100);
   document.querySelector('#start-sizes [data-step="xs"]').click();
   byId('start-create').click();
-  await wait(250);
+  for (let i = 0; i < 1800 && (!st.hasMap || st.generating || !byId('start-screen').hidden); i++) await wait(100);
   await idle();
   const doc = st.doc;
   const canvas = byId('view');
@@ -35,7 +36,11 @@
   const act = (name) => document.querySelector(`[data-action="${name}"]`).click();
   const hands = () => st.doc.hydro?.rivers.filter((r) => r.source === 'hand') || [];
 
-  const riverPixels = () => {
+  // Оба снимка должны относиться к готовым тайлам, включая кадр после requestFlush.
+  const riverPixels = async () => {
+    for (let i = 0; i < 300 && (st.rafId || st.pumpScheduled); i++)
+      await new Promise(r => requestAnimationFrame(r));
+    check(!st.rafId && !st.pumpScheduled, 'Отрисовка не завершилась');
     const p = st.view.worldToScreen(cx - 60, cy);
     const dpr = st.view.dpr;
     const width = Math.ceil(120 * st.view.zoom * dpr);
@@ -50,7 +55,7 @@
   doc.visibility.rivers = true;
   st.view.resetTiles();
   tool('pan');
-  const landPixels = riverPixels();
+  const landPixels = await riverPixels();
   tool('river');
   byId('water-snap').checked = false;
   byId('water-snap').dispatchEvent(new Event('change', { bubbles: true }));
@@ -60,16 +65,26 @@
   click(cx + 90, cy);
   check(hands().length === 0, 'Черновик преждевременно попал в гидросеть');
   check(!byId('water-finish').disabled && !byId('water-finish').hidden, 'Кнопка завершения недоступна');
-  byId('water-finish').click();
+  const menu = byId('brush-menu');
+  const context = (name) => {
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      button: 2, buttons: 2, clientX: 400, clientY: 300, bubbles: true
+    }));
+    const button = [...menu.querySelectorAll('.btn')].find(b => b.textContent === name);
+    if (!menu.open || !button || button.disabled) throw Error('Не удалось выбрать ' + name);
+    button.click();
+  };
+  context('Завершить реку');
   check(hands().length === 1 && hands()[0].pts.length === 2, 'Два клика и Backspace должны дать две точки');
   tool('pan');
-  check(riverPixels().some((v, i) => Math.abs(v - landPixels[i]) >= 12),
+  check((await riverPixels()).some((v, i) => Math.abs(v - landPixels[i]) >= 12),
     'Готовая ручная река не видна на холсте после смены инструмента');
   const before = JSON.stringify(doc.hydro.rivers);
 
-  tool('water');
+  byId('water-tool').click();
   check(byId('water-tool').getAttribute('aria-expanded') === 'true', 'Вылет «Вода» не открылся');
-  tool('river-erase');
+  tool('river');
+  context('Ластик рек');
   check(!byId('river-erase-block').hidden, 'Размер кисти скрыт');
   const size = byId('river-erase-size');
   size.value = '28';

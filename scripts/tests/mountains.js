@@ -155,36 +155,24 @@ function distToBelt(tri, belts) {
       const gy = Math.min(terrain.gh - 1, Math.max(0, Math.floor(t.y / terrain.cell)));
       if (!terrain.land[gy * terrain.gw + gx]) water++;
       if (t.x < 0 || t.y < 0 || t.x >= W || t.y >= H) outside++;
-      if (t.src !== 'relief' && distToBelt(t, tec.belts) > maxBeltWidth + 8) farFromBelt++;
+      if (distToBelt(t, tec.belts) > maxBeltWidth + 8) farFromBelt++;
       if (!(t.w > 0) || !(t.h > 0)) fail(`${c.type}: треугольник без размера`);
       if (!(t.rank >= 0 && t.rank <= 1)) fail(`${c.type}: ранг вне 0..1`);
     }
     if (water) fail(`${c.type}: ${water} треугольников в воде`);
     if (outside) fail(`${c.type}: ${outside} треугольников за листом`);
     if (farFromBelt) fail(`${c.type}: ${farFromBelt} треугольников вне поясов`);
-    // Горы бывают не только на поясах: высокие гряды базового рельефа тоже
-    // получают знак, иначе пятно выше 900 м остаётся без единого треугольника.
-    const relief = m1.triangles.filter((t) => t.src === 'relief');
-    if (!relief.length) fail(`${c.type}: нет рельефных гор вне поясов`);
-    let reliefLow = 0;
-    let medianElev = 0;
-    {
-      const vals = [];
-      for (let i = 0; i < terrain.land.length; i++) if (terrain.land[i]) vals.push(terrain.elev[i]);
-      vals.sort((a, b) => a - b);
-      medianElev = vals[Math.floor(vals.length * 0.5)] || 0;
+    // Вне поля поднятия даже самая высокая часть материка не получает знак.
+    for (const t of m1.triangles) {
+      const gx = Math.floor(t.x / terrain.cell), gy = Math.floor(t.y / terrain.cell);
+      if (t.src !== 'belt' || !(tec.uplift[gy * terrain.gw + gx] > 0))
+        fail(`${c.type}: гора без тектонического поднятия`);
     }
-    for (const t of relief) {
-      const gx = Math.min(terrain.gw - 1, Math.max(0, Math.floor(t.x / terrain.cell)));
-      const gy = Math.min(terrain.gh - 1, Math.max(0, Math.floor(t.y / terrain.cell)));
-      if (terrain.elev[gy * terrain.gw + gx] <= medianElev) reliefLow++;
-    }
-    if (reliefLow) fail(`${c.type}: ${reliefLow} рельефных гор ниже медианы высоты`);
 
     // расстояние между соседними знаками одной цепи примерно постоянное
     const byChain = new Map();
     for (const t of m1.triangles) {
-      if (t.chain < 0) continue; // рельефные не в цепи: у них свой шаг
+      if (t.chain < 0) fail('Сгенерированный знак вне цепи');
       if (!byChain.has(t.chain)) byChain.set(t.chain, []);
       byChain.get(t.chain).push(t);
     }

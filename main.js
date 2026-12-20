@@ -1141,6 +1141,10 @@ async function updateProjectMetadata(projectPath, payload) {
       data.layers = payload.layers.map(l => ({ id: String(l.id).slice(0, 80), name: String(l.name).slice(0, 120),
         visible: l.visible !== false, locked: l.locked === true, opacity: Math.max(0, Math.min(1, Number(l.opacity ?? 1) || 0)) }));
     }
+    if (Object.prototype.hasOwnProperty.call(payload || {}, 'cities')) {
+      if (!Array.isArray(payload.cities)) throw new Error('Некорректные города');
+      data.cities = require('./src/js/city-data').readCities(payload.cities);
+    }
     SafeWrite.writeFileAtomic(indexPath, JSON.stringify(data), 'utf8');
     return { ok: true };
   } catch (err) {

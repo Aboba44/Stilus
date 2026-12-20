@@ -29,7 +29,8 @@
   function click(x,y,extra){point('pointerdown',x,y,extra);point('pointerup',x,y,extra);}
   function drag(x,y,a,b,extra){point('pointerdown',x,y,extra);point('pointermove',a,b,extra);point('pointerup',a,b,extra);}
   const key=(k,ctrl=false)=>dialog.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey:ctrl,bubbles:true,cancelable:true}));
-  if(!st.toolsOpen)el('tools-toggle').click();tool('city');change('size','64');world();press('blank');
+  if(!st.toolsOpen)el('tools-toggle').click();tool('city');change('size','64');world();
+  await until(()=>!el('city-blank').disabled,'Первый план');press('blank');
   assert(dialog.open&&el('city-edit-done').disabled,'Пустой редактор');
   change('work-tool','place');click(160,148);click(190,148);
   change('palette','well');click(218,165);

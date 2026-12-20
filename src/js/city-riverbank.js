@@ -15,8 +15,8 @@
       return i >= 3 && j >= 3 && i < n - 3 && j < n - 3 ? j * n + i : -1;
     };
     const usable = k => k >= 0 && land[k] && Math.abs(height[k] - ground) <= 16;
-    const length = (n === 201 ? 38 : 85) + seed % 9;
-    const breadth = (n === 201 ? 21 : 44) + (seed >>> 4) % 7;
+    const length = (n === 201 ? 38 : n === 401 ? 85 : 180) + seed % 9;
+    const breadth = (n === 201 ? 21 : n === 401 ? 44 : 94) + (seed >>> 4) % 7;
     // Сравниваем коридоры для главной улицы по глубине и ширине ровной суши.
     // При следующем расширении уже выбранная ось остаётся на месте.
     let angle = previous?.angle;

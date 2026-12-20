@@ -3,6 +3,11 @@ node_modules/
 .electron-cache/
 .cache/
 shots/
+/output/
+.env
+.env.*
+!.env.example
+*.wmap
 dist/
 *.log
 
@@ -40,4 +45,9 @@ assets-samples/towns/*
 
 # пользовательские библиотеки символов живут вне проекта
 assets/
+!src/assets/
+src/assets/*
+!src/assets/stilus-icon.png
+!src/assets/stilus-logo.webp
+!src/assets/stilus-mark.webp
 assets-custom/
