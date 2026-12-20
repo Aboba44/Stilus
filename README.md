@@ -1,110 +1,92 @@
+![Stilus — open-source map editor](docs/screenshots/stilus-banner.jpg)
+
+**English** · [Русский](README.ru.md)　|　[Roadmap](ROADMAP.md) · [Releases](https://github.com/Aboba44/Stilus/releases) · [Report a bug](https://github.com/Aboba44/Stilus/issues/new/choose)
+
 # Stilus
 
-Map editor for fantasy and real-world maps: you paint land and water with a brush,
-the program draws the coastline, shallows and coastal shadow by itself. A
-geography-based generator builds continents, climate, rivers, mountains and
-marshes; on top of that — country borders, symbols, labels and layers.
+A free, open-source map editor for Windows and Linux. Sketch a coastline by hand or generate a world, follow a river to the sea and build a town at its mouth. Stilus runs locally, with no account or subscription.
 
-[![release](https://img.shields.io/github/v/release/Aboba44/Stilus?label=release&color=f0c96a)](https://github.com/Aboba44/Stilus/releases/latest)
-[![build](https://github.com/Aboba44/Stilus/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/Aboba44/Stilus/actions/workflows/build.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational)](https://github.com/Aboba44/Stilus/releases/latest)
+**AI wrote all of the code for Stilus.** The project's creator conceived the editor and directs its development. The world generator runs on your computer and needs no AI service.
 
-**[Download the latest release](https://github.com/Aboba44/Stilus/releases/latest)** — free, MIT, alpha.
+## Download 2.1.0 · Alpha
 
-[What’s new in the 2.1.0 source tree](CHANGELOG.md) · Use the version number from the release you download in place of `<version>`.
+[![Windows installer](https://img.shields.io/badge/Windows-Installer-14736f?style=for-the-badge)](https://github.com/Aboba44/Stilus/releases/download/v2.1.0/Stilus-Setup-2.1.0.exe)
+[![Windows portable](https://img.shields.io/badge/Windows-Portable-a07a3d?style=for-the-badge)](https://github.com/Aboba44/Stilus/releases/download/v2.1.0/Stilus-2.1.0-portable.exe)
+[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-14736f?style=for-the-badge)](https://github.com/Aboba44/Stilus/releases/download/v2.1.0/Stilus-2.1.0-linux-x86_64.AppImage)
+[![Debian and Ubuntu](https://img.shields.io/badge/Linux-DEB-a07a3d?style=for-the-badge)](https://github.com/Aboba44/Stilus/releases/download/v2.1.0/Stilus-2.1.0-linux-amd64.deb)
 
-![Generated world showing elevation, plate boundaries and directions of plate motion](docs/screenshots/tectonics.png)
+All builds are **x64**. [Latest release and installation instructions](https://github.com/Aboba44/Stilus/releases/latest) · [SHA-256 checksums](https://github.com/Aboba44/Stilus/releases/download/v2.1.0/SHA256SUMS.txt)
 
-| Platform | File | Notes |
-| --- | --- | --- |
-| Windows 10/11 x64 | `Stilus-Setup-<version>.exe` | installer: shortcuts, uninstall entry, `.wmap` association |
-| Windows 10/11 x64 | `Stilus-<version>-portable.exe` | single file, no installation |
-| Linux x64 | `Stilus-<version>-linux-x86_64.AppImage` | `chmod +x` and run |
-| Linux x64 | `Stilus-<version>-linux-amd64.deb` | `sudo apt install ./Stilus-<version>-linux-amd64.deb` |
+- **Windows 10/11** — The installer adds shortcuts and registers `.wmap` files. Choose Portable to run without installing. Windows builds are unsigned and may trigger a SmartScreen warning.
+- **Linux** — Make the AppImage executable with `chmod +x Stilus-2.1.0-linux-x86_64.AppImage` or install the Debian package with `sudo apt install ./Stilus-2.1.0-linux-amd64.deb`.
 
-Windows builds are unsigned, so SmartScreen says "unknown publisher": choose
-**More info → Run anyway**. Maps, settings and fonts live in `%APPDATA%\Stilus`
-(Linux: `~/.config/Stilus`); install and uninstall never touch them.
+Keep a backup before editing an older project. Updates are manual. There is no macOS build.
 
-## Features
+## Your first map
 
-- **Brushes** — paint land and water, right-click to adjust the active brush;
-  coastline, shallow water and land shadow are drawn automatically.
-- **World generator** — 8 world types, 7 sheet sizes (1.5–48 Mpix), plates,
-  tectonics, mountain chains, rivers with width by catchment, marshes.
-- **Tectonics** — inspect plates, edit boundaries and hot spots, and preview
-  changes before rebuilding a generated world.
-- **Climate** — choose a simplified or realistic model and one of three quality
-  levels. Explore winds, rainfall, currents, biomes and seasonal water flow.
-- **Cities** — preview a medieval settlement with districts, streets and buildings
-  before placing it on the map.
-- **Large worlds** — work on sections of a chunked project as you move the camera.
-- **Countries** — draw borders freehand or with a brush, snap them to the coast,
-  neighbours share one border line; thickness, dash, colour, nodes.
-- **Map views** — one-click presets in the status bar: physical, political,
-  biomes, hydrology, land only; save your own named presets, then rename, update
-  or delete them. The view is remembered in the app settings, never written to
-  the map file.
-- **Symbols, labels, layers** — 11 bundled OFL fonts plus your own files, label
-  bones (rotation, scale, curved baseline), layers with visibility and locks.
-- **Editing** — undo, visibility panel, PNG export, `.wmap` project files and
-  reproducible world generation by seed.
-- **Interface** — Russian and English, follows the system language; hotkeys are
-  remappable in Settings.
+1. Choose **Small** and **Continental clusters**. Keep rivers and climate enabled, then click **Create world**. For a blank canvas, select **Empty sheet** instead.
+2. Use **Land** and **Water** to reshape the coast. Right-click the canvas to adjust your brush. Stilus draws the shoreline, shallows and shadows as you paint.
+3. Press **Ctrl+S** to save an editable `.wmap` file. Export a PNG to share the finished map.
 
-## Screenshots
+<details>
+<summary>See the world creation screen</summary>
 
-Choose a world type, map size and seed, or start with a blank sheet.
+![Map proportions, sheet size, world type, layers and seed](docs/screenshots/start.png)
 
-![World creation settings with a preview of continental clusters](docs/screenshots/start.png)
+</details>
 
-Compare warm and cold ocean currents with the biomes along each coast.
+## Explore a world
 
-![Annual ocean current atlas with flow arrows and polar ice](docs/screenshots/currents.png)
+### From plates to coastlines
 
-Follow tributaries downstream to the coast.
+Inspect plate motion, move a hot spot or bend a boundary in a draft before rebuilding the world. Use elevation shading and contours to see where mountain chains rise.
 
-![Close-up of a branching river network and its outlet to the sea](docs/screenshots/rivers.png)
+![Twelve tectonic plates with direction arrows and an elevation legend](docs/screenshots/tectonics.png)
 
-Inspect a generated city down to individual houses and gardens.
+### Follow heat and water
 
-![Medieval city with winding streets, a central square and gardens](docs/screenshots/city.png)
+Compare ocean currents across seasons, then check rainfall on opposite sides of a mountain range. Choose a simplified or realistic climate model and one of three quality levels. You can also leave climate off.
+
+![Warm and cold currents in the annual ocean atlas](docs/screenshots/currents.png)
+
+Trace tributaries to the coast. Edit a river point by point, adjust its course or erase a section.
+
+![Tributaries joining a wide river near the coast](docs/screenshots/rivers.png)
+
+### Place a city
+
+Preview a medieval settlement down to individual houses and gardens. Draw borders shared by neighbouring countries, add symbols and curve labels along the coast. Switch between political, physical and biome views without redrawing the map.
+
+![A generated medieval town with a central square and winding streets](docs/screenshots/city.png)
+
+## Project formats
+
+| Format | When to use it |
+| --- | --- |
+| Single sheet · `.wmap` | Start here for the full editor. Choose from eight world types and seven sheet sizes up to 48 megapixels. |
+| Chunked project · beta | Work on a large map in sections. Stilus loads the area around the camera and saves changed chunks. Tool support differs from single sheets. Back up the entire project folder. |
+
+The interface is available in English and Russian. Remap shortcuts in Settings. Four demo symbols and eleven font families are included. You can also use your own libraries.
 
 ## Run from source
 
-Install Node.js 22.12 or later and npm. From the
-repository root, run the following commands on Windows or Linux.
+Install Node.js 22.12 or later and npm. Run these commands from the repository root.
 
 ```bash
 npm ci
 npm start
 ```
 
-Run `npm run check` for the standard test suite. On Windows, `npm run dist:dir`
-creates an unpacked application in `dist/win-unpacked/`.
+Run `npm run check` for the standard tests. On Windows, `npm run dist:dir` builds an unpacked app in `dist/win-unpacked/`.
 
-## Limits
+## Documentation and contributions
 
-Stilus is in alpha. Keep a backup before editing an older project.
-The 48 Mpix limit applies to single sheets. Chunked projects support a
-different set of tools. No macOS build, no auto-update, no code signing. The bundle
-ships 4 demo symbols — connect your own asset folders for more.
+[Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Issues and ideas](https://github.com/Aboba44/Stilus/issues/new/choose)
 
-## Documentation
+The detailed documentation is in Russian.
 
-- [Полная документация (по-русски)](docs/MANUAL.ru.md) — every feature, panel and check
-- [AGENTS.md](AGENTS.md) — what the project is for and how it is built
-- [docs/DEV.md](docs/DEV.md) — headless checks, builds, CI
-- [docs/PREFS.md](docs/PREFS.md) — settings, reset and transfer, interface mode and scale
-- [docs/GENERATOR.md](docs/GENERATOR.md) — world generator internals
-- [docs/CLIMATE.md](docs/CLIMATE.md) — climate model
-- [docs/CLIMATE-REFERENCE.md](docs/CLIMATE-REFERENCE.md) — climate validation
-- [PLAN-CITIES.md](PLAN-CITIES.md) — city generator, current limits and roadmap
-- [docs/PERF.md](docs/PERF.md) — performance measurements
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to report a bug and change the code
+- [User manual](docs/MANUAL.ru.md) · [Settings](docs/PREFS.md) · [Changelog](CHANGELOG.md)
+- [World generation](docs/GENERATOR.md) · [Climate](docs/CLIMATE.md) · [Climate validation](docs/CLIMATE-REFERENCE.md) · [Cities](PLAN-CITIES.md)
+- [Development and builds](docs/DEV.md) · [Performance](docs/PERF.md) · [Project design](AGENTS.md)
 
-## License
-
-MIT. Bundled fonts are SIL OFL 1.1; demo symbols are generated by this project.
-See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Stilus is free under the [MIT License](LICENSE). Fonts use SIL OFL 1.1. See [third-party notices](THIRD-PARTY-NOTICES.md).
