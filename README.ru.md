@@ -1,6 +1,6 @@
 ![Stilus — редактор карт с открытым исходным кодом](docs/screenshots/stilus-banner.jpg)
 
-[English](README.md) · **Русский**　|　[Дорожная карта](ROADMAP.md#ru) · [Релизы](https://github.com/Aboba44/Stilus/releases) · [Сообщить об ошибке](https://github.com/Aboba44/Stilus/issues/new/choose)
+[English](README.md) · **Русский**　|　[Руководство](docs/MANUAL.ru.md) · [Дорожная карта](ROADMAP.md#ru) · [Релизы](https://github.com/Aboba44/Stilus/releases) · [Сообщить об ошибке](https://github.com/Aboba44/Stilus/issues/new/choose)
 
 # Stilus
 
@@ -64,7 +64,7 @@
 | Формат | Когда выбирать |
 | --- | --- |
 | Обычная карта · `.wmap` | Для первой карты и полного набора инструментов. Восемь типов мира и семь размеров листа до 48 мегапикселей. |
-| Проект с чанками · бета | Для работы по частям. Редактор подгружает участки вокруг камеры и сохраняет изменённые чанки. Набор инструментов отличается от обычной карты. Для резервной копии сохраните всю папку проекта. |
+| Проект с чанками · бета | Для работы по частям. Редактор подгружает участки вокруг камеры и сохраняет изменённые чанки. Можно создавать миры шириной до 32 768 пикселей и экспортировать PNG. Перед переносом проверьте [доступные инструменты](docs/MANUAL.ru.md#chunk-projects). Для резервной копии сохраните всю папку проекта. |
 
 Интерфейс доступен на русском и английском. Горячие клавиши можно переназначить. В комплекте четыре демо-символа и одиннадцать семейств шрифтов. Можно подключить собственные библиотеки.
 
@@ -80,6 +80,8 @@ npm start
 Команда `npm run check` запускает стандартные проверки. В Windows команда `npm run dist:dir` создаёт распакованную сборку в `dist/win-unpacked/`.
 
 ## Документация и участие
+
+[Задать вопрос](https://github.com/Aboba44/Stilus/discussions/categories/q-a) · [Предложить идею](https://github.com/Aboba44/Stilus/discussions/categories/ideas) · [Показать карту](https://github.com/Aboba44/Stilus/discussions/categories/show-and-tell)
 
 - [Руководство](docs/MANUAL.ru.md) · [Настройки](docs/PREFS.md) · [История изменений](CHANGELOG.md)
 - [Генератор мира](docs/GENERATOR.md) · [Климат](docs/CLIMATE.md) · [Географические проверки](docs/CLIMATE-REFERENCE.md) · [Города](PLAN-CITIES.md)

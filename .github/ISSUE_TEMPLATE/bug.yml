@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Stilus version
-      description: Visible in the title bar or in the release page you downloaded.
+      description: Use the version on the release page or the commit you built.
       placeholder: "2.1.0"
     validations:
       required: true
@@ -68,6 +68,7 @@ body:
     attributes:
       label: Logs, screenshot or the map file
       description: |
-        Settings folder: `%APPDATA%\Stilus` on Windows, `~/.config/Stilus` on Linux.
-        A `.wmap` file that reproduces the problem helps a lot — attach it if you can.
-      render: markdown
+        This report is public. Never attach raw settings.json, full logs or a private map.
+        Remove names, paths and secrets. A seed or a small test map in a ZIP is usually enough.
+        Отчёт публичный. Не прикладывайте исходный settings.json, полные журналы или личные карты.
+        Уберите имена, пути и секреты. Укажите seed или приложите тестовую карту в ZIP.

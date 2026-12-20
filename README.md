@@ -1,6 +1,6 @@
 ![Stilus — open-source map editor](docs/screenshots/stilus-banner.jpg)
 
-**English** · [Русский](README.ru.md)　|　[Roadmap](ROADMAP.md) · [Releases](https://github.com/Aboba44/Stilus/releases) · [Report a bug](https://github.com/Aboba44/Stilus/issues/new/choose)
+**English** · [Русский](README.ru.md)　|　[User manual](docs/MANUAL.en.md) · [Roadmap](ROADMAP.md) · [Releases](https://github.com/Aboba44/Stilus/releases) · [Report a bug](https://github.com/Aboba44/Stilus/issues/new/choose)
 
 # Stilus
 
@@ -64,7 +64,7 @@ Preview a medieval settlement down to individual houses and gardens. Draw border
 | Format | When to use it |
 | --- | --- |
 | Single sheet · `.wmap` | Start here for the full editor. Choose from eight world types and seven sheet sizes up to 48 megapixels. |
-| Chunked project · beta | Work on a large map in sections. Stilus loads the area around the camera and saves changed chunks. Tool support differs from single sheets. Back up the entire project folder. |
+| Chunked project · beta | Work on a large map in sections. Stilus loads the area around the camera and saves changed chunks. Create worlds up to 32,768 pixels wide and export full-size PNGs. [Check available tools](docs/MANUAL.en.md#large-worlds) before converting. Back up the entire project folder. |
 
 The interface is available in English and Russian. Remap shortcuts in Settings. Four demo symbols and eleven font families are included. You can also use your own libraries.
 
@@ -83,9 +83,13 @@ Run `npm run check` for the standard tests. On Windows, `npm run dist:dir` build
 
 [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Issues and ideas](https://github.com/Aboba44/Stilus/issues/new/choose)
 
-The detailed documentation is in Russian.
+[Ask a question](https://github.com/Aboba44/Stilus/discussions/categories/q-a) · [Suggest an idea](https://github.com/Aboba44/Stilus/discussions/categories/ideas) · [Share your map](https://github.com/Aboba44/Stilus/discussions/categories/show-and-tell)
 
-- [User manual](docs/MANUAL.ru.md) · [Settings](docs/PREFS.md) · [Changelog](CHANGELOG.md)
+[English manual](docs/MANUAL.en.md) · [Русское руководство](docs/MANUAL.ru.md)
+
+Additional documentation in Russian
+
+- [Settings](docs/PREFS.md) · [Changelog](CHANGELOG.md)
 - [World generation](docs/GENERATOR.md) · [Climate](docs/CLIMATE.md) · [Climate validation](docs/CLIMATE-REFERENCE.md) · [Cities](PLAN-CITIES.md)
 - [Development and builds](docs/DEV.md) · [Performance](docs/PERF.md) · [Project design](AGENTS.md)
 

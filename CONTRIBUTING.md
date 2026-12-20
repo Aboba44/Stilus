@@ -9,18 +9,17 @@ should be discussed before they are written.
 
 Use the **Bug report** template. What makes a report actionable:
 
-- version (from the title bar or the release page) and OS;
+- version (from the release page) and OS;
 - how it is installed (installer, portable, AppImage, `.deb`, from source);
 - what you expected and what happened;
 - steps to reproduce;
-- the `.wmap` file that shows the problem, if it is about a specific map.
+- a small test map or a seed and generation settings that reproduce the problem.
 
-Settings and logs live in `%APPDATA%\Stilus` on Windows and
-`~/.config/Stilus` on Linux; `settings.json` there is safe to attach.
+Issues and attachments are public. Do not upload raw `settings.json`, logs or private maps. Settings can include recent project paths and your asset folder. Share only relevant excerpts after removing personal details, file paths and secrets. Check screenshots for private content. If a map is essential, use a test copy you can redistribute and attach it as a ZIP.
 
 ## Suggest a feature
 
-Use the **Idea** template and describe the situation on the map, not the UI.
+Use the [Ideas discussion](https://github.com/Aboba44/Stilus/discussions/categories/ideas) or the **Idea** template and describe the situation on the map, not the UI.
 The project has fixed goals — see [`AGENTS.md`](AGENTS.md) — so an idea may be
 declined, but it is still written into the journal with the reason.
 
@@ -32,8 +31,7 @@ issue first: the owner does not accept silent architecture changes.
 
 House rules that a patch must respect:
 
-- **Comments and documentation are in Russian.** `README.md` is English, the rest
-  of the docs and all code comments are Russian. Keep it that way.
+- Keep code comments and internal documentation in Russian. Update both languages when editing the README or user guides.
 - **No reformatting of untouched code.** Diffs stay small and readable.
 - **One change, one check.** Every behaviour change needs a headless check in
   `scripts/tests/` (see below), otherwise CI cannot tell whether it broke
@@ -56,10 +54,10 @@ even if the feature itself is good. Details: [`AGENTS.md`](AGENTS.md) §16.
 
 ## Development setup
 
-Needs Node.js 18+. Electron downloads about 200 MB on the first `npm install`.
+Use Node.js 22.12 or newer and npm. The first installation downloads Electron.
 
 ```bash
-npm install
+npm ci
 npm start            # Windows: start.bat / Запустить Stilus.bat
 bash start.sh        # Linux and macOS
 ```

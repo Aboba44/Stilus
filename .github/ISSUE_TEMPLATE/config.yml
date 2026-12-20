@@ -6,3 +6,9 @@ contact_links:
   - name: Full documentation (Russian)
     url: https://github.com/Aboba44/Stilus/blob/master/docs/MANUAL.ru.md
     about: Every tool, panel and hotkey.
+  - name: User manual (English)
+    url: https://github.com/Aboba44/Stilus/blob/master/docs/MANUAL.en.md
+    about: Installation, editing, large projects and troubleshooting.
+  - name: Questions and community maps
+    url: https://github.com/Aboba44/Stilus/discussions
+    about: Ask for help, suggest ideas or share your maps.
