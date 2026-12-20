@@ -56,9 +56,23 @@ function mapArgFrom(argv) {
 
 /** Путь, который пришёл до готовности окна: отдадим, когда отрисуется. */
 let pendingMapPath = null;
+let mapReceiverReady = false;
+
+// Загрузка страницы заканчивается раньше асинхронной настройки редактора.
+ipcMain.on('map:receiver-ready', (event) => {
+  if (!win || event.sender !== win.webContents) return;
+  mapReceiverReady = true;
+  const file = pendingMapPath;
+  pendingMapPath = null;
+  if (file) openFromShell(file);
+});
 
 async function openFromShell(file) {
   if (!file) return;
+  if (!mapReceiverReady) {
+    pendingMapPath = file;
+    return;
+  }
   try {
     const payload = {
       ok: true,
@@ -66,7 +80,7 @@ async function openFromShell(file) {
       name: path.basename(file),
       json: await fsp.readFile(file, 'utf8')
     };
-    if (!win) {
+    if (!win || !mapReceiverReady) {
       pendingMapPath = file;
       return;
     }
@@ -708,6 +722,7 @@ function createWindow() {
   });
 
   win.on('closed', () => {
+    mapReceiverReady = false;
     win = null;
   });
 }
@@ -2544,18 +2559,10 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') buildMenu();
   else Menu.setApplicationMenu(null);
   installSamples();
+  pendingMapPath = pendingMapPath || mapArgFrom(process.argv);
   createWindow();
   ensureDir(assetsDir());
   startAssetWatcher();
-
-  // карту запустили двойным кликом — открываем после того, как окно отрисовалось
-  const initial = mapArgFrom(process.argv) || pendingMapPath;
-  pendingMapPath = null;
-  if (initial) {
-    win.webContents.once('did-finish-load', () => {
-      setTimeout(() => openFromShell(initial), 300);
-    });
-  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

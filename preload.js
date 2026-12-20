@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   onOpenFile: (cb) => {
     ipcRenderer.on('open-file', (_event, payload) => cb(payload));
+    ipcRenderer.send('map:receiver-ready');
   },
   onWindowState: (cb) => {
     ipcRenderer.on('window:state-changed', (_event, state) => cb(state));
