@@ -107,13 +107,16 @@ jobs:
       - name: Установщик и переносимая сборка (NSIS + portable)
         run: npm run dist:installer -- --publish never
 
+      - name: Установка, ярлыки, ассоциация .wmap, повторная установка и удаление
+        timeout-minutes: 6
+        run: ./scripts/tests/installer.ps1
+
       - name: Забрать артефакты
         uses: actions/upload-artifact@v4
         with:
           name: stilus-windows
           path: |
             dist/*.exe
-            dist/*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -165,7 +168,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          ls -l artifacts
+          (cd artifacts && sha256sum *.exe *.AppImage *.deb > SHA256SUMS.txt)
           gh release create "$TAG" artifacts/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Stilus $TAG" \
